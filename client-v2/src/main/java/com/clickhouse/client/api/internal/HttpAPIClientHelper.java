@@ -442,8 +442,8 @@ public class HttpAPIClientHelper {
             return serverCode > 0 ? readClickHouseError(httpResponse.getEntity(), serverCode, queryId, httpResponse.getCode()) :
                     readNotClickHouseError(httpResponse.getEntity(), queryId, httpResponse.getCode());
         } catch (Exception e) {
-            LOG.warn("Failed to read error message (queryId = {}, HTTP status {}, server error code {})",
-                    queryIdForLog(queryId), httpResponse.getCode(), serverCode, e);
+            LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ", HTTP status "
+                    + httpResponse.getCode() + ", server error code " + serverCode + ")", e);
             String msg = String.format(ERROR_CODE_PREFIX_PATTERN, serverCode) + " <Unreadable error message> (transport error: " + httpResponse.getCode() + ")";
             return new ServerException(serverCode, msg + " (queryId= " + queryId + ")", httpResponse.getCode(), queryId);
         }
@@ -481,7 +481,7 @@ public class HttpAPIClientHelper {
                 }
                 throw e;
             } catch (Exception e) {
-                LOG.warn("Failed to read error message (queryId = {})", queryIdForLog(queryId), e);
+                LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
                 break;
             }
         }
@@ -765,7 +765,7 @@ public class HttpAPIClientHelper {
     }
 
     private static void logIncompleteBodyOnClose(String queryId, ConnectionClosedException e) {
-        LOG.debug("Ignoring incomplete response body on close (queryId = {})", queryIdForLog(queryId), e);
+        LOG.debug("Ignoring incomplete response body on close (queryId = " + queryIdForLog(queryId) + ")", e);
     }
 
     /**
@@ -883,7 +883,7 @@ public class HttpAPIClientHelper {
             LOG.debug("Failed to connect to '{}': {}", req.getAuthority(), e.getMessage());
             throw e;
         } catch (Exception e) {
-            LOG.debug("Failed to execute request to '{}': {}", req.getAuthority(), e.getMessage(), e);
+            LOG.debug("Failed to execute request to '" + req.getAuthority() + "': " + e.getMessage(), e);
             if (e instanceof RequestFailedException && req.isCancelled()) {
                 throw new TransportException("Request was cancelled on client side", e, getQueryId(httpResponse, req));
             }

@@ -1207,7 +1207,7 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
                 ClickHouseDataType dt = c.getDataType();
                 type = JdbcUtils.convertToSqlType(dt);
             } catch (Exception e) {
-                log.trace("Failed to convert column data type to SQL type: {}", typeName, e);
+                log.trace("Failed to convert column data type to SQL type: " + typeName, e);
                 type = JDBCType.OTHER; // In case of error, return SQL type 0
             }
         }

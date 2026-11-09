@@ -494,7 +494,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                         getConnection().getClient().getConfiguration().getOrDefault(ClientConfigProperties.ASYNC_OPERATIONS.getKey(),
                         ClientConfigProperties.ASYNC_OPERATIONS.getDefaultValue()));
             } catch (Exception e) {
-                LOG.warn("Failed to read client configuration {}", ClientConfigProperties.ASYNC_OPERATIONS.getKey(), e);
+                LOG.warn("Failed to read client configuration " + ClientConfigProperties.ASYNC_OPERATIONS.getKey(), e);
                 isAsyncEnabled = false;
             }
 

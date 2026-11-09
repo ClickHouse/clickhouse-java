@@ -31,7 +31,7 @@ public final class ClientUtils {
                 closeable.close();
             } catch (Exception e) {
                 // The type, not toString(): a closeable can describe a request or a response.
-                log.debug("Failed to close object of type {}", closeable.getClass().getName(), e);
+                log.debug("Failed to close object of type " + closeable.getClass().getName(), e);
             }
         }
     }

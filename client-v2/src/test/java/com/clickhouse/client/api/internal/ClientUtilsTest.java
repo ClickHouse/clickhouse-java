@@ -25,7 +25,7 @@ public class ClientUtilsTest {
         ClientUtils.quietClose(closeable, log);
 
         Mockito.verify(closeable).close();
-        Mockito.verify(log).debug(Mockito.contains("Failed to close object"), Mockito.eq(closeable.getClass().getName()),
+        Mockito.verify(log).debug(Mockito.eq("Failed to close object of type " + closeable.getClass().getName()),
                 Mockito.eq(failure));
         Mockito.verifyNoMoreInteractions(log);
     }
