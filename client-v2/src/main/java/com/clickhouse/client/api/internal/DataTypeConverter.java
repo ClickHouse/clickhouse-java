@@ -106,6 +106,9 @@ public class DataTypeConverter {
     }
 
     public String stringToString(Object bytesOrString, ClickHouseColumn column) {
+        if (bytesOrString instanceof String && !column.isArray()) {
+            return (String) bytesOrString;
+        }
         StringBuilder sb = new StringBuilder();
         if (column.isArray()) {
             sb.append(QUOTE);

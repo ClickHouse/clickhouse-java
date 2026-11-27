@@ -5,6 +5,7 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -61,6 +62,23 @@ public class DataTypeConverterTest {
         assertEquals(converter.convertToString(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)), column), "[[1, 2], [3, 4]]");
         assertEquals(converter.convertToString(Arrays.asList(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)), Arrays.asList(Arrays.asList(5, 6))), column), "[[[1, 2], [3, 4]], [[5, 6]]]");
         assertEquals(converter.convertToString(Arrays.asList(null, null, null), column), "[NULL, NULL, NULL]");
+    }
+
+    @DataProvider(name = "stringValues")
+    public static Object[][] stringValues() {
+        return new Object[][] {
+                {"abc", "String", "abc"},
+                {"", "String", ""},
+                {new StringBuilder("abc"), "String", "abc"},
+                {"abc".getBytes(StandardCharsets.UTF_8), "String", "abc"},
+                {"abc", "Array(String)", "'abc'"},
+                {new StringBuilder("abc"), "Array(String)", "'abc'"},
+        };
+    }
+
+    @Test(dataProvider = "stringValues")
+    public void testStringToString(Object value, String columnType, String expected) {
+        assertEquals(new DataTypeConverter().stringToString(value, ClickHouseColumn.of("v", columnType)), expected);
     }
 
     @Test
