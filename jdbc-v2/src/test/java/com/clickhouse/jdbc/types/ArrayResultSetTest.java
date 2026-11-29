@@ -30,6 +30,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.TimeZone;
 
@@ -666,4 +667,20 @@ public class ArrayResultSetTest {
             TimeZone.setDefault(previous);
         }
     }
+    @Test
+    public void testJavaTimeFromNestedList() throws SQLException {
+        LocalDate date = LocalDate.of(2020, 1, 2);
+        ClickHouseColumn column = ClickHouseColumn.of("v", "Array(Array(Date32))");
+        java.sql.Array array = (java.sql.Array) JdbcUtils.convert(
+                Collections.singletonList(Collections.singletonList(date)), java.sql.Array.class, column);
+
+        try (ResultSet outer = array.getResultSet()) {
+            assertTrue(outer.next());
+            try (ResultSet inner = outer.getArray(2).getResultSet()) {
+                assertTrue(inner.next());
+                assertEquals(inner.getObject(2, LocalDate.class), date);
+            }
+        }
+    }
+
 }

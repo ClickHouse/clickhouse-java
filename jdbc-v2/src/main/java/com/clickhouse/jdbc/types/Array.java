@@ -136,13 +136,13 @@ public class Array implements java.sql.Array {
 
     @Override
     public ResultSet getResultSet(long index, int count) throws SQLException {
-        ensureValid();
+        Object[] slice = (Object[]) getArray(index, count);
         Object[] sourceSlice = null;
         if (sourceElements != null) {
             sourceSlice = new Object[count];
             System.arraycopy(sourceElements, (int) index, sourceSlice, 0, count);
         }
-        return new ArrayResultSet(getArray(index, count), column, multiDimensionalElementType, sourceSlice);
+        return new ArrayResultSet(slice, column, multiDimensionalElementType, sourceSlice);
     }
 
     @Override
