@@ -11,6 +11,7 @@ import com.clickhouse.client.api.data_formats.RowBinaryFormatWriter;
 import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.RowBinaryFormatSerializer;
 import com.clickhouse.client.api.enums.Protocol;
+import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.internal.ClientUtils;
@@ -932,7 +933,7 @@ public class InsertTests extends BaseIntegrationTest {
     public void testInsertQuery(String sql, Map<String, Object> queryParams, ClickHouseFormat format,
                                 boolean useInputStream, int factor) throws Exception {
         initTable(INSERT_QUERY_TABLE, "CREATE TABLE " + INSERT_QUERY_TABLE +
-                " (id UInt32, name String, total UInt64, flag UInt8 DEFAULT 7) ENGINE = MergeTree ORDER BY id");
+                " (id UInt32, name String, total UInt64, flag UInt8 DEFAULT 7) ORDER BY id");
 
         byte[] data = INSERT_QUERY_DATA.getBytes(StandardCharsets.UTF_8);
         CompletableFuture<InsertResponse> future = useInputStream
@@ -955,7 +956,7 @@ public class InsertTests extends BaseIntegrationTest {
     @Test(groups = { "integration" })
     public void testInsertQueryServerError() throws Exception {
         initTable(INSERT_QUERY_TABLE, "CREATE TABLE " + INSERT_QUERY_TABLE +
-                " (id UInt32, name String, total UInt64, flag UInt8 DEFAULT 7) ENGINE = MergeTree ORDER BY id");
+                " (id UInt32, name String, total UInt64, flag UInt8 DEFAULT 7) ORDER BY id");
         byte[] data = INSERT_QUERY_DATA.getBytes(StandardCharsets.UTF_8);
 
         // The statement has a FORMAT clause and the client appends one more
@@ -975,7 +976,7 @@ public class InsertTests extends BaseIntegrationTest {
     public void testInsertQueryCompressedParquet() throws Exception {
         String tableName = "insert_query_parquet_table";
         initTable(tableName, "CREATE TABLE " + tableName +
-                " (id Int64, str String, dcml Decimal64(9), time DateTime('UTC')) ENGINE = MergeTree ORDER BY id");
+                " (id Int64, str String, dcml Decimal64(9), time DateTime('UTC')) ORDER BY id");
 
         // test_sample.parquet.gz: 100 rows (int, str, flt, dcml, time), compressed with gzip
         String sql = "INSERT INTO " + tableName + " (id, str, dcml, time)" +
@@ -1005,20 +1006,25 @@ public class InsertTests extends BaseIntegrationTest {
         String fileName = "insert_query_" + UUID.randomUUID().toString().replace('-', '_') + ".csv.gz";
         String structure = "'id UInt32, name String, v UInt64'";
 
+        // The file is local to a server: all requests must go to the same replica of a cluster
+        String replicaTag = UUID.randomUUID().toString();
+        QuerySettings querySettings = new QuerySettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaTag);
+
         String sql = "INSERT INTO FUNCTION file('" + fileName + "', 'CSV', " + structure + ")";
         byte[] data = INSERT_QUERY_DATA.getBytes(StandardCharsets.UTF_8);
         try (InsertResponse response = client.insertQuery(sql, out -> out.write(data), ClickHouseFormat.CSV,
-                new InsertSettings()).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
+                new InsertSettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaTag))
+                .get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
             assertEquals(response.getWrittenRows(), 3);
         }
 
         // The server compresses the file because of the .gz extension
         List<GenericRecord> magic = client.queryAll("SELECT hex(substring(raw_blob, 1, 2)) AS magic FROM file('"
-                + fileName + "', 'RawBLOB', 'raw_blob String', 'none')");
+                + fileName + "', 'RawBLOB', 'raw_blob String', 'none')", querySettings);
         assertEquals(magic.get(0).getString("magic"), "1F8B");
 
         List<GenericRecord> records = client.queryAll("SELECT id, name, v FROM file('" + fileName + "', 'CSV', "
-                + structure + ")");
+                + structure + ")", querySettings);
         Object[][] expected = {{1L, "a", 10L}, {2L, "b", 7L}, {1L, "a", 5L}};
         assertEquals(records.size(), expected.length);
         for (int i = 0; i < expected.length; i++) {
