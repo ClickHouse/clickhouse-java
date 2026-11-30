@@ -7,6 +7,7 @@ import com.clickhouse.data.ClickHouseAggregateFunction;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseEnum;
+import com.clickhouse.data.ClickHouseValues;
 import com.clickhouse.data.format.BinaryStreamUtils;
 import com.clickhouse.data.value.ClickHouseBitmap;
 import com.clickhouse.data.value.ClickHouseGeoMultiPolygonValue;
@@ -61,8 +62,6 @@ import static org.objectweb.asm.Opcodes.RETURN;
 
 @SuppressWarnings("deprecation")
 public class SerializerUtils {
-
-    private static final ZoneId UTC_ZONE_ID = ZoneId.of("UTC");
 
     public static void serializeData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
         //Serialize the value to the stream based on the data type
@@ -729,18 +728,18 @@ public class SerializerUtils {
                 }
                 break;
             case Date:
-                writeDate(stream, value, UTC_ZONE_ID); // TODO: check
+                writeDate(stream, value, ClickHouseValues.UTC_ZONE); // TODO: check
                 break;
             case Date32:
-                writeDate32(stream, value, UTC_ZONE_ID); // TODO: check
+                writeDate32(stream, value, ClickHouseValues.UTC_ZONE); // TODO: check
                 break;
             case DateTime: {
-                ZoneId zoneId = column.getTimeZone() == null ? UTC_ZONE_ID : column.getTimeZone().toZoneId();
+                ZoneId zoneId = column.getTimeZone() == null ? ClickHouseValues.UTC_ZONE : column.getTimeZone().toZoneId();
                 writeDateTime(stream, value, zoneId);
                 break;
             }
             case DateTime64: {
-                ZoneId zoneId = column.getTimeZone() == null ? UTC_ZONE_ID : column.getTimeZone().toZoneId();
+                ZoneId zoneId = column.getTimeZone() == null ? ClickHouseValues.UTC_ZONE : column.getTimeZone().toZoneId();
                 writeDateTime64(stream, value, column.getScale(), zoneId);
                 break;
             }
