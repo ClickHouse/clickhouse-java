@@ -106,26 +106,23 @@ public class DataTypeConverter {
     }
 
     public String stringToString(Object bytesOrString, ClickHouseColumn column) {
-        if (bytesOrString instanceof String && !column.isArray()) {
-            return (String) bytesOrString;
-        }
-        StringBuilder sb = new StringBuilder();
-        if (column.isArray()) {
-            sb.append(QUOTE);
-        }
-        if (bytesOrString instanceof StringValue) {
-            sb.append(((StringValue) bytesOrString).asString());
+        boolean quoted = column.isArray();
+        String str;
+        if (bytesOrString instanceof String) {
+            str = (String) bytesOrString;
+        } else if (bytesOrString instanceof StringValue) {
+            str = ((StringValue) bytesOrString).asString();
         } else if (bytesOrString instanceof CharSequence) {
-            sb.append(((CharSequence) bytesOrString));
+            str = bytesOrString.toString();
         } else if (bytesOrString instanceof byte[]) {
-            sb.append(new String((byte[]) bytesOrString));
+            str = new String((byte[]) bytesOrString);
         } else {
-            sb.append(bytesOrString);
+            str = String.valueOf(bytesOrString);
         }
-        if (column.isArray()) {
-            sb.append(QUOTE);
+        if (quoted) {
+            return new StringBuilder(str.length() + 2).append(QUOTE).append(str).append(QUOTE).toString();
         }
-        return sb.toString();
+        return str;
     }
 
     public static ZoneId UTC_ZONE_ID = ZoneId.of("UTC");

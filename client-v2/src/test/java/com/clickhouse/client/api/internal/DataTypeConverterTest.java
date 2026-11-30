@@ -71,8 +71,11 @@ public class DataTypeConverterTest {
                 {"", "String", ""},
                 {new StringBuilder("abc"), "String", "abc"},
                 {"abc".getBytes(StandardCharsets.UTF_8), "String", "abc"},
+                {42, "String", "42"},
                 {"abc", "Array(String)", "'abc'"},
                 {new StringBuilder("abc"), "Array(String)", "'abc'"},
+                {"abc".getBytes(StandardCharsets.UTF_8), "Array(String)", "'abc'"},
+                {42, "Array(String)", "'42'"},
         };
     }
 
