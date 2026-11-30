@@ -29,8 +29,8 @@ import java.util.Map;
 /**
  * Class designed to convert different data types to Java objects.
  * First use-case is to convert ClickHouse data types to String representation.
- * Note: this class is thread-safe. Conversion state is passed in method parameters, not kept in fields,
- * so one instance (for example, {@link #INSTANCE}) can be used by many threads at the same time.
+ * Note: this class is thread-safe. It keeps no conversion state in fields: each array conversion uses
+ * a new writer, so one instance (for example, {@link #INSTANCE}) can be used by many threads at the same time.
  * A subclass that is shared in the same way must not keep per-call state in fields.
  */
 public class DataTypeConverter {
@@ -44,10 +44,6 @@ public class DataTypeConverter {
     private static final String NULL_SCALAR_PARAM = "\\N";
 
     public static final DataTypeConverter INSTANCE = new DataTypeConverter();
-
-    private final ListAsStringWriter listAsStringWriter = new ListAsStringWriter();
-
-    private final ArrayAsStringWriter arrayAsStringWriter = new ArrayAsStringWriter();
 
     public String convertToString(Object value, ClickHouseColumn column) {
         if (value == null) {
@@ -236,11 +232,11 @@ public class DataTypeConverter {
 
     public String arrayToString(Object value, ClickHouseColumn column) {
         if (value instanceof BinaryStreamReader.ArrayValue) {
-            return listAsStringWriter.convert(((BinaryStreamReader.ArrayValue) value).asList(), new StringBuilder(), column);
+            return new ListAsStringWriter(column).convert(((BinaryStreamReader.ArrayValue) value).asList(), new StringBuilder());
         } else if (value.getClass().isArray()) {
-            return arrayAsStringWriter.convert(value, new StringBuilder(), column);
+            return new ArrayAsStringWriter(column).convert(value, new StringBuilder());
         } else if (value instanceof List<?>) {
-            return listAsStringWriter.convert((List<?>) value, new StringBuilder(), column);
+            return new ListAsStringWriter(column).convert((List<?>) value, new StringBuilder());
         }
         return value.toString();
     }
@@ -577,16 +573,19 @@ public class DataTypeConverter {
         }
     }
 
+    /** Keeps the state of one conversion: create a new writer for each value. */
     private final class ArrayAsStringWriter extends BaseCollectionConverter.BaseArrayWriter {
+        private final ClickHouseColumn column;
 
-        ArrayAsStringWriter() {
+        ArrayAsStringWriter(ClickHouseColumn column) {
             super();
+            this.column = column;
         }
 
         @Override
-        protected void onItem(Object item, ListConversionState<Object> state, Appendable appendable, ClickHouseColumn column) {
+        protected void onItem(Object item, ListConversionState<Object> state) {
             if (item == null) {
-                append(appendable, NULL);
+                append(NULL);
                 return;
             }
             ClickHouseColumn elementColumn = column.getArrayBaseColumn() == null ? column : column.getArrayBaseColumn();
@@ -595,12 +594,18 @@ public class DataTypeConverter {
         }
     }
 
+    /** Keeps the state of one conversion: create a new writer for each value. */
     private final class ListAsStringWriter extends BaseCollectionConverter.BaseListWriter {
+        private final ClickHouseColumn column;
+
+        ListAsStringWriter(ClickHouseColumn column) {
+            this.column = column;
+        }
 
         @Override
-        protected void onItem(Object item, ListConversionState<List<?>> state, Appendable appendable, ClickHouseColumn column) {
+        protected void onItem(Object item, ListConversionState<List<?>> state) {
             if (item == null) {
-                append(appendable, NULL);
+                append(NULL);
                 return;
             }
             ClickHouseColumn elementColumn = column.getArrayBaseColumn() == null ? column : column.getArrayBaseColumn();
