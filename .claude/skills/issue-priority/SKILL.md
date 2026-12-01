@@ -83,9 +83,8 @@ both conditions are true:
 
 1. The severity (section 2) is "Wrong data or security" or "Broken, no
    workaround".
-2. The issue shows that customers are affected: it links a Linear customer
-   request (`linear.app`), or a maintainer or a ClickHouse employee says that
-   customers are affected.
+2. The issue shows that customers are affected: a maintainer or a ClickHouse
+   employee says so on the issue.
 
 The reach tiers, the base level, and the modifiers (sections 1, 3, and 4) do
 not apply to a legacy issue. This includes modifier 1: a v1 vulnerability gets
@@ -222,9 +221,9 @@ Apply them in this order:
    pre-release (`vX.Y.Z-rcN`); a patch release of an older line (for example
    `v0.9.9`, published after `v0.10.0`) is not the latest release. The release
    before it is the next lower version that is not a pre-release.
-4. **Customer request in Linear.** The issue links (`linear.app`) a Linear
-   issue for a customer request: up one level, but never to `Urgent` (`High`
-   stays `High`).
+
+A customer need has no modifier: a maintainer raises the level by hand when a
+customer needs it.
 
 A defect on the query path (`Client.query`, `queryAll`, `queryRecords`,
 `Statement.executeQuery`, the getters of `ResultSet`) gets no ingestion
