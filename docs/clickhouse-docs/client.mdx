@@ -1381,9 +1381,9 @@ Table below shows what old options are supported in the new client and their new
 | `ClickHouseHttpOption#AHC_RETRY_ON_FAILURE` | `Client.Builder#retryOnFailures` | |
 | `ClickHouseClientOption#FAILOVER` | ✗ | |
 | `ClickHouseClientOption#REPEAT_ON_SESSION_LOCK` | ✗ | |
-| `ClickHouseClientOption#SESSION_ID` | ✗ | |
-| `ClickHouseClientOption#SESSION_CHECK` | ✗ | |
-| `ClickHouseClientOption#SESSION_TIMEOUT` | ✗ | |
+| `ClickHouseClientOption#SESSION_ID` | `Client.Builder#setSessionId` | |
+| `ClickHouseClientOption#SESSION_CHECK` | `Client.Builder#setSessionCheck` | |
+| `ClickHouseClientOption#SESSION_TIMEOUT` | `Client.Builder#setSessionTimeout` | |
 
 </Tab>
 
@@ -1479,7 +1479,7 @@ Table below shows what old options are supported in the new client and their new
 
 | V1 Configuration | V2 Builder Method | Comments |
 |------------------|-------------------|----------|
-| `ClickHouseDefaults#AUTO_SESSION` | ✗ | Session support will be reviewed |
+| `ClickHouseDefaults#AUTO_SESSION` | ✗ | No automatic session; set one explicitly with `Client.Builder#setSessionId` |
 | `ClickHouseDefaults#BUFFERING` | ✗ | |
 | `ClickHouseDefaults#MAX_REQUESTS` | ✗ | |
 | `ClickHouseDefaults#ROUNDING_MODE` | | |
