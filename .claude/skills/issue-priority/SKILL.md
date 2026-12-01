@@ -222,9 +222,6 @@ Apply them in this order:
    `v0.9.9`, published after `v0.10.0`) is not the latest release. The release
    before it is the next lower version that is not a pre-release.
 
-A customer need has no modifier: a maintainer raises the level by hand when a
-customer needs it.
-
 A defect on the query path (`Client.query`, `queryAll`, `queryRecords`,
 `Statement.executeQuery`, the getters of `ResultSet`) gets no ingestion
 modifier. So at the same reach and severity, a query defect ranks below an
