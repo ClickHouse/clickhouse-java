@@ -334,15 +334,17 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
      * types is returned unchanged.
      */
     private String trimFixedString(String columnLabel, String value) {
-        int end = value.length();
-        while (end > 0 && (value.charAt(end - 1) == '\0' || value.charAt(end - 1) == '\uFFFD')) {
-            end--;
+        final int originalLength = value.length();
+        int lastCharPos = originalLength - 1;
+        while (lastCharPos >= 0 && (value.charAt(lastCharPos) == '\0' || value.charAt(lastCharPos) == '\uFFFD')) {
+            lastCharPos--;
         }
-        if (end == value.length()
+        final int trimmedLength = lastCharPos + 1;
+        if (trimmedLength == originalLength
                 || getSchema().getColumnByName(columnLabel).getValueDataType() != ClickHouseDataType.FixedString) {
             return value;
         }
-        return value.substring(0, end);
+        return value.substring(0, trimmedLength);
     }
 
     @Override
