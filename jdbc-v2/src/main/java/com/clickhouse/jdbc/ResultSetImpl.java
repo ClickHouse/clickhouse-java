@@ -328,7 +328,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
         }
     }
 
-    /**
+     /**
      * Cuts the text of a {@code FixedString} column after its last valid UTF-8 character. The server pads a
      * {@code FixedString(N)} value that is shorter than {@code N} bytes with zero bytes, and a value that is cut to
      * {@code N} bytes can end in an incomplete multi-byte character. The UTF-8 decoding gives {@code '\0'} for a zero
@@ -337,16 +337,20 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
      * with the last complete character. The same characters inside the value are kept. The text of other column
      * types is returned unchanged.
      */
-    private String trimFixedString(String columnLabel, String value) {
-        int end = value.length();
-        while (end > 0 && (value.charAt(end - 1) == '\0' || value.charAt(end - 1) == '\uFFFD')) {
-            end--;
-        }
-        if (end == value.length()
-                || getSchema().getColumnByName(columnLabel).getValueDataType() != ClickHouseDataType.FixedString) {
+     private String trimFixedString(String columnLabel, String value) {
+        if (getSchema().getColumnByName(columnLabel).getValueDataType() != ClickHouseDataType.FixedString) {
             return value;
         }
-        return value.substring(0, end);
+        final int originalLength = value.length();
+        int lastCharPos = originalLength - 1;
+        while (lastCharPos >= 0 && (value.charAt(lastCharPos) == '\0' || value.charAt(lastCharPos) == '\uFFFD')) {
+            lastCharPos--;
+        }
+        final int trimmedLength = lastCharPos + 1;
+        if (trimmedLength == originalLength) {
+            return value;
+        }
+        return value.substring(0, trimmedLength);
     }
 
     @Override
