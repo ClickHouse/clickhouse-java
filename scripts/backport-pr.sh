@@ -22,8 +22,9 @@
 #   -B, --base NAME       branch the PRs were made against, used without gh (default: main)
 #   -b, --branch NAME     name of the new branch (default: backport/<target>/pr-<n>[-<n>...])
 #   -c, --changelog FILE  move the history/latest/*.md files that the PRs add into FILE, at the end of its
-#                         "## Bug Fixes" section (another section: --changelog-section), as one extra commit
-#       --changelog-section TITLE   section heading for --changelog (default: "Bug Fixes")
+#                         "Bug Fixes" section (another section: --changelog-section), as one extra commit
+#       --changelog-section TITLE   section heading for --changelog, matching any "#" level unless prefixed
+#                                   with "#" (default: "Bug Fixes")
 #       --push            push the branch to --push-remote (default: the --remote)
 #       --push-remote NAME
 #       --open-pr         push, then open a PR against <target-branch> with gh (implies --push)
@@ -242,14 +243,38 @@ if [ -n "$added" ]; then
     [ -f "$changelog" ] || die "changelog $changelog does not exist on $target"
     tmp=$(mktemp)
     for f in $added; do cat "$f"; printf '\n'; done > "$tmp"
-    awk -v section="## $changelog_section" -v entries="$tmp" '
+    awk -v section="$changelog_section" -v entries="$tmp" '
+      function hlevel(s,    n) {
+        if (s !~ /^#+[ \t]+/) return 0
+        n = 0
+        while (substr(s, n + 1, 1) == "#") n++
+        return n
+      }
+      function htitle(s,    t) {
+        t = s
+        sub(/^#+[ \t]+/, "", t)
+        sub(/[ \t\r]+$/, "", t)
+        return t
+      }
       { line[NR] = $0 }
       END {
+        want_lvl = hlevel(section)
+        want_title = (want_lvl > 0) ? htitle(section) : section
+        sub(/[ \t\r]+$/, "", want_title)
         s = 0
-        for (i = 1; i <= NR; i++) { t = line[i]; sub(/[ \t\r]+$/, "", t); if (t == section) { s = i; break } }
+        slvl = 0
+        for (i = 1; i <= NR; i++) {
+          lvl = hlevel(line[i])
+          if (lvl > 0 && (want_lvl == 0 || lvl == want_lvl) && htitle(line[i]) == want_title) {
+            s = i; slvl = lvl; break
+          }
+        }
         if (!s) exit 3
         e = NR + 1
-        for (i = s + 1; i <= NR; i++) if (line[i] ~ /^## /) { e = i; break }
+        for (i = s + 1; i <= NR; i++) {
+          lvl = hlevel(line[i])
+          if (lvl > 0 && lvl <= slvl) { e = i; break }
+        }
         last = e - 1
         while (last > s && line[last] ~ /^[ \t\r]*$/) last--
         for (i = 1; i <= last; i++) print line[i]
@@ -259,7 +284,7 @@ if [ -n "$added" ]; then
         while (k > 0 && buf[k] ~ /^[ \t\r]*$/) k--
         for (i = 1; i <= k; i++) print buf[i]
         if (e <= NR) { print ""; for (i = e; i <= NR; i++) print line[i] }
-      }' "$changelog" > "$changelog.tmp" || { rm -f "$changelog.tmp" "$tmp"; die "no '## $changelog_section' section in $changelog"; }
+      }' "$changelog" > "$changelog.tmp" || { rm -f "$changelog.tmp" "$tmp"; die "no '$changelog_section' section in $changelog"; }
     mv "$changelog.tmp" "$changelog"
     rm -f "$tmp"
     # shellcheck disable=SC2086
@@ -267,7 +292,7 @@ if [ -n "$added" ]; then
     git add "$changelog"
     git commit --quiet -m "Move the release notes of $(printf '#%s ' "${prs[@]}" | sed 's/ $//') to $changelog
 
-$target has no history/latest/, so the entries go to the end of \"## $changelog_section\" in $changelog."
+$target has no history/latest/, so the entries go to the end of the \"$changelog_section\" section in $changelog."
     info "moved $(echo "$added" | wc -l | tr -d ' ') release note(s) into $changelog"
   elif ! git ls-tree -d --name-only "$remote/$target" history/latest | grep -q .; then
     info "warning: the PRs add $(echo "$added" | tr '\n' ' ')but $target has no history/latest/."
