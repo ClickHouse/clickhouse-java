@@ -334,14 +334,16 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
      * types is returned unchanged.
      */
     private String trimFixedString(String columnLabel, String value) {
+        if (getSchema().getColumnByName(columnLabel).getValueDataType() != ClickHouseDataType.FixedString) {
+            return value;
+        }
         final int originalLength = value.length();
         int lastCharPos = originalLength - 1;
         while (lastCharPos >= 0 && (value.charAt(lastCharPos) == '\0' || value.charAt(lastCharPos) == '\uFFFD')) {
             lastCharPos--;
         }
         final int trimmedLength = lastCharPos + 1;
-        if (trimmedLength == originalLength
-                || getSchema().getColumnByName(columnLabel).getValueDataType() != ClickHouseDataType.FixedString) {
+        if (trimmedLength == originalLength) {
             return value;
         }
         return value.substring(0, trimmedLength);
