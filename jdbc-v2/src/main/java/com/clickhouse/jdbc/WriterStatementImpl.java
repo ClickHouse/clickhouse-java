@@ -49,16 +49,36 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
 
-    private static final int STREAM_BUFFER_SIZE = 8192;
+    /**
+     * Default maximum size of the read buffer of the stream setters, in bytes or characters.
+     */
+    private static final int DEFAULT_STREAM_BUFFER_SIZE = 8192;
 
     private ByteArrayOutputStream out;
     private ClickHouseBinaryFormatWriter writer;
     private final TableSchema tableSchema;
+    private final int streamBufferSize;
 
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
                                ParsedPreparedStatement parsedStatement)
             throws SQLException {
+        this(connection, originalSql, tableSchema, parsedStatement, DEFAULT_STREAM_BUFFER_SIZE);
+    }
+
+    /**
+     * @param streamBufferSize maximum size of the read buffer of the stream setters, in bytes for an
+     *                         {@code InputStream} and in characters for a {@code Reader}. A setter with a
+     *                         length that is not more than this size reads into an array of that length.
+     * @throws IllegalArgumentException when {@code streamBufferSize} is not positive
+     */
+    public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
+                               ParsedPreparedStatement parsedStatement, int streamBufferSize)
+            throws SQLException {
         super(connection, originalSql, parsedStatement);
+        if (streamBufferSize <= 0) {
+            throw new IllegalArgumentException("Stream buffer size must be positive: " + streamBufferSize);
+        }
+        this.streamBufferSize = streamBufferSize;
 
         if (parsedStatement.getInsertColumns() != null) {
             List<ClickHouseColumn> insertColumns = new ArrayList<>();
@@ -232,7 +252,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, null));
+        writer.setValue(parameterIndex, readBytes(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
@@ -244,7 +264,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, (long) length));
+        writer.setValue(parameterIndex, readBytes(parameterIndex, x, length));
     }
 
     @Override
@@ -255,7 +275,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, null));
+        writer.setValue(parameterIndex, readBytes(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
@@ -278,7 +298,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        writer.setString(parameterIndex, readChars(parameterIndex, x, null));
+        writer.setString(parameterIndex, readChars(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
@@ -297,27 +317,27 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param x              stream, or {@code null}
-     * @param length         number of bytes to read, or {@code null} to read to the end of the stream
+     * @param length         number of bytes to read, or {@link Long#MAX_VALUE} to read to the end of the stream
      * @return the bytes, or {@code null} when {@code x} is {@code null}
      * @throws SQLException when the length is negative, the stream ends before {@code length} bytes,
-     *                      or the stream cannot be read
+     *                      the stream returns more bytes than requested, or the stream cannot be read
      */
-    private byte[] readBytes(int parameterIndex, InputStream x, Long length) throws SQLException {
+    private byte[] readBytes(int parameterIndex, InputStream x, long length) throws SQLException {
         checkStreamLength(parameterIndex, length);
         if (x == null) {
             return null;
         }
         try {
-            if (length != null && length <= STREAM_BUFFER_SIZE) {
+            if (length <= streamBufferSize) {
                 // the value fits one buffer: read it into the result directly
-                byte[] bytes = new byte[length.intValue()];
-                checkStreamEnd(parameterIndex, length, length - fill(x, bytes, bytes.length), "bytes");
+                byte[] bytes = new byte[(int) length];
+                checkStreamEnd(parameterIndex, length, fill(x, bytes, bytes.length));
                 return bytes;
             }
             // the stream can be shorter than the length, so allocate only as the data arrives
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            byte[] buffer = new byte[STREAM_BUFFER_SIZE];
-            long remaining = length == null ? Long.MAX_VALUE : length;
+            byte[] buffer = new byte[streamBufferSize];
+            long remaining = length;
             while (remaining > 0) {
                 int chunk = (int) Math.min(buffer.length, remaining);
                 int read = fill(x, buffer, chunk);
@@ -327,7 +347,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
                     break;
                 }
             }
-            checkStreamEnd(parameterIndex, length, remaining, "bytes");
+            if (length != Long.MAX_VALUE) {
+                checkStreamEnd(parameterIndex, length, bytes.size());
+            }
             return bytes.toByteArray();
         } catch (IOException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
@@ -341,27 +363,28 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param x              reader, or {@code null}
-     * @param length         number of characters to read, or {@code null} to read to the end of the stream
+     * @param length         number of characters to read, or {@link Long#MAX_VALUE} to read to the end of the
+     *                       stream
      * @return the characters, or {@code null} when {@code x} is {@code null}
      * @throws SQLException when the length is negative, the stream ends before {@code length} characters,
-     *                      or the stream cannot be read
+     *                      the stream returns more characters than requested, or the stream cannot be read
      */
-    private String readChars(int parameterIndex, Reader x, Long length) throws SQLException {
+    private String readChars(int parameterIndex, Reader x, long length) throws SQLException {
         checkStreamLength(parameterIndex, length);
         if (x == null) {
             return null;
         }
         try {
-            if (length != null && length <= STREAM_BUFFER_SIZE) {
+            if (length <= streamBufferSize) {
                 // the value fits one buffer: read it into an array of that length, with no builder
-                char[] chars = new char[length.intValue()];
-                checkStreamEnd(parameterIndex, length, length - fill(x, chars, chars.length), "characters");
+                char[] chars = new char[(int) length];
+                checkStreamEnd(parameterIndex, length, fill(x, chars, chars.length));
                 return new String(chars);
             }
             // the stream can be shorter than the length, so allocate only as the data arrives
             StringBuilder chars = new StringBuilder();
-            char[] buffer = new char[STREAM_BUFFER_SIZE];
-            long remaining = length == null ? Long.MAX_VALUE : length;
+            char[] buffer = new char[streamBufferSize];
+            long remaining = length;
             while (remaining > 0) {
                 int chunk = (int) Math.min(buffer.length, remaining);
                 int read = fill(x, buffer, chunk);
@@ -371,7 +394,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
                     break;
                 }
             }
-            checkStreamEnd(parameterIndex, length, remaining, "characters");
+            if (length != Long.MAX_VALUE) {
+                checkStreamEnd(parameterIndex, length, chars.length());
+            }
             return chars.toString();
         } catch (IOException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
@@ -384,12 +409,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * returns 0 bytes ends the data, as -1 does, so a stream that returns 0 cannot make the loop spin.
      *
      * @return number of bytes read, less than {@code length} only when the stream has no more data
+     * @throws IOException when the stream cannot be read, or returns more bytes than requested
      */
     private int fill(InputStream x, byte[] buffer, int length) throws IOException {
         int count = 0;
         int read;
         while (count < length && (read = x.read(buffer, count, length - count)) > 0) {
-            count += read;
+            count = addRead(count, read, length);
         }
         return count;
     }
@@ -399,28 +425,52 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * that returns 0 characters ends the data, as -1 does, so a reader that returns 0 cannot make the loop spin.
      *
      * @return number of characters read, less than {@code length} only when the stream has no more data
+     * @throws IOException when the stream cannot be read, or returns more characters than requested
      */
     private int fill(Reader x, char[] buffer, int length) throws IOException {
         int count = 0;
         int read;
         while (count < length && (read = x.read(buffer, count, length - count)) > 0) {
-            count += read;
+            count = addRead(count, read, length);
         }
         return count;
     }
 
-    private void checkStreamLength(int parameterIndex, Long length) throws SQLException {
-        if (length != null && length < 0) {
+    /**
+     * @return {@code count + read}
+     * @throws IOException when {@code read} is more than the {@code length - count} that was requested
+     */
+    private int addRead(int count, int read, int length) throws IOException {
+        if (read > length - count) {
+            throw new IOException("The stream returned " + read + " for a read of at most " + (length - count));
+        }
+        return count + read;
+    }
+
+    private void checkStreamLength(int parameterIndex, long length) throws SQLException {
+        if (length < 0) {
             throw new SQLException("Stream length cannot be negative: " + length + " (parameter " + parameterIndex
                     + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
     }
 
-    private void checkStreamEnd(int parameterIndex, Long length, long remaining, String unit)
-            throws SQLException {
-        if (length != null && remaining > 0) {
-            throw new SQLException("The stream of parameter " + parameterIndex + " ended after "
-                    + (length - remaining) + " of " + length + " " + unit, ExceptionUtils.SQL_STATE_SQL_ERROR);
+    /**
+     * Checks that a stream of a known length gave exactly {@code length} bytes or characters.
+     *
+     * @param parameterIndex index of the parameter, for the error message
+     * @param length         number of bytes or characters that the stream must give
+     * @param read           number of bytes or characters read from the stream
+     * @throws SQLException          when the stream ended before {@code length}
+     * @throws IllegalStateException when more than {@code length} was read, which is a bug of this class
+     */
+    private void checkStreamEnd(int parameterIndex, long length, long read) throws SQLException {
+        if (read < length) {
+            throw new SQLException("The stream of parameter " + parameterIndex + " ended after " + read + " of "
+                    + length, ExceptionUtils.SQL_STATE_SQL_ERROR);
+        }
+        if (read > length) {
+            throw new IllegalStateException("Read " + read + " from the stream of parameter " + parameterIndex
+                    + ", more than its length " + length);
         }
     }
 

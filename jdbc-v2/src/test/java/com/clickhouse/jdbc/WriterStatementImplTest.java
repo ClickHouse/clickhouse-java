@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc;
 
 import com.clickhouse.client.api.internal.ServerSettings;
+import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.jdbc.internal.SqlParserFacade;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -373,6 +374,45 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"setCharacterStream null with negative length", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, null, -1), "HY000"},
                 {"setBinaryStream read failure", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, failingStream), "07000"},
                 {"setCharacterStream read failure", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, failingReader), "07000"},
+                {"setBinaryStream returns more than requested", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, overReadStream(), 3L), "07000"},
+                {"setBinaryStream returns more than requested above buffer size", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, overReadStream(), 10000L), "07000"},
+                {"setCharacterStream returns more than requested", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, overReadReader(), 3L), "07000"},
+                {"setCharacterStream returns more than requested above buffer size", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, overReadReader(), 10000L), "07000"},
+                {"setBinaryStream with no length returns more than requested", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, overReadStream()), "07000"},
+                {"setCharacterStream with no length returns more than requested", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, overReadReader()), "07000"},
+        };
+    }
+
+    /**
+     * Stream that reports one byte more than requested from {@code read(byte[], int, int)}.
+     */
+    private static InputStream overReadStream() {
+        return new InputStream() {
+            @Override
+            public int read() {
+                return 'a';
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                return length + 1;
+            }
+        };
+    }
+
+    /**
+     * Reader that reports one character more than requested from {@code read(char[], int, int)}.
+     */
+    private static Reader overReadReader() {
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) {
+                return length + 1;
+            }
+
+            @Override
+            public void close() {
+            }
         };
     }
 
@@ -505,6 +545,110 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             SQLException thrown = Assert.expectThrows(SQLException.class, () -> bind.set(ps, 1, null));
             Assert.assertEquals(thrown.getSQLState(), "07000", setter);
             Assert.assertTrue(thrown.getMessage().contains("ended after 2 of"), thrown.getMessage());
+        }
+    }
+
+    private static WriterStatementImpl writerStatement(Connection connection, String table, String sql,
+                                                       int streamBufferSize) throws SQLException {
+        ConnectionImpl impl = connection.unwrap(ConnectionImpl.class);
+        TableSchema tableSchema = impl.getClient().getTableSchema(table, impl.getSchema());
+        return new WriterStatementImpl(impl, sql, tableSchema, impl.getSqlParser().parsePreparedStatement(sql),
+                streamBufferSize);
+    }
+
+    /**
+     * Stream that gives {@code value} and fails the test when a read requests more than 4 bytes.
+     */
+    private static InputStream fourByteReadStream(String value) {
+        ByteArrayInputStream in = new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+        return new InputStream() {
+            @Override
+            public int read() {
+                return in.read();
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                Assert.assertTrue(length <= 4, "read of " + length + " bytes");
+                return in.read(buffer, offset, length);
+            }
+        };
+    }
+
+    /**
+     * Reader that gives {@code value} and fails the test when a read requests more than 4 characters.
+     */
+    private static Reader fourCharReadReader(String value) {
+        StringReader in = new StringReader(value);
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                Assert.assertTrue(length <= 4, "read of " + length + " characters");
+                return in.read(buffer, offset, length);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @DataProvider(name = "fourUnitReadStreamSetters")
+    public static Object[][] fourUnitReadStreamSetters() {
+        return new Object[][] {
+                {"setBinaryStream", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, fourByteReadStream(v))},
+                {"setBinaryStream(long)", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, fourByteReadStream(v + "tail"), (long) utf8Length(v))},
+                {"setCharacterStream", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, fourCharReadReader(v))},
+                {"setCharacterStream(long)", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, fourCharReadReader(v + "tail"), (long) charLength(v))},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "fourUnitReadStreamSetters", timeOut = 60000)
+    public void testWriterReadsStreamWithConfiguredBufferSize(String setter, ParameterSetter bind) throws Exception {
+        String table = "writer_stmt_buffer_size_" + UUID.randomUUID().toString().replace('-', '_');
+        List<String> values = Arrays.asList("", "abc", "abcd", "abcde", "żółwik", "abcdefghi");
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = writerStatement(connection, table,
+                        "INSERT INTO " + table + " VALUES (?, ?)", 4)) {
+                    for (int r = 0; r < values.size(); r++) {
+                        ps.setInt(1, r);
+                        bind.set(ps, 2, values.get(r));
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+
+                List<String> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT s FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(rs.getString(1));
+                    }
+                }
+                Assert.assertEquals(actual, values, setter);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterRejectsNonPositiveStreamBufferSize() throws Exception {
+        try (Connection connection = getJdbcConnection()) {
+            for (int size : new int[] {0, -1}) {
+                IllegalArgumentException thrown = Assert.expectThrows(IllegalArgumentException.class,
+                        () -> writerStatement(connection, "system.numbers", "INSERT INTO system.numbers VALUES (?)", size));
+                Assert.assertEquals(thrown.getMessage(), "Stream buffer size must be positive: " + size);
+            }
         }
     }
 
