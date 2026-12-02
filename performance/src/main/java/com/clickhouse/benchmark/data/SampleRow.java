@@ -70,6 +70,52 @@ public class SampleRow {
     }
 
     /**
+     * Makes a row from the values of a row of the dataset, in the order of the columns:
+     * 10 {@code Double}, 10 {@code String} and 10 {@code Long} values.
+     *
+     * @param values values of one row
+     * @return new row
+     */
+    public static SampleRow of(List<Object> values) {
+        if (values.size() != 30) {
+            throw new IllegalStateException("SampleRow has 30 properties, the row has " + values.size()
+                    + " values");
+        }
+        final SampleRow row = new SampleRow();
+        row.col1 = (Double) values.get(0);
+        row.col2 = (Double) values.get(1);
+        row.col3 = (Double) values.get(2);
+        row.col4 = (Double) values.get(3);
+        row.col5 = (Double) values.get(4);
+        row.col6 = (Double) values.get(5);
+        row.col7 = (Double) values.get(6);
+        row.col8 = (Double) values.get(7);
+        row.col9 = (Double) values.get(8);
+        row.col10 = (Double) values.get(9);
+        row.col11 = (String) values.get(10);
+        row.col12 = (String) values.get(11);
+        row.col13 = (String) values.get(12);
+        row.col14 = (String) values.get(13);
+        row.col15 = (String) values.get(14);
+        row.col16 = (String) values.get(15);
+        row.col17 = (String) values.get(16);
+        row.col18 = (String) values.get(17);
+        row.col19 = (String) values.get(18);
+        row.col20 = (String) values.get(19);
+        row.col21 = (Long) values.get(20);
+        row.col22 = (Long) values.get(21);
+        row.col23 = (Long) values.get(22);
+        row.col24 = (Long) values.get(23);
+        row.col25 = (Long) values.get(24);
+        row.col26 = (Long) values.get(25);
+        row.col27 = (Long) values.get(26);
+        row.col28 = (Long) values.get(27);
+        row.col29 = (Long) values.get(28);
+        row.col30 = (Long) values.get(29);
+        return row;
+    }
+
+    /**
      * Tells if every property has a value: no text is null and no number is zero. The numbers of the dataset
      * are random, so a zero means that the client did not call the setter.
      *
