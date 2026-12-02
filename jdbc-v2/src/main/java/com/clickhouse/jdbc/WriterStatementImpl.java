@@ -302,7 +302,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * @throws SQLException when the length is negative, the stream ends before {@code length} bytes,
      *                      or the stream cannot be read
      */
-    private static byte[] readBytes(int parameterIndex, InputStream x, Long length) throws SQLException {
+    private byte[] readBytes(int parameterIndex, InputStream x, Long length) throws SQLException {
         if (x == null) {
             return null;
         }
@@ -335,7 +335,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * @throws SQLException when the length is negative, the stream ends before {@code length} characters,
      *                      or the stream cannot be read
      */
-    private static String readChars(int parameterIndex, Reader x, Long length) throws SQLException {
+    private String readChars(int parameterIndex, Reader x, Long length) throws SQLException {
         if (x == null) {
             return null;
         }
@@ -357,14 +357,14 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         return chars.toString();
     }
 
-    private static void checkStreamLength(int parameterIndex, Long length) throws SQLException {
+    private void checkStreamLength(int parameterIndex, Long length) throws SQLException {
         if (length != null && length < 0) {
             throw new SQLException("Stream length cannot be negative: " + length + " (parameter " + parameterIndex
                     + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
     }
 
-    private static void checkStreamEnd(int parameterIndex, Long length, long remaining, String unit)
+    private void checkStreamEnd(int parameterIndex, Long length, long remaining, String unit)
             throws SQLException {
         if (length != null && remaining > 0) {
             throw new SQLException("The stream of parameter " + parameterIndex + " ended after "
