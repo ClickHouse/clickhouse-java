@@ -1,6 +1,6 @@
 package com.clickhouse.benchmark.clients;
 
-import com.clickhouse.benchmark.data.SampleRow;
+import com.clickhouse.benchmark.data.DataSetPojo;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.metadata.TableSchema;
@@ -13,20 +13,22 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.infra.Blackhole;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static com.clickhouse.benchmark.TestEnvironment.DB_NAME;
 
 /**
  * Inserts a list of POJOs with {@code Client.insert(table, list)} of client V2. The client takes each value
- * from the getter of a registered class and writes it in format RowBinary.
+ * from the getter of a registered class and writes it in format RowBinary. {@link DataSetPojo} makes that class
+ * from the columns of the table.
  *
- * <p>{@link InsertClient#insertV2RowBinary} writes the same rows from lists of values with
- * {@code RowBinaryFormatWriter}. The benchmark needs a dataset made from {@code sample_dataset.sql}.</p>
+ * <p>The rows are the rows of the filled table, read one time as POJOs. The rows that the dataset keeps in
+ * memory are not used: {@code BenchmarkBase.loadClickHouseRecords} keeps the one record object that client V1
+ * uses again for each row, so they are the same row as many times as the table has rows.</p>
  *
  * <p>After each insert the state counts the rows of the table and empties it, with its own client: a new
- * client for each check would add its connection buffers to the allocation of the benchmark.</p>
+ * client for each check would add its connection buffers to the allocation of the benchmark. After the first
+ * insert it also proves that the table has the content of the filled table.</p>
  */
 public class PojoInsert extends BenchmarkBase {
 
@@ -34,7 +36,9 @@ public class PojoInsert extends BenchmarkBase {
     public static class PojoState {
         Client client;
         String table;
-        List<SampleRow> rows;
+        String source;
+        List<?> rows;
+        boolean contentProved;
 
         // Iteration level so it runs after the environment and the tables are created at trial level.
         // The class is registered in a client of this state, because the clients of the base class are
@@ -42,17 +46,21 @@ public class PojoInsert extends BenchmarkBase {
         @Setup(Level.Iteration)
         public void setup(DataState dataState) {
             table = dataState.tableNameEmpty;
+            source = dataState.tableNameFilled;
             client = getClientV2IncludeDb(false);
             final TableSchema schema = client.getTableSchema(table);
-            SampleRow.check(schema);
-            client.register(SampleRow.class, schema);
+            // The same columns give the same class in each iteration, so the rows are read one time.
+            final DataSetPojo pojo = DataSetPojo.of(schema);
+            client.register(pojo.type(), schema);
             if (rows == null) {
-                final List<List<Object>> values = dataState.dataSet.getRowsOrdered();
-                final List<SampleRow> made = new ArrayList<>(values.size());
-                for (List<Object> row : values) {
-                    made.add(SampleRow.of(row));
+                final TableSchema sourceSchema = client.getTableSchema(source);
+                if (DataSetPojo.of(sourceSchema) != pojo) {
+                    throw new IllegalStateException("The tables " + source + " and " + table
+                            + " do not have the same columns");
                 }
-                rows = made;
+                client.register(pojo.type(), sourceSchema);
+                rows = client.queryAll(getSelectQuery(source), pojo.type(), sourceSchema);
+                pojo.checkFilled(rows.subList(0, Math.min(100, rows.size())));
             }
         }
 
@@ -64,6 +72,17 @@ public class PojoInsert extends BenchmarkBase {
             if (written != rows.size()) {
                 throw new IllegalStateException("The table " + table + " has " + written + " rows after an insert of "
                         + rows.size() + " rows");
+            }
+            if (!contentProved) {
+                // The number of rows does not say that they are the right rows.
+                final String sum = "SELECT toString(sum(cityHash64(*))) AS content FROM `%s`.`%s`";
+                final String inserted = client.queryAll(String.format(sum, DB_NAME, table)).get(0).getString("content");
+                final String expected = client.queryAll(String.format(sum, DB_NAME, source)).get(0).getString("content");
+                if (!inserted.equals(expected)) {
+                    throw new IllegalStateException("The table " + table + " does not have the content of " + source
+                            + " after the insert");
+                }
+                contentProved = true;
             }
             client.queryAll(String.format("TRUNCATE TABLE IF EXISTS `%s`.`%s`", DB_NAME, table));
             syncQuery(table);
