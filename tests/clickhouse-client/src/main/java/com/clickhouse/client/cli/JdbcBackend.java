@@ -109,6 +109,11 @@ final class JdbcBackend implements Backend {
             }
 
             @Override
+            public boolean trimsFixedString() {
+                return true;
+            }
+
+            @Override
             public void close() throws SQLException {
                 rs.close();
             }

@@ -68,22 +68,37 @@ final class TsvRenderer {
     }
 
     private final ChType type;
+    /** N when the client gives the text of this {@code FixedString(N)} column without its zero bytes, else -1. */
+    private final int fixedStringLength;
 
     TsvRenderer(String typeName) {
+        this(typeName, false);
+    }
+
+    /**
+     * @param trimsFixedString true when the client gives the text of a {@code FixedString(N)} column without its
+     *                         trailing zero bytes ({@link Backend.Result#trimsFixedString()})
+     */
+    TsvRenderer(String typeName, boolean trimsFixedString) {
         this.type = ChType.parse(typeName);
+        this.fixedStringLength = trimsFixedString ? fixedStringLength(type) : -1;
     }
 
     /**
      * Writes one top-level value. With raw (the {@code TSVRaw} formats), a top-level string is written without
-     * escapes.
+     * escapes. When the client gives the text of a {@code FixedString(N)} column without its trailing zero bytes,
+     * a value of fewer than N bytes gets zero bytes up to N bytes, as the server writes it.
      */
     void render(TsvOutput out, Object value, boolean raw) {
-        byte[] fixed = paddedFixedString(type, value);
-        if (fixed != null) {
+        if (fixedStringLength >= 0 && value instanceof String) {
+            byte[] bytes = ((String) value).getBytes(StandardCharsets.UTF_8);
+            if (bytes.length < fixedStringLength) {
+                bytes = Arrays.copyOf(bytes, fixedStringLength);
+            }
             if (raw) {
-                out.write(fixed);
+                out.write(bytes);
             } else {
-                writeEscaped(out, fixed, false);
+                writeEscaped(out, bytes, false);
             }
             return;
         }
@@ -314,31 +329,25 @@ final class TsvRenderer {
     }
 
     /**
-     * Returns the bytes of a {@code String} value of a {@code FixedString(N)} column, with zero bytes added up to N
-     * bytes, or null for any other column or value. jdbc-v2 gives the text of such a column without its trailing
-     * zero bytes ({@code docs/features.md}, "{@code FixedString} text reads"), and the server writes all N bytes. A
-     * {@code FixedString} value in a container or a {@code Variant} keeps its N bytes in jdbc-v2, so only the column
-     * value gets the zero bytes back.
+     * Returns N for a {@code FixedString(N)} column, also in {@code Nullable}, {@code LowCardinality} and
+     * {@code SimpleAggregateFunction}, or -1 for any other column. These are the columns whose text jdbc-v2 gives
+     * without the trailing zero bytes ({@code docs/features.md}, "{@code FixedString} text reads"). A
+     * {@code FixedString} value in a container or a {@code Variant} keeps its N bytes in jdbc-v2. A type without a
+     * valid N also gives -1, and its values are written as the client gives them.
      */
-    private static byte[] paddedFixedString(ChType t, Object v) {
-        if (!(v instanceof String)) {
-            return null;
-        }
+    private static int fixedStringLength(ChType t) {
         while (t != null && (t.base.equals("Nullable") || t.base.equals("LowCardinality")
                 || t.base.equals("SimpleAggregateFunction"))) {
             t = t.typeArg(t.base.equals("SimpleAggregateFunction") ? t.args.size() - 1 : 0);
         }
         if (t == null || !t.base.equals("FixedString")) {
-            return null;
+            return -1;
         }
-        int n;
         try {
-            n = Integer.parseInt(t.literalArg(0));
+            return Integer.parseInt(t.literalArg(0));
         } catch (NumberFormatException e) {
-            throw new UnsupportedTypeException(t.toString());
+            return -1;
         }
-        byte[] bytes = ((String) v).getBytes(StandardCharsets.UTF_8);
-        return bytes.length < n ? Arrays.copyOf(bytes, n) : bytes;
     }
 
     /** Returns the bytes of a string-like value, or null when v is not one. */
