@@ -78,6 +78,15 @@ final class TsvRenderer {
      * escapes.
      */
     void render(TsvOutput out, Object value, boolean raw) {
+        byte[] fixed = paddedFixedString(type, value);
+        if (fixed != null) {
+            if (raw) {
+                out.write(fixed);
+            } else {
+                writeEscaped(out, fixed, false);
+            }
+            return;
+        }
         if (raw && value != null && isStringType(type)) {
             byte[] bytes = stringBytes(type, value);
             if (bytes != null) {
@@ -302,6 +311,34 @@ final class TsvRenderer {
             default:
                 return false;
         }
+    }
+
+    /**
+     * Returns the bytes of a {@code String} value of a {@code FixedString(N)} column, with zero bytes added up to N
+     * bytes, or null for any other column or value. jdbc-v2 gives the text of such a column without its trailing
+     * zero bytes ({@code docs/features.md}, "{@code FixedString} text reads"), and the server writes all N bytes. A
+     * {@code FixedString} value in a container or a {@code Variant} keeps its N bytes in jdbc-v2, so only the column
+     * value gets the zero bytes back.
+     */
+    private static byte[] paddedFixedString(ChType t, Object v) {
+        if (!(v instanceof String)) {
+            return null;
+        }
+        while (t != null && (t.base.equals("Nullable") || t.base.equals("LowCardinality")
+                || t.base.equals("SimpleAggregateFunction"))) {
+            t = t.typeArg(t.base.equals("SimpleAggregateFunction") ? t.args.size() - 1 : 0);
+        }
+        if (t == null || !t.base.equals("FixedString")) {
+            return null;
+        }
+        int n;
+        try {
+            n = Integer.parseInt(t.literalArg(0));
+        } catch (NumberFormatException e) {
+            throw new UnsupportedTypeException(t.toString());
+        }
+        byte[] bytes = ((String) v).getBytes(StandardCharsets.UTF_8);
+        return bytes.length < n ? Arrays.copyOf(bytes, n) : bytes;
     }
 
     /** Returns the bytes of a string-like value, or null when v is not one. */

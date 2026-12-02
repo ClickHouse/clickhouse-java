@@ -214,6 +214,19 @@ public class TsvRendererTest {
                 {"IntervalWeek", Period.ofWeeks(2), "2"},
                 {"IntervalSecond", Duration.ofSeconds(-5), "-5"},
                 {"LowCardinality(String)", "a", "a"},
+                // jdbc-v2 gives the text of a FixedString column without the trailing zero bytes. The server writes
+                // all N bytes.
+                {"FixedString(4)", "ab", "ab\\0\\0"},
+                {"Nullable(FixedString(3))", "é", "é\\0"},
+                {"LowCardinality(Nullable(FixedString(2)))", "", "\\0\\0"},
+                {"SimpleAggregateFunction(any, FixedString(3))", "w", "w\\0\\0"},
+                {"Nullable(FixedString(2))", null, "\\N"},
+                {"FixedString(4)", "\0a", "\\0a\\0\\0"},
+                // A value of N or more bytes is not cut: bytes that are not valid UTF-8 became U+FFFD (3 bytes).
+                {"FixedString(2)", "\uFFFDa", "\uFFFDa"},
+                // A FixedString value in a container is not trimmed. A String member of a Variant is not padded.
+                {"Array(FixedString(3))", Arrays.asList("x\0\0", null), "['x\\0\\0',NULL]"},
+                {"Variant(FixedString(4), String, UInt8)", "ab", "ab"},
                 {"SimpleAggregateFunction(sum, UInt64)", BigInteger.valueOf(7), "7"},
                 {"Enum8('a' = 1, 'b' = 2)", new BinaryStreamReader.EnumValue("b", 2), "b"},
                 {"Array(Enum8('a' = 1))", Collections.singletonList("a"), "['a']"},
@@ -243,6 +256,9 @@ public class TsvRendererTest {
         TsvOutput out = new TsvOutput();
         new TsvRenderer("Nullable(String)").render(out, "a\tb", true);
         assertEquals(out.toString(), "a\tb");
+        out = new TsvOutput();
+        new TsvRenderer("Nullable(FixedString(4))").render(out, "a\tb", true);
+        assertEquals(out.toString(), "a\tb\0");
     }
 
     @Test
