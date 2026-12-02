@@ -287,6 +287,45 @@ public class TsvRendererTest {
         assertEquals(out.toString(), "a\tb\0");
     }
 
+    @DataProvider
+    public Object[][] rawValues() {
+        // The expected text is what ClickHouse 26.10 writes for FORMAT TSVRaw and for FORMAT TSV.
+        BinaryStreamReader.EnumValue quote = new BinaryStreamReader.EnumValue("a'b", 1);
+        return new Object[][] {
+                {"SimpleAggregateFunction(any, String)", "a\tb", "a\tb", "a\\tb"},
+                {"SimpleAggregateFunction(anyLast, Nullable(String))", "c\\d", "c\\d", "c\\\\d"},
+                {"SimpleAggregateFunction(any, LowCardinality(String))", "e\nf", "e\nf", "e\\nf"},
+                {"SimpleAggregateFunction(max, FixedString(3))", "g\th", "g\th", "g\\th"},
+                {"SimpleAggregateFunction(any, LowCardinality(Nullable(String)))", "i'j", "i'j", "i\\'j"},
+                {"Nullable(Enum8('a\\'b' = 1))", quote, "a'b", "a\\'b"},
+                {"Nullable(Enum16('a\\'b' = 300))", new BinaryStreamReader.EnumValue("a'b", 300), "a'b", "a\\'b"},
+                {"SimpleAggregateFunction(any, Enum8('a\\'b' = 1))", quote, "a'b", "a\\'b"},
+                // jdbc-v2 gives the label of an Enum as a String.
+                {"SimpleAggregateFunction(any, Enum8('a\\'b' = 1))", "a'b", "a'b", "a\\'b"},
+                {"Variant(String, UInt8)", "a\tb", "a\tb", "a\\tb"},
+                {"Variant(FixedString(3), UInt8)", "c\\d", "c\\d", "c\\\\d"},
+                // Contrast: the values that are not top-level strings are written as in TSV.
+                {"Variant(String, UInt8)", (short) 1, "1", "1"},
+                {"SimpleAggregateFunction(sum, UInt64)", BigInteger.valueOf(5), "5", "5"},
+                {"SimpleAggregateFunction(any, Nullable(String))", null, "\\N", "\\N"},
+                {"Nullable(Enum8('a' = 1))", null, "\\N", "\\N"},
+                {"Array(SimpleAggregateFunction(any, String))", Arrays.asList("a\tb"), "['a\\tb']", "['a\\tb']"},
+                {"Tuple(Nullable(Enum8('a\\'b' = 1)))", new Object[] {quote}, "('a\\'b')", "('a\\'b')"},
+                {"Array(Variant(String, UInt8))", Arrays.asList("a\tb", (short) 1), "['a\\tb',1]", "['a\\tb',1]"},
+                {"Map(String, Nullable(String))", new LinkedHashMap<>(Collections.singletonMap("k\t", "v\n")),
+                        "{'k\\t':'v\\n'}", "{'k\\t':'v\\n'}"},
+        };
+    }
+
+    /** A Raw format writes a top-level string without escapes, also in a wrapper type. Nested values are escaped. */
+    @Test(dataProvider = "rawValues")
+    public void testRenderRawWrapped(String type, Object value, String raw, String escaped) {
+        TsvOutput out = new TsvOutput();
+        new TsvRenderer(type).render(out, value, true);
+        assertEquals(out.toString(), raw);
+        assertEquals(render(type, value), escaped);
+    }
+
     @Test
     public void testRenderUnsupported() {
         // A map without order cannot be written.

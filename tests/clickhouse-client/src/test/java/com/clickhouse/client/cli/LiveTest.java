@@ -124,6 +124,14 @@ public class LiveTest {
             "1 AS format FROM numbers(1)",
             "1 FORMAT TSVWithNamesAndTypes",
             "'a\\tb' AS `x y` FORMAT TSVRawWithNames",
+            // A Raw format writes a top-level string without escapes, also in a wrapper type.
+            "CAST('a\\tb' AS SimpleAggregateFunction(any, String)), CAST('c\\\\d' AS SimpleAggregateFunction(anyLast, Nullable(String))), CAST('e\\nf' AS SimpleAggregateFunction(max, LowCardinality(String))), CAST('g\\th' AS SimpleAggregateFunction(any, FixedString(3))) FORMAT TSVRaw",
+            "CAST('a\\'b' AS Nullable(Enum8('a\\'b' = 1))), CAST('c\\'d' AS Nullable(Enum16('c\\'d' = 300))), CAST('a\\'b' AS SimpleAggregateFunction(any, Enum8('a\\'b' = 1))) FORMAT TabSeparatedRaw",
+            "CAST('a\\tb' AS Variant(String, UInt8)), CAST(toFixedString('c\\\\d', 3) AS Variant(FixedString(3), UInt8)), CAST(1 AS Variant(String, UInt8)) FORMAT TSVRawWithNames",
+            "CAST(NULL AS SimpleAggregateFunction(any, Nullable(String))), CAST(NULL AS Nullable(Enum8('a' = 1))), CAST(NULL AS Variant(String, UInt8)) FORMAT TabSeparatedRawWithNamesAndTypes",
+            // Contrast: values in a container stay escaped and quoted, and TSV escapes the same values.
+            "[CAST('a\\tb' AS SimpleAggregateFunction(any, String))], tuple(CAST('a\\'b' AS Nullable(Enum8('a\\'b' = 1)))), [CAST('a\\tb' AS Variant(String, UInt8))] FORMAT TSVRaw",
+            "CAST('a\\tb' AS SimpleAggregateFunction(any, String)), CAST('a\\'b' AS Nullable(Enum8('a\\'b' = 1))), CAST('a\\tb' AS Variant(String, UInt8))",
     };
 
     /**

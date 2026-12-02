@@ -102,17 +102,19 @@ final class TsvRenderer {
             }
             return;
         }
-        if (raw && value != null && isStringType(type)) {
-            byte[] bytes = stringBytes(type, value);
-            if (bytes != null) {
-                out.write(bytes);
-                return;
-            }
-        }
-        renderValue(out, type, value, false);
+        renderValue(out, type, value, false, raw);
     }
 
     static void renderValue(TsvOutput out, ChType t, Object v, boolean nested) {
+        renderValue(out, t, v, nested, false);
+    }
+
+    /**
+     * With raw, a string that is not nested is written without escapes. {@code Nullable}, {@code LowCardinality},
+     * {@code SimpleAggregateFunction} and {@code Variant} write the text of their inner type, so they keep raw; the
+     * values in a container are nested, and stay escaped and quoted.
+     */
+    private static void renderValue(TsvOutput out, ChType t, Object v, boolean nested, boolean raw) {
         switch (t.base) {
             case "Nullable":
             case "LowCardinality": {
@@ -120,7 +122,7 @@ final class TsvRenderer {
                 if (inner == null) {
                     throw new UnsupportedTypeException(t.toString());
                 }
-                renderValue(out, inner, v, nested);
+                renderValue(out, inner, v, nested, raw);
                 return;
             }
             case "SimpleAggregateFunction": {
@@ -128,7 +130,7 @@ final class TsvRenderer {
                 if (inner == null) {
                     throw new UnsupportedTypeException(t.toString());
                 }
-                renderValue(out, inner, v, nested);
+                renderValue(out, inner, v, nested, raw);
                 return;
             }
             default:
@@ -185,7 +187,11 @@ final class TsvRenderer {
                 if (bytes == null) {
                     throw new ValueMismatchException(t, v);
                 }
-                writeEscaped(out, bytes, nested);
+                if (raw && !nested) {
+                    out.write(bytes);
+                } else {
+                    writeEscaped(out, bytes, nested);
+                }
                 return;
             }
             case "Decimal":
@@ -291,7 +297,7 @@ final class TsvRenderer {
                 renderGeometry(out, t, v);
                 return;
             case "Variant":
-                renderVariant(out, t, v, nested);
+                renderVariant(out, t, v, nested, raw);
                 return;
             case "QBit": {
                 // QBit(T, dimension) is written as an array of its element type.
@@ -309,22 +315,6 @@ final class TsvRenderer {
                     return;
                 }
                 throw new UnsupportedTypeException(t.toString());
-        }
-    }
-
-    static boolean isStringType(ChType t) {
-        while ((t.base.equals("Nullable") || t.base.equals("LowCardinality")) && t.typeArg(0) != null) {
-            t = t.typeArg(0);
-        }
-        switch (t.base) {
-            case "String":
-            case "FixedString":
-            case "Enum8":
-            case "Enum16":
-            case "Enum":
-                return true;
-            default:
-                return false;
         }
     }
 
@@ -735,7 +725,7 @@ final class TsvRenderer {
      * Writes a {@code Variant} value. The client gives the value of the active member only, so the member type is
      * the first one that accepts the Java value.
      */
-    private static void renderVariant(TsvOutput out, ChType t, Object v, boolean nested) {
+    private static void renderVariant(TsvOutput out, ChType t, Object v, boolean nested, boolean raw) {
         int mark = out.size();
         RuntimeException last = null;
         for (ChType.Arg a : t.args) {
@@ -743,7 +733,7 @@ final class TsvRenderer {
                 throw new UnsupportedTypeException(t.toString());
             }
             try {
-                renderValue(out, a.type, v, nested);
+                renderValue(out, a.type, v, nested, raw);
                 return;
             } catch (ValueMismatchException | UnsupportedTypeException e) {
                 out.truncate(mark);
