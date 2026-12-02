@@ -390,6 +390,124 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    /**
+     * Stream that gives {@code value} in parts of at most 1000 bytes, then returns 0 from
+     * {@code read(byte[], int, int)} instead of -1.
+     */
+    private static InputStream zeroReadStream(String value) {
+        ByteArrayInputStream in = new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+        return new InputStream() {
+            @Override
+            public int read() {
+                return in.read();
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                return in.available() == 0 ? 0 : in.read(buffer, offset, Math.min(length, 1000));
+            }
+        };
+    }
+
+    /**
+     * Reader that gives {@code value} in parts of at most 1000 characters, then returns 0 from
+     * {@code read(char[], int, int)} instead of -1.
+     */
+    private static Reader zeroReadReader(String value) {
+        return new Reader() {
+            private int position;
+
+            @Override
+            public int read(char[] buffer, int offset, int length) {
+                int count = Math.min(Math.min(length, 1000), value.length() - position);
+                value.getChars(position, position + count, buffer, offset);
+                position += count;
+                return count;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @DataProvider(name = "zeroReadStreamSetters")
+    public static Object[][] zeroReadStreamSetters() {
+        return new Object[][] {
+                {"setBinaryStream", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, zeroReadStream(v))},
+                {"setBinaryStream(long)", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, zeroReadStream(v + "tail"), (long) utf8Length(v))},
+                {"setCharacterStream", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, zeroReadReader(v))},
+                {"setCharacterStream(long)", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, zeroReadReader(v + "tail"), (long) charLength(v))},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "zeroReadStreamSetters", timeOut = 60000)
+    public void testWriterReadsStreamUpToLengthOrEnd(String setter, ParameterSetter bind) throws Exception {
+        String table = "writer_stmt_zero_read_" + UUID.randomUUID().toString().replace('-', '_');
+        char[] chunk = new char[8192];
+        Arrays.fill(chunk, 'a');
+        String bufferSize = new String(chunk);
+        List<String> values = Arrays.asList("", "żółw", bufferSize, bufferSize + "b", bufferSize + bufferSize + "żółw",
+                bufferSize.replace('a', 'ż'));
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    for (int r = 0; r < values.size(); r++) {
+                        ps.setInt(1, r);
+                        bind.set(ps, 2, values.get(r));
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+
+                List<String> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT s FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(rs.getString(1));
+                    }
+                }
+                Assert.assertEquals(actual, values, setter);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "shortZeroReadStreams")
+    public static Object[][] shortZeroReadStreams() {
+        return new Object[][] {
+                {"setBinaryStream", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, zeroReadStream("ab"), 3L)},
+                {"setBinaryStream above buffer size", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, zeroReadStream("ab"), 10000L)},
+                {"setCharacterStream", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, zeroReadReader("ab"), 3L)},
+                {"setCharacterStream above buffer size", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, zeroReadReader("ab"), 10000L)},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "shortZeroReadStreams", timeOut = 60000)
+    public void testWriterStreamSetterFailsForShortStreamThatReturnsZero(String setter, ParameterSetter bind)
+            throws Exception {
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement ps = connection.prepareStatement("INSERT INTO system.numbers VALUES (?)")) {
+            Assert.assertTrue(ps instanceof WriterStatementImpl);
+            SQLException thrown = Assert.expectThrows(SQLException.class, () -> bind.set(ps, 1, null));
+            Assert.assertEquals(thrown.getSQLState(), "07000", setter);
+            Assert.assertTrue(thrown.getMessage().contains("ended after 2 of"), thrown.getMessage());
+        }
+    }
+
     private static boolean hasNonNullableColumnMessage(Throwable thrown) {
         for (Throwable t = thrown; t != null; t = t.getCause()) {
             if (t.getMessage() != null && t.getMessage().contains("An attempt to write null into not nullable column")) {

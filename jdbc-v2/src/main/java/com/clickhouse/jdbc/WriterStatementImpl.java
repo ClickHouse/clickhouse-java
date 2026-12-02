@@ -307,21 +307,32 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         if (x == null) {
             return null;
         }
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        byte[] buffer = new byte[STREAM_BUFFER_SIZE];
-        long remaining = length == null ? Long.MAX_VALUE : length;
         try {
-            int read;
-            while (remaining > 0 && (read = x.read(buffer, 0, (int) Math.min(buffer.length, remaining))) != -1) {
+            if (length != null && length <= STREAM_BUFFER_SIZE) {
+                // the value fits one buffer: read it into the result directly
+                byte[] bytes = new byte[length.intValue()];
+                checkStreamEnd(parameterIndex, length, length - fill(x, bytes, bytes.length), "bytes");
+                return bytes;
+            }
+            // the stream can be shorter than the length, so allocate only as the data arrives
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[STREAM_BUFFER_SIZE];
+            long remaining = length == null ? Long.MAX_VALUE : length;
+            while (remaining > 0) {
+                int chunk = (int) Math.min(buffer.length, remaining);
+                int read = fill(x, buffer, chunk);
                 bytes.write(buffer, 0, read);
                 remaining -= read;
+                if (read < chunk) {
+                    break;
+                }
             }
+            checkStreamEnd(parameterIndex, length, remaining, "bytes");
+            return bytes.toByteArray();
         } catch (IOException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
-        checkStreamEnd(parameterIndex, length, remaining, "bytes");
-        return bytes.toByteArray();
     }
 
     /**
@@ -340,21 +351,62 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         if (x == null) {
             return null;
         }
-        StringBuilder chars = new StringBuilder();
-        char[] buffer = new char[STREAM_BUFFER_SIZE];
-        long remaining = length == null ? Long.MAX_VALUE : length;
         try {
-            int read;
-            while (remaining > 0 && (read = x.read(buffer, 0, (int) Math.min(buffer.length, remaining))) != -1) {
+            if (length != null && length <= STREAM_BUFFER_SIZE) {
+                // the value fits one buffer: read it into an array of that length, with no builder
+                char[] chars = new char[length.intValue()];
+                checkStreamEnd(parameterIndex, length, length - fill(x, chars, chars.length), "characters");
+                return new String(chars);
+            }
+            // the stream can be shorter than the length, so allocate only as the data arrives
+            StringBuilder chars = new StringBuilder();
+            char[] buffer = new char[STREAM_BUFFER_SIZE];
+            long remaining = length == null ? Long.MAX_VALUE : length;
+            while (remaining > 0) {
+                int chunk = (int) Math.min(buffer.length, remaining);
+                int read = fill(x, buffer, chunk);
                 chars.append(buffer, 0, read);
                 remaining -= read;
+                if (read < chunk) {
+                    break;
+                }
             }
+            checkStreamEnd(parameterIndex, length, remaining, "characters");
+            return chars.toString();
         } catch (IOException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
-        checkStreamEnd(parameterIndex, length, remaining, "characters");
-        return chars.toString();
+    }
+
+    /**
+     * Reads into {@code buffer} until {@code length} bytes are read or the stream has no more data. A read that
+     * returns 0 bytes ends the data, as -1 does, so a stream that returns 0 cannot make the loop spin.
+     *
+     * @return number of bytes read, less than {@code length} only when the stream has no more data
+     */
+    private int fill(InputStream x, byte[] buffer, int length) throws IOException {
+        int count = 0;
+        int read;
+        while (count < length && (read = x.read(buffer, count, length - count)) > 0) {
+            count += read;
+        }
+        return count;
+    }
+
+    /**
+     * Reads into {@code buffer} until {@code length} characters are read or the stream has no more data. A read
+     * that returns 0 characters ends the data, as -1 does, so a reader that returns 0 cannot make the loop spin.
+     *
+     * @return number of characters read, less than {@code length} only when the stream has no more data
+     */
+    private int fill(Reader x, char[] buffer, int length) throws IOException {
+        int count = 0;
+        int read;
+        while (count < length && (read = x.read(buffer, count, length - count)) > 0) {
+            count += read;
+        }
+        return count;
     }
 
     private void checkStreamLength(int parameterIndex, Long length) throws SQLException {
