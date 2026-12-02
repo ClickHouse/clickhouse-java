@@ -303,10 +303,10 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      *                      or the stream cannot be read
      */
     private byte[] readBytes(int parameterIndex, InputStream x, Long length) throws SQLException {
+        checkStreamLength(parameterIndex, length);
         if (x == null) {
             return null;
         }
-        checkStreamLength(parameterIndex, length);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buffer = new byte[STREAM_BUFFER_SIZE];
         long remaining = length == null ? Long.MAX_VALUE : length;
@@ -336,10 +336,10 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      *                      or the stream cannot be read
      */
     private String readChars(int parameterIndex, Reader x, Long length) throws SQLException {
+        checkStreamLength(parameterIndex, length);
         if (x == null) {
             return null;
         }
-        checkStreamLength(parameterIndex, length);
         StringBuilder chars = new StringBuilder();
         char[] buffer = new char[STREAM_BUFFER_SIZE];
         long remaining = length == null ? Long.MAX_VALUE : length;

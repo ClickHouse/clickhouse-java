@@ -369,6 +369,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"setCharacterStream shorter than length", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, reader("ab"), 3L), "07000"},
                 {"setBinaryStream negative length", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, utf8Stream("ab"), -1), "HY000"},
                 {"setCharacterStream negative length", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, reader("ab"), -1), "HY000"},
+                {"setBinaryStream null with negative length", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, null, -1), "HY000"},
+                {"setCharacterStream null with negative length", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, null, -1), "HY000"},
                 {"setBinaryStream read failure", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, failingStream), "07000"},
                 {"setCharacterStream read failure", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, failingReader), "07000"},
         };
