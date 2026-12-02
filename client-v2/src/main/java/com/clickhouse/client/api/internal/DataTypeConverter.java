@@ -141,8 +141,8 @@ public class DataTypeConverter {
         } else if (value instanceof LocalDate) {
             return formatter.format(((LocalDate)value));
         } else if (value instanceof java.sql.Date) {
-            java.sql.Date date = (java.sql.Date) value;
-            return formatter.format(ZonedDateTime.ofInstant(Instant.ofEpochMilli(date.getTime()), UTC_ZONE_ID));
+            // java.sql.Date is a local date in the JVM default time zone, not an instant in UTC
+            return formatter.format(((java.sql.Date) value).toLocalDate());
         } else if (value instanceof  java.sql.Time) {
             return formatter.format(EPOCH_START_OF_THE_DAY);
         } else if (value instanceof Date) {
