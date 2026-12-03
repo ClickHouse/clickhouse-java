@@ -103,8 +103,12 @@ jobs:
             "https://$TEST_CLICKHOUSE_HOST:8443/?database=$TEST_DB_NAME&wait_end_of_query=1" \
             --data-binary "SELECT 1"
       - name: Test ${{ matrix.project }}
+        # TestNG verbosity 5 prints each test as it starts and finishes, and the test output goes to the
+        # console instead of target/*-reports, so a slow or hanging run shows where it is.
         run: |
-          mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true verify
+          mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true \
+            -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
+            verify
       - name: Cleanup Database Unconditionally
         if: always()
         run: |
