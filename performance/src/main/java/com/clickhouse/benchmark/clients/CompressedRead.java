@@ -71,17 +71,18 @@ public class CompressedRead extends BenchmarkBase {
 
     @Benchmark
     public void decodeV2(DataState dataState, CompressedState state, Blackhole blackhole) throws Exception {
-        InputStream input = new CompressedBlockInputStream(new ByteArrayInputStream(state.compressed),
+        try (InputStream input = new CompressedBlockInputStream(new ByteArrayInputStream(state.compressed),
                 LZ4_FACTORY.fastDecompressor(), BUFFER_SIZE);
-        RowBinaryWithNamesAndTypesFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(input,
-                new QuerySettings()
-                        .setUseTimeZone("UTC")
-                        .setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes),
-                new BinaryStreamReader.DefaultByteBufferAllocator());
-        final int columnCount = dataState.dataSet.getSchema().getColumns().size();
-        while (reader.next() != null) {
-            for (int i = 1; i <= columnCount; i++) {
-                blackhole.consume(reader.readValue(i));
+             RowBinaryWithNamesAndTypesFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(input,
+                     new QuerySettings()
+                             .setUseTimeZone("UTC")
+                             .setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes),
+                     new BinaryStreamReader.DefaultByteBufferAllocator())) {
+            final int columnCount = dataState.dataSet.getSchema().getColumns().size();
+            while (reader.next() != null) {
+                for (int i = 1; i <= columnCount; i++) {
+                    blackhole.consume(reader.readValue(i));
+                }
             }
         }
     }

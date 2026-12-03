@@ -48,19 +48,26 @@ public class PojoInsert extends BenchmarkBase {
             table = dataState.tableNameEmpty;
             source = dataState.tableNameFilled;
             client = getClientV2IncludeDb(false);
-            final TableSchema schema = client.getTableSchema(table);
-            // The same columns give the same class in each iteration, so the rows are read one time.
-            final DataSetPojo pojo = DataSetPojo.of(schema);
-            client.register(pojo.type(), schema);
-            if (rows == null) {
-                final TableSchema sourceSchema = client.getTableSchema(source);
-                if (DataSetPojo.of(sourceSchema) != pojo) {
-                    throw new IllegalStateException("The tables " + source + " and " + table
-                            + " do not have the same columns");
+            try {
+                final TableSchema schema = client.getTableSchema(table);
+                // The same columns give the same class in each iteration, so the rows are read one time.
+                final DataSetPojo pojo = DataSetPojo.of(schema);
+                client.register(pojo.type(), schema);
+                if (rows == null) {
+                    final TableSchema sourceSchema = client.getTableSchema(source);
+                    if (DataSetPojo.of(sourceSchema) != pojo) {
+                        throw new IllegalStateException("The tables " + source + " and " + table
+                                + " do not have the same columns");
+                    }
+                    client.register(pojo.type(), sourceSchema);
+                    final List<?> read = client.queryAll(getSelectQuery(source), pojo.type(), sourceSchema);
+                    pojo.checkFilled(read.subList(0, Math.min(100, read.size())));
+                    rows = read;
                 }
-                client.register(pojo.type(), sourceSchema);
-                rows = client.queryAll(getSelectQuery(source), pojo.type(), sourceSchema);
-                pojo.checkFilled(rows.subList(0, Math.min(100, rows.size())));
+            } catch (RuntimeException e) {
+                // The teardown does not run after a setup that failed.
+                client.close();
+                throw e;
             }
         }
 

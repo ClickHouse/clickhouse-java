@@ -36,12 +36,18 @@ public class QueryAll extends BenchmarkBase {
         @Setup(Level.Iteration)
         public void setup(DataState dataState) {
             client = getClientV2IncludeDb(false);
-            schema = client.getTableSchema(dataState.tableNameFilled);
-            pojo = DataSetPojo.of(schema);
-            client.register(pojo.type(), schema);
-            query = getSelectQuery(dataState.tableNameFilled);
-            // The client only logs a column that has no setter. Prove one time that it fills the rows.
-            pojo.checkFilled(client.queryAll(query + " LIMIT 100", pojo.type(), schema));
+            try {
+                schema = client.getTableSchema(dataState.tableNameFilled);
+                pojo = DataSetPojo.of(schema);
+                client.register(pojo.type(), schema);
+                query = getSelectQuery(dataState.tableNameFilled);
+                // The client only logs a column that has no setter. Prove one time that it fills the rows.
+                pojo.checkFilled(client.queryAll(query + " LIMIT 100", pojo.type(), schema));
+            } catch (RuntimeException e) {
+                // The teardown does not run after a setup that failed.
+                client.close();
+                throw e;
+            }
         }
 
         @TearDown(Level.Iteration)

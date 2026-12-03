@@ -16,6 +16,7 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.infra.Blackhole;
 
+import java.io.InputStream;
 import java.util.List;
 
 /**
@@ -64,18 +65,22 @@ public class TypedRead extends BenchmarkBase {
 
     @Benchmark
     public void queryV2(DataState dataState, Blackhole blackhole) throws Exception {
-        try (QueryResponse response = clientV2.query(getSelectQuery(dataState.tableNameFilled)).get()) {
-            readAll(clientV2.newBinaryFormatReader(response), blackhole);
+        try (QueryResponse response = clientV2.query(getSelectQuery(dataState.tableNameFilled)).get();
+             ClickHouseBinaryFormatReader reader = clientV2.newBinaryFormatReader(response)) {
+            readAll(reader, blackhole);
         }
     }
 
     @Benchmark
     public void decodeV2(ResponseState state, Blackhole blackhole) throws Exception {
-        readAll(new RowBinaryWithNamesAndTypesFormatReader(ClickHouseInputStream.of(state.response),
-                new QuerySettings()
-                        .setUseTimeZone("UTC")
-                        .setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes),
-                new BinaryStreamReader.DefaultByteBufferAllocator()), blackhole);
+        try (InputStream input = ClickHouseInputStream.of(state.response);
+             ClickHouseBinaryFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(input,
+                     new QuerySettings()
+                             .setUseTimeZone("UTC")
+                             .setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes),
+                     new BinaryStreamReader.DefaultByteBufferAllocator())) {
+            readAll(reader, blackhole);
+        }
     }
 
     private static void readAll(ClickHouseBinaryFormatReader reader, Blackhole blackhole) {
