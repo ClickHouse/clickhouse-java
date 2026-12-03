@@ -5,6 +5,11 @@
             <insert_quorum>3</insert_quorum>
             <insert_quorum_timeout>600000</insert_quorum_timeout>
             <default_table_engine>ReplicatedMergeTree</default_table_engine>
+            <!-- A DDL query in the Replicated test database returns only after all replicas complete it, also
+                 the startup of a new table. Without this, an insert immediately after CREATE TABLE can add a part
+                 while a replica copies the new table from another replica. That replica then does not count for
+                 the quorum of the insert, and the insert waits until the timeout. -->
+            <database_replicated_enforce_synchronous_settings>1</database_replicated_enforce_synchronous_settings>
         </default>
     </profiles>
 </clickhouse>
