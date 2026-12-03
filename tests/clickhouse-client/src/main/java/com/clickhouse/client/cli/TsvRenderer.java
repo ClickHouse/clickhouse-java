@@ -91,18 +91,15 @@ final class TsvRenderer {
      */
     void render(TsvOutput out, Object value, boolean raw) {
         if (fixedStringLength >= 0 && value instanceof String) {
-            byte[] bytes = ((String) value).getBytes(StandardCharsets.UTF_8);
-            if (bytes.length < fixedStringLength) {
-                bytes = Arrays.copyOf(bytes, fixedStringLength);
-            }
-            if (raw) {
-                out.write(bytes);
-            } else {
-                writeEscaped(out, bytes, false);
-            }
-            return;
+            value = padFixedString((String) value, fixedStringLength);
         }
         renderValue(out, type, value, false, raw);
+    }
+
+    /** Adds zero characters to s up to n UTF-8 bytes. A value of n or more bytes is not changed. */
+    private static String padFixedString(String s, int n) {
+        int missing = n - s.getBytes(StandardCharsets.UTF_8).length;
+        return missing > 0 ? s + "\0".repeat(missing) : s;
     }
 
     static void renderValue(TsvOutput out, ChType t, Object v, boolean nested) {
