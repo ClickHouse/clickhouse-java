@@ -67,7 +67,9 @@ jobs:
         run: mvn --also-make --batch-mode --no-transfer-progress -DskipTests=true -Dmaven.javadoc.skip=true install
       - name: Generate Database Name
         run: |
-          RANDOM_DB="clickhouse_java_test_${GITHUB_RUN_ID}_${RANDOM}"
+          # cloud-cleanup.yml drops this database, and the ones tests derive from its name,
+          # once the epoch-ms timestamp in the name is older than its TTL
+          RANDOM_DB="clickhouse_java_test_${GITHUB_RUN_ID}_${RANDOM}_$(date +%s%3N)"
           echo "TEST_DB_NAME=$RANDOM_DB" >> $GITHUB_ENV
           echo "Generated database name: $RANDOM_DB"
       - name: Create Temporary Database
@@ -109,13 +111,3 @@ jobs:
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true \
             -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify
-      - name: Cleanup Database Unconditionally
-        if: always()
-        run: |
-          if [ -n "$TEST_DB_NAME" ]; then
-            DROP_STMT="DROP DATABASE IF EXISTS \`$TEST_DB_NAME\`"
-            echo "Cleaning up database: \`$TEST_DB_NAME\` with statement '$DROP_STMT'";
-            curl --fail-with-body -s -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" "https://$TEST_CLICKHOUSE_HOST:8443/?wait_end_of_query=1" --data-binary "$DROP_STMT";
-          else
-            echo "No database name was generated; skipping cleanup.";
-          fi;
