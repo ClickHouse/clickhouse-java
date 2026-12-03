@@ -1,9 +1,12 @@
 package com.clickhouse.benchmark.clients;
 
+import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.data_formats.RowBinaryWithNamesAndTypesFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.internal.CompressedBlockInputStream;
+import com.clickhouse.client.api.internal.CompressedBlockOutputStream;
+import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.client.internal.net.jpountz.lz4.LZ4Factory;
 import com.clickhouse.data.ClickHouseFormat;
@@ -15,19 +18,10 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.infra.Blackhole;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-
-import static com.clickhouse.benchmark.TestEnvironment.DB_NAME;
-import static com.clickhouse.benchmark.TestEnvironment.getHost;
-import static com.clickhouse.benchmark.TestEnvironment.getPassword;
-import static com.clickhouse.benchmark.TestEnvironment.getPort;
-import static com.clickhouse.benchmark.TestEnvironment.getUsername;
-import static com.clickhouse.benchmark.TestEnvironment.isSsl;
 
 /**
  * Reads all rows of an LZ4 block-compressed response from memory with client V2: the decompression
@@ -38,8 +32,10 @@ import static com.clickhouse.benchmark.TestEnvironment.isSsl;
  * is not compressed. This benchmark is the path between them: the binary reader asks the decompressing stream
  * for 1 to 8 bytes at a time.</p>
  *
- * <p>The bytes are the body that the server sends for {@code compress=1}. They are read one time, with a plain
- * HTTP request, because the client decompresses every response that it asks the server to compress.</p>
+ * <p>The response is read one time through a client of this benchmark and then compressed in memory with the
+ * stream that the client uses for its own requests ({@link CompressedBlockOutputStream}), in blocks of the size
+ * that the server sends. The client gives no access to the compressed bytes of a response: it decompresses
+ * every response that it asks the server to compress.</p>
  */
 public class CompressedRead extends BenchmarkBase {
 
@@ -47,6 +43,9 @@ public class CompressedRead extends BenchmarkBase {
 
     private static final int BUFFER_SIZE =
             ClientConfigProperties.CLIENT_NETWORK_BUFFER_SIZE.getOrDefault(Collections.emptyMap());
+
+    // The server sends a compressed response in blocks of 1 MiB of data.
+    private static final int BLOCK_SIZE = 1024 * 1024;
 
     @State(Scope.Benchmark)
     public static class CompressedState {
@@ -58,25 +57,15 @@ public class CompressedRead extends BenchmarkBase {
             if (compressed != null) {
                 return;
             }
-            URL url = new URL((isSsl() ? "https" : "http") + "://" + getHost() + ":" + getPort()
-                    + "/?database=" + DB_NAME + "&compress=1&network_compression_method=lz4");
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setRequestProperty("X-ClickHouse-User", getUsername());
-            connection.setRequestProperty("X-ClickHouse-Key", getPassword());
-            String query = getSelectQuery(dataState.tableNameFilled) + " FORMAT "
-                    + ClickHouseFormat.RowBinaryWithNamesAndTypes.name();
-            try (OutputStream out = connection.getOutputStream()) {
-                out.write(query.getBytes(StandardCharsets.UTF_8));
+            final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (Client client = getClientV2IncludeDb(false);
+                 QueryResponse response = client.query(getSelectQuery(dataState.tableNameFilled),
+                         new QuerySettings().setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes)).get();
+                 OutputStream out = new CompressedBlockOutputStream.LZ4OutputStream(bytes,
+                         LZ4_FACTORY.fastCompressor(), BLOCK_SIZE)) {
+                response.getInputStream().transferTo(out);
             }
-            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                throw new IllegalStateException("The server answered " + connection.getResponseCode());
-            }
-            try (InputStream in = connection.getInputStream()) {
-                compressed = in.readAllBytes();
-            }
-            connection.disconnect();
+            compressed = bytes.toByteArray();
         }
     }
 

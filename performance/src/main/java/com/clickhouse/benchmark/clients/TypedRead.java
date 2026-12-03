@@ -8,6 +8,7 @@ import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseFormat;
+import com.clickhouse.data.ClickHouseInputStream;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Scope;
@@ -15,7 +16,6 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.infra.Blackhole;
 
-import java.io.InputStream;
 import java.util.List;
 
 /**
@@ -27,8 +27,9 @@ import java.util.List;
  * value two times: as an object and with the getter. This benchmark is the case between them.</p>
  *
  * <p>{@link #queryV2} reads the response of a query. {@link #decodeV2} reads the same response from memory,
- * without the network and the server. Its stream has no lock: the {@code read} methods of
- * {@link java.io.ByteArrayInputStream} are synchronized, and the reader calls them for each value.</p>
+ * without the network and the server, through the array stream of {@link ClickHouseInputStream}. That stream
+ * has no lock: the {@code read} methods of {@link java.io.ByteArrayInputStream} are synchronized, and the reader
+ * calls them for each value.</p>
  */
 public class TypedRead extends BenchmarkBase {
 
@@ -70,7 +71,7 @@ public class TypedRead extends BenchmarkBase {
 
     @Benchmark
     public void decodeV2(ResponseState state, Blackhole blackhole) throws Exception {
-        readAll(new RowBinaryWithNamesAndTypesFormatReader(new ArrayInput(state.response),
+        readAll(new RowBinaryWithNamesAndTypesFormatReader(ClickHouseInputStream.of(state.response),
                 new QuerySettings()
                         .setUseTimeZone("UTC")
                         .setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes),
@@ -130,41 +131,5 @@ public class TypedRead extends BenchmarkBase {
             }
         }
         return getters;
-    }
-
-    /**
-     * Gives the bytes of an array, with no lock.
-     */
-    private static final class ArrayInput extends InputStream {
-        private final byte[] data;
-        private int position;
-
-        ArrayInput(byte[] data) {
-            this.data = data;
-        }
-
-        @Override
-        public int read() {
-            return position < data.length ? data[position++] & 0xFF : -1;
-        }
-
-        @Override
-        public int read(byte[] target, int offset, int length) {
-            if (length == 0) {
-                return 0;
-            }
-            final int count = Math.min(length, data.length - position);
-            if (count <= 0) {
-                return -1;
-            }
-            System.arraycopy(data, position, target, offset, count);
-            position += count;
-            return count;
-        }
-
-        @Override
-        public int available() {
-            return data.length - position;
-        }
     }
 }
