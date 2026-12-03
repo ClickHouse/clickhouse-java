@@ -264,17 +264,24 @@ Boundaries for this repository:
   (`param_<name>`). Quoting and escaping, and how the client puts the parameters into the
   statement, have the area Queries.
 
-**Native code.** No module has the native TCP protocol: all modules use HTTP. Format: the
-reader of `FORMAT Native` results in client-v2 (`NativeFormatReader`, and the Native methods
-of `BinaryStreamReader`, for example `readQBitNative` and `readGeoNative`). There is no Native
+**Native code.** No module has the native TCP protocol: all modules use HTTP, so the class
+protocol is only for a request to add the native protocol. Format: the reader of
+`FORMAT Native` results in client-v2 (`NativeFormatReader`, and the Native methods of
+`BinaryStreamReader`, for example `readQBitNative` and `readGeoNative`). There is no Native
 writer. `NativeFormatReader` also uses the readers of single values of `BinaryStreamReader`
 (`readValue`), which the RowBinary readers use too: a defect there gets the class format only
 when it also occurs on the Native path (rule 3 of "Native classes"). The same applies to the
-type-name parser (`ClickHouseColumn` in `clickhouse-data`). Protocol: the compressed blocks of
-the HTTP parameters `compress=1` and `decompress=1` (client-v2 `CompressedBlockInputStream` and
-`CompressedBlockOutputStream`; v1: `Lz4InputStream` and `Lz4OutputStream` of `clickhouse-data`).
-client-v2 asks for compressed responses by default (`compress` is `true`). Not native code: the
-RowBinary readers and writers, the JSONEachRow reader, the conversion of values to Java types
-(`GenericRecord`, `ResultSetImpl`, POJO serde), the HTTP compression of
+type-name parser (`ClickHouseColumn` in `clickhouse-data`).
+
+Not native code: the compressed blocks of the HTTP parameters `compress=1` and `decompress=1`
+(client-v2 `CompressedBlockEntity`, `CompressedBlockInputStream`, and
+`CompressedBlockOutputStream`; v1: `Lz4InputStream`, `Lz4OutputStream`, and `ClickHouseCityHash`
+of `clickhouse-data`). They use the framing of the native protocol, but over HTTP they wrap the
+body of every format: the format readers read the stream after decompression. A defect in this
+code gets no native class, also when it occurs only with `FORMAT Native`. The compression
+examples with `native: protocol` above are about the native protocol: they do not apply to
+this repository. Also not native code:
+the RowBinary readers and writers, the JSONEachRow reader, the conversion of values to Java
+types (`GenericRecord`, `ResultSetImpl`, POJO serde), the HTTP compression of
 `client.use_http_compression` (`Content-Encoding`), parameter values as text, the connection
 pool, and TLS.
