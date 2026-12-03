@@ -135,8 +135,8 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 
 | Method | Arguments | Description | Default | Key |
 |--------|-----------|-------------|---------|-----|
-| `addEndpoint(String endpoint)` | `endpoint` - URL formatted server address | Adds a server endpoint to list of available servers. Currently only one endpoint is supported. | `none` | `none` |
-| `addEndpoint(Protocol protocol, String host, int port, boolean secure)` | `protocol` - connection protocol<br/>`host` - IP or hostname<br/>`secure` - use HTTPS | Adds a server endpoint to list of available servers. Currently only one endpoint is supported. | `none` | `none` |
+| `addEndpoint(String endpoint)` | `endpoint` - URL formatted server address | Adds a server endpoint to list of available servers. More than one endpoint can be added: a request that fails with a retryable cause quarantines that endpoint for 30 s and the request goes to the next one. | `none` | `none` |
+| `addEndpoint(Protocol protocol, String host, int port, boolean secure)` | `protocol` - connection protocol<br/>`host` - IP or hostname<br/>`secure` - use HTTPS | Adds a server endpoint to list of available servers. More than one endpoint can be added: a request that fails with a retryable cause quarantines that endpoint for 30 s and the request goes to the next one. | `none` | `none` |
 | `enableConnectionPool(boolean enable)` | `enable` - flag to enable/disable | Sets if a connection pool is enabled | `true` | `connection_pool_enabled` |
 | `setMaxConnections(int maxConnections)` | `maxConnections` - number of connections | Sets how many connections can a client open to each server endpoint. | `10` | `max_open_connections` |
 | `setConnectionTTL(long timeout, ChronoUnit unit)` | `timeout` - timeout value<br/>`unit` - time unit | Sets connection TTL after which connection will be considered as not active | `-1` | `connection_ttl` |
@@ -1379,7 +1379,7 @@ Table below shows what old options are supported in the new client and their new
 | `ClickHouseClientOption#MAX_EXECUTION_TIME` | `Client.Builder#setExecutionTimeout` | |
 | `ClickHouseClientOption#RETRY` | `Client.Builder#setMaxRetries` | See also `retryOnFailures` |
 | `ClickHouseHttpOption#AHC_RETRY_ON_FAILURE` | `Client.Builder#retryOnFailures` | |
-| `ClickHouseClientOption#FAILOVER` | ✗ | |
+| `ClickHouseClientOption#FAILOVER` | ✓ | Not a builder method: Client V2 fails over between the endpoints given to `addEndpoint` by default |
 | `ClickHouseClientOption#REPEAT_ON_SESSION_LOCK` | ✗ | |
 | `ClickHouseClientOption#SESSION_ID` | `Client.Builder#setSessionId` | |
 | `ClickHouseClientOption#SESSION_CHECK` | `Client.Builder#setSessionCheck` | |
