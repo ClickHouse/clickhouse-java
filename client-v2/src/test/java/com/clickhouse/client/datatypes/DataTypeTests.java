@@ -128,6 +128,41 @@ public class DataTypeTests extends BaseIntegrationTest {
         Assert.assertEquals(rowCount.get(), data.size());
     }
 
+    @Test(groups = {"integration"})
+    public void testEnumLabelsThatDecodeToTheSameText() throws Exception {
+        // Before the fix the client read 'c\td' as "ctd", so both members had the same name and an
+        // insert of "ctd" stored member 1. Each label must map to its own value on insert and on read.
+        final String table = "test_enum_escaped_label_insert";
+        client.execute("DROP TABLE IF EXISTS " + table).get();
+        client.execute(tableDefinition(table, "rowId Int64",
+                "e8 Enum8('c\\td' = 1, 'ctd' = 2)", "e16 Enum16('a\\nb' = 1, 'anb' = 2)")).get();
+        client.register(DTOForEscapedEnumTests.class, client.getTableSchema(table));
+        client.insert(table, Arrays.asList(
+                new DTOForEscapedEnumTests(1, "ctd", "anb"),
+                new DTOForEscapedEnumTests(2, "c\td", "a\nb"))).get();
+
+        List<GenericRecord> rows = client.queryAll("SELECT rowId, e8, e16, toInt8(e8) AS v8, toInt16(e16) AS v16 FROM "
+                + table + " ORDER BY rowId");
+        Assert.assertEquals(rows.size(), 2);
+        Assert.assertEquals(rows.get(0).getString("e8"), "ctd");
+        Assert.assertEquals(rows.get(0).getString("e16"), "anb");
+        Assert.assertEquals(rows.get(0).getInteger("v8"), 2);
+        Assert.assertEquals(rows.get(0).getInteger("v16"), 2);
+        Assert.assertEquals(rows.get(1).getString("e8"), "c\td");
+        Assert.assertEquals(rows.get(1).getString("e16"), "a\nb");
+        Assert.assertEquals(rows.get(1).getInteger("v8"), 1);
+        Assert.assertEquals(rows.get(1).getInteger("v16"), 1);
+    }
+
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class DTOForEscapedEnumTests {
+        private long rowId;
+        private String e8;
+        private String e16;
+    }
+
     // QBit was introduced in ClickHouse 25.10.
     private static final String QBIT_UNSUPPORTED_VERSIONS = "(,25.9]";
 
