@@ -1149,7 +1149,10 @@ public class QueryTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testFloatDataTypes() {
-        final boolean usesPreciseFloatParsing = isVersionMatch("[26.7,)");
+        // precise_float_parsing is on by default from 26.7, but a server can turn it off (the ClickHouse Cloud
+        // service of cloud.yml has it off)
+        final boolean usesPreciseFloatParsing = client.queryAll(
+                "SELECT toUInt8(getSetting('precise_float_parsing')) AS precise").get(0).getInteger("precise") == 1;
         final float expectedMaxFloat32 = usesPreciseFloatParsing ? Float.MAX_VALUE : 3.4028233E38F;
         final double expectedMinFloat64 = usesPreciseFloatParsing ? Double.MIN_VALUE : 0.0D;
 
