@@ -2305,7 +2305,7 @@ public class QueryTests extends BaseIntegrationTest {
     protected Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         boolean isSecure = isCloud();
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isSecure)
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
@@ -2316,6 +2316,8 @@ public class QueryTests extends BaseIntegrationTest {
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
                 .serverSetting(ServerSettings.ASYNC_INSERT, "0");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 
     @Test(groups = {"integration"})

@@ -3684,7 +3684,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
     private Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
@@ -3693,5 +3693,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 .useHttpCompression(useHttpCompression)
                 .serverSetting(ServerSettings.WAIT_END_OF_QUERY, "1")
                 .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 }
