@@ -1054,7 +1054,7 @@ public class StatementTest extends JdbcIntegrationTest {
                 SQLException exExec = Assert.expectThrows(SQLException.class, () -> stmt.execute("SELECT 1"));
                 assertTrue(exExec.getMessage().contains("received format 'TabSeparated'"), "Unexpected message: " + exExec.getMessage());
 
-                try (ResultSet rsMeta = conn.getMetaData().getTables(null, null, "test_empty_format_tb", null)) {
+                try (ResultSet rsMeta = conn.getMetaData().getTables(null, conn.getSchema(), "test_empty_format_tb", null)) {
                     assertTrue(rsMeta.next());
                     assertEquals(rsMeta.getString("TABLE_NAME"), "test_empty_format_tb");
                 }
