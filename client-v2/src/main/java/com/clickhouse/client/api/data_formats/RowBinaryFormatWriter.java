@@ -1,6 +1,6 @@
 package com.clickhouse.client.api.data_formats;
 
-import com.clickhouse.client.api.data_formats.internal.SerializerUtils;
+import com.clickhouse.client.api.data_formats.internal.ColumnSerializer;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseFormat;
@@ -14,6 +14,7 @@ import java.math.BigInteger;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -36,6 +37,8 @@ public class RowBinaryFormatWriter implements ClickHouseBinaryFormatWriter {
 
     private final boolean defaultSupport;
 
+    private final ColumnSerializer[] columnSerializer;
+
     private int rowCount = 0;
 
     private boolean rowStarted = false; // indicates if at least one value was written to a row
@@ -49,6 +52,20 @@ public class RowBinaryFormatWriter implements ClickHouseBinaryFormatWriter {
         this.tableSchema = tableSchema;
         this.row = new Object[tableSchema.getColumns().size()];
         this.defaultSupport = format == ClickHouseFormat.RowBinaryWithDefaults;
+        this.columnSerializer = createColumnSerializers(tableSchema.getColumns());
+    }
+
+    private static ColumnSerializer[] createColumnSerializers(List<ClickHouseColumn> columns) {
+        List<ColumnSerializer> writers = new ArrayList<>(columns.size());
+        for (int i = 0; i < columns.size(); i++) {
+            ClickHouseColumn column = columns.get(i);
+            // here we skip if we have a default value that is MATERIALIZED or ALIAS or ...
+            if (column.hasDefault() && column.getDefaultValue() != ClickHouseColumn.DefaultValue.DEFAULT) {
+                continue;
+            }
+            writers.add(new ColumnSerializer(i, column));
+        }
+        return writers.toArray(new ColumnSerializer[0]);
     }
 
     @Override
@@ -88,14 +105,11 @@ public class RowBinaryFormatWriter implements ClickHouseBinaryFormatWriter {
     @Override
     public void commitRow() throws IOException {
         if (rowStarted) {
-            List<ClickHouseColumn> columnList = tableSchema.getColumns();
-            for (int i = 0; i < row.length; i++) {
-                ClickHouseColumn column = columnList.get(i);
-                // here we skip if we have a default value that is MATERIALIZED or ALIAS or ...
-                if (column.hasDefault() && column.getDefaultValue() != ClickHouseColumn.DefaultValue.DEFAULT)
-                    continue;
-                if (RowBinaryFormatSerializer.writeValuePreamble(out, defaultSupport, column, row[i])) {
-                    SerializerUtils.serializeData(out, row[i], column);
+            for (ColumnSerializer writer : columnSerializer) {
+                Object value = row[writer.getIndex()];
+                if (RowBinaryFormatSerializer.writeValuePreamble(out, defaultSupport, value, writer.isNullable(),
+                        writer.getDataType(), writer.isHasDefault(), writer.getName())) {
+                    writer.getSerializer().serialize(out, value);
                 }
             }
             clearRow();

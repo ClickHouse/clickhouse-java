@@ -141,7 +141,7 @@ public class SerializerUtils {
      * {@code writeValuePreamble} writes no marker), but its underlying type may be {@code Nullable}
      * and still needs the marker, which this helper supplies.
      */
-    private static void serializeNestedData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
+    static void serializeNestedData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
         if (column.isNullable()) {
             if (value == null) {
                 writeNull(stream);
@@ -159,7 +159,7 @@ public class SerializerUtils {
      * value is therefore a list (or array) of tuples, matching what
      * {@link BinaryStreamReader#readNested(ClickHouseColumn)} produces on read.
      */
-    private static void serializeNestedTypeData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
+    static void serializeNestedTypeData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
         if (value == null) {
             writeVarInt(stream, 0);
             return;
@@ -583,7 +583,7 @@ public class SerializerUtils {
      * {@code Nullable(QBit)} {@code null} never reaches here: its null-marker is written earlier by the
      * preamble or by {@link #serializeNestedData}, which then return.)
      */
-    private static void serializeQBitData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
+    static void serializeQBitData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
         if (value == null) {
             throw new IllegalArgumentException("QBit column '" + column.getColumnName()
                     + "' cannot be null; expected exactly " + column.getPrecision() + " elements");
@@ -645,7 +645,7 @@ public class SerializerUtils {
         });
     }
 
-    private static void serializePrimitiveData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
+    static void serializePrimitiveData(OutputStream stream, Object value, ClickHouseColumn column) throws IOException {
         //Handle null values
         if (value == null && column.isNullable()) {//Only nullable columns can have null values
             BinaryStreamUtils.writeNull(stream);
@@ -843,7 +843,7 @@ public class SerializerUtils {
         BinaryStreamUtils.writeUnsignedInt64(stream, v);
     }
 
-    private static void serializeTime64(OutputStream stream, Object value) throws IOException {
+    static void serializeTime64(OutputStream stream, Object value) throws IOException {
         if (value instanceof BigInteger) {
             BinaryStreamUtils.writeUnsignedInt64(stream, (BigInteger) value);
         } else if (value instanceof Long) {
@@ -974,7 +974,7 @@ public class SerializerUtils {
         return null;
     }
 
-    private static boolean isValidGeometryShape(Object value, int dimensions) {
+    static boolean isValidGeometryShape(Object value, int dimensions) {
         if (value == null || dimensions < 1) {
             return false;
         }
