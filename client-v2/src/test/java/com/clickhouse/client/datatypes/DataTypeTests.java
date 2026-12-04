@@ -84,17 +84,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
     @BeforeMethod(groups = {"integration"})
     public void setUp() throws IOException {
-        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        client = new Client.Builder()
-                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
-                .setUsername(ClickHouseServerForTest.getUsername())
-                .setPassword(ClickHouseServerForTest.getPassword())
-                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
-                .compressClientRequest(useClientCompression)
-                .useHttpCompression(useHttpCompression)
-                .serverSetting(ServerSettings.WAIT_END_OF_QUERY, "1")
-                .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
-                .build();
+        client = newClient().build();
     }
 
     @AfterMethod(groups = {"integration"})
@@ -3684,14 +3674,16 @@ public class DataTypeTests extends BaseIntegrationTest {
 
     private Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
-                .setUsername("default")
+                .setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .compressClientRequest(useClientCompression)
                 .useHttpCompression(useHttpCompression)
                 .serverSetting(ServerSettings.WAIT_END_OF_QUERY, "1")
                 .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 }
