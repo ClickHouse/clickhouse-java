@@ -92,6 +92,11 @@ public class LiveTest {
             "toFloat32(0.1), toFloat32(3.4028235e38), toFloat32(-1e-7), toBFloat16(1.5)",
             "toDecimal32(1.50, 2), toDecimal64(-0.001, 5), toDecimal128(100, 3), toDecimal256('1.5', 10), toDecimal32(0, 3)",
             "'a\\tb\\\\c\\nd''e\\0\\b\\f\\v\\x01\\r', toFixedString('ab', 4), 'ünïcödé'",
+            "toNullable(toFixedString('y', 2)), toLowCardinality(toFixedString('z', 2)), toLowCardinality(toNullable(toFixedString('v', 2))), toFixedString('', 3), toFixedString('é', 3), toFixedString('abcd', 4)",
+            "CAST(toFixedString('w', 3) AS SimpleAggregateFunction(any, FixedString(3))), CAST(NULL AS Nullable(FixedString(2))), [toFixedString('x', 3)], (toFixedString('t', 2), 1), map(toFixedString('k', 2), toFixedString('v', 3))",
+            // A Variant with a FixedString and a String member: the String member gets no zero bytes.
+            "CAST(CAST('ab', 'Variant(String, UInt8)') AS Variant(String, FixedString(4), UInt8)), CAST(toFixedString('cd', 4) AS Variant(String, FixedString(4))) SETTINGS allow_suspicious_variant_types = 1",
+            "toFixedString('a\\tb', 4), toNullable(toFixedString('c', 2)), 'd\\te' FORMAT TSVRaw",
             "true, false, NULL, CAST(NULL AS Nullable(String)), toNullable(1)",
             "toDate('2020-01-02'), toDate32('1900-01-01'), toDate32('2299-12-31'), toDateTime('2020-01-01 10:00:00', 'UTC')",
             "toDateTime('2020-01-01 10:00:00', 'Asia/Tokyo'), toDateTime64('2020-01-01 00:00:00.120', 3), toDateTime64('2020-01-01 00:00:00', 9, 'Asia/Tokyo')",

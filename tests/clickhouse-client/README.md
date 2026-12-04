@@ -379,8 +379,15 @@ tests read their own queries from `system.query_log`.
   `TabSeparated`: escaped strings and `\N` at the top level, quoted strings
   and `NULL` in `Array`, `Tuple` and `Map`, the shortest float text, decimals
   without trailing zeros, `DateTime64(P)` with P digits, `Time` over 24 hours,
-  the server's IPv6 forms, and the map order of the server. `WITH TOTALS` and
-  `extremes` rows are not in the binary output over HTTP.
+  the server's IPv6 forms, and the map order of the server. jdbc-v2 gives the
+  text of a `FixedString(N)` column (also in `Nullable`, `LowCardinality` and
+  `SimpleAggregateFunction`) without its trailing zero bytes and trailing
+  U+FFFD characters ([`docs/features.md`](../../docs/features.md)), so for
+  the `jdbc` backend the renderer adds zero bytes up to N bytes. A value that
+  ends in bytes that are not valid UTF-8 (`[string-invalid-utf8]`), or in a
+  real U+FFFD character, cannot be restored. A `FixedString` value in
+  `Array`, `Tuple`, `Map` or `Variant` keeps its N bytes in jdbc-v2.
+  `WITH TOTALS` and `extremes` rows are not in the binary output over HTTP.
 - **Settings.** Of the settings on the command line, only `log_comment`,
   `max_insert_threads`, `max_threads`, `send_logs_level`, `async_insert` and
   `enable_parallel_replicas` go to the server, with each query, as in

@@ -68,17 +68,38 @@ final class TsvRenderer {
     }
 
     private final ChType type;
+    /** N when the client gives the text of this {@code FixedString(N)} column without its zero bytes, else -1. */
+    private final int fixedStringLength;
 
     TsvRenderer(String typeName) {
+        this(typeName, false);
+    }
+
+    /**
+     * @param trimsFixedString true when the client gives the text of a {@code FixedString(N)} column without its
+     *                         trailing zero bytes ({@link Backend.Result#trimsFixedString()})
+     */
+    TsvRenderer(String typeName, boolean trimsFixedString) {
         this.type = ChType.parse(typeName);
+        this.fixedStringLength = trimsFixedString ? fixedStringLength(type) : -1;
     }
 
     /**
      * Writes one top-level value. With raw (the {@code TSVRaw} formats), a top-level string is written without
-     * escapes.
+     * escapes. When the client gives the text of a {@code FixedString(N)} column without its trailing zero bytes,
+     * a value of fewer than N bytes gets zero bytes up to N bytes, as the server writes it.
      */
     void render(TsvOutput out, Object value, boolean raw) {
+        if (fixedStringLength >= 0 && value instanceof String) {
+            value = padFixedString((String) value, fixedStringLength);
+        }
         renderValue(out, type, value, false, raw);
+    }
+
+    /** Adds zero characters to s up to n UTF-8 bytes. A value of n or more bytes is not changed. */
+    private static String padFixedString(String s, int n) {
+        int missing = n - s.getBytes(StandardCharsets.UTF_8).length;
+        return missing > 0 ? s + "\0".repeat(missing) : s;
     }
 
     static void renderValue(TsvOutput out, ChType t, Object v, boolean nested) {
@@ -291,6 +312,28 @@ final class TsvRenderer {
                     return;
                 }
                 throw new UnsupportedTypeException(t.toString());
+        }
+    }
+
+    /**
+     * Returns N for a {@code FixedString(N)} column, also in {@code Nullable}, {@code LowCardinality} and
+     * {@code SimpleAggregateFunction}, or -1 for any other column. These are the columns whose text jdbc-v2 gives
+     * without the trailing zero bytes ({@code docs/features.md}, "{@code FixedString} text reads"). A
+     * {@code FixedString} value in a container or a {@code Variant} keeps its N bytes in jdbc-v2. A type without a
+     * valid N also gives -1, and its values are written as the client gives them.
+     */
+    private static int fixedStringLength(ChType t) {
+        while (t != null && (t.base.equals("Nullable") || t.base.equals("LowCardinality")
+                || t.base.equals("SimpleAggregateFunction"))) {
+            t = t.typeArg(t.base.equals("SimpleAggregateFunction") ? t.args.size() - 1 : 0);
+        }
+        if (t == null || !t.base.equals("FixedString")) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(t.literalArg(0));
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 
