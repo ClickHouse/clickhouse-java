@@ -33,9 +33,9 @@ public abstract class SqlParserFacade {
 
     private static final Logger LOG = LoggerFactory.getLogger(SqlParserFacade.class);
 
-    public abstract ParsedStatement parsedStatement(String sql);
+        public abstract ParsedStatement parsedStatement(String sql) throws SQLException;
 
-    public abstract ParsedPreparedStatement parsePreparedStatement(String sql);
+    public abstract ParsedPreparedStatement parsePreparedStatement(String sql) throws SQLException;
 
     private static class JavaCCParser extends SqlParserFacade {
 
@@ -46,7 +46,7 @@ public abstract class SqlParserFacade {
         }
 
         @Override
-        public ParsedStatement parsedStatement(String sql) {
+        public ParsedStatement parsedStatement(String sql) throws SQLException{
             ParsedStatement stmt = new ParsedStatement();
             ClickHouseSqlStatement parsedStmt = parse(sql);
             if (parsedStmt.getStatementType() == StatementType.USE) {
@@ -82,7 +82,7 @@ public abstract class SqlParserFacade {
         }
 
         @Override
-        public ParsedPreparedStatement parsePreparedStatement(String sql) {
+        public ParsedPreparedStatement parsePreparedStatement(String sql) throws SQLException {
             ParsedPreparedStatement stmt = new ParsedPreparedStatement();
             ClickHouseSqlStatement parsedStmt = parse(sql);
             if (parsedStmt.getStatementType() == StatementType.USE) {
@@ -229,11 +229,11 @@ public abstract class SqlParserFacade {
         }
 
 
-        public ClickHouseSqlStatement parse(String sql) {
+        public ClickHouseSqlStatement parse(String sql)throws SQLException {
             JdbcParseHandler handler = JdbcParseHandler.getInstance();
             ClickHouseSqlStatement[] stmts = ClickHouseSqlParser.parse(sql, handler);
             if (stmts.length > 1) {
-                throw new RuntimeException("More than one SQL statement found: " + sql);
+                throw new SQLException("More than one SQL statement found: " + sql);
             }
             return stmts[0];
         }
