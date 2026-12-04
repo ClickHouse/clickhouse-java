@@ -14,6 +14,7 @@ import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.TimeZone;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNull;
@@ -98,6 +99,34 @@ public class DataTypeConverterTest {
         assertEquals(converter.convertToString(sqlDate, column), "2022-01-04");
         java.sql.Time sqlTime = java.sql.Time.valueOf("12:34:56");
         assertEquals(converter.convertToString(sqlTime, column), "1970-01-01");
+    }
+
+    @DataProvider(name = "defaultTimeZones")
+    public static Object[][] defaultTimeZones() {
+        return new Object[][] {
+                {"UTC"},
+                {"Europe/Berlin"},      // UTC+1: local midnight is the previous day in UTC
+                {"Asia/Shanghai"},      // UTC+8
+                {"Pacific/Kiritimati"}, // UTC+14
+                {"America/New_York"},   // UTC-5
+                {"Pacific/Pago_Pago"},  // UTC-11
+        };
+    }
+
+    @Test(dataProvider = "defaultTimeZones")
+    public void testSqlDateToStringDoesNotDependOnDefaultTimeZone(String timeZone) {
+        TimeZone defaultTimeZone = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(timeZone));
+            DataTypeConverter converter = new DataTypeConverter();
+            ClickHouseColumn column = ClickHouseColumn.of("field", "Date");
+
+            assertEquals(converter.convertToString(java.sql.Date.valueOf("2022-01-04"), column), "2022-01-04");
+            assertEquals(converter.convertToString(java.sql.Date.valueOf("1970-01-01"), column), "1970-01-01");
+            assertEquals(converter.convertToString(java.sql.Date.valueOf("2024-02-29"), column), "2024-02-29");
+        } finally {
+            TimeZone.setDefault(defaultTimeZone);
+        }
     }
 
 
