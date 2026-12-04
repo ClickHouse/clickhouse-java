@@ -1143,6 +1143,7 @@ Compression settings can be configured globally on `Client.Builder` or overridde
 | `compression.lz4.uncompressed_buffer_size` (`COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE`) | `setLZ4UncompressedBufferSize(int)` | `setOption("compression.lz4.uncompressed_buffer_size", int)` | `65536` (64 KB) | Read & Write | Uncompressed block buffer size (in bytes) for native block compression and decompression. |
 | `disable_native_compression` (`DISABLE_NATIVE_COMPRESSION`) | `disableNativeCompression(boolean)` | Client-level only | `false` | Read & Write | Disables JNI/native `lz4-java` bindings (`LZ4Factory.fastestInstance()`) and falls back to the pure Java implementation (`LZ4Factory.fastestJavaInstance()`). |
 
+For heap sizing, garbage collector selection, and reducing client-side allocation churn, see [JVM Memory and Garbage Collection Strategies](#gc-strategies).
 
 ### Metrics Reported {#v2-o11y-metrics}
 
@@ -1267,6 +1268,103 @@ For production reference implementations, see the built-in client classes:
 - `com.clickhouse.client.api.observability.micrometer.MicrometerMetricsRecorder` (Micrometer metrics integration)
 
 
+## JVM Memory and Garbage Collection Strategies {#gc-strategies}
+
+High-throughput ClickHouse workloads allocate many short-lived objects on the JVM heap. Streaming wide `SELECT` results creates temporary decoded strings, boxed primitives, and row wrappers on every row. Bulk `INSERT` operations serialize POJOs or format buffers at high rates. Even when the long-lived data set is small, this allocation churn drives garbage collection (GC) activity.
+
+Two behaviors matter when operating the ClickHouse Java Client (and the JDBC driver built on top of it):
+
+- **Allocation rate vs. live set:** By default, HotSpot scales maximum heap size to roughly 25% of host or container memory when `-Xmx` is not set. Under heavy streaming reads or writes, collectors expand the young generation and total heap up to available headroom to reduce collection frequency, and may not immediately return freed pages to the OS. As a result, OS resident memory (RSS) can look high even when the live heap after collection is small.
+- **Stop-the-World (STW) pauses and network streams:** Long GC pauses freeze application threads that read from or write to ClickHouse HTTP streams. While the JVM is paused, TCP receive buffers fill up and the server can hit send or execution timeouts, causing `Read timed out` or `DataTransferException` failures and queuing concurrent requests behind the stalled instance.
+
+### Selecting a GC Strategy {#gc-strategy-selection}
+
+Choose the garbage collector based on your workload's latency sensitivity, heap size, and throughput goals:
+
+| Collector | Primary Goal | Pause Time Profile | Memory Footprint &amp; OS Uncommit | Best Fit with ClickHouse Java Client |
+|-----------|--------------|--------------------|-----------------------------------|--------------------------------------|
+| **G1GC** *(Java 9+ default)* | Balanced throughput and latency | Moderate STW pauses (targetable via `-XX:MaxGCPauseMillis`, typically tens of ms) | Moderate overhead; shrinks/uncommits slowly unless periodic GC is enabled | General-purpose services and mixed OLTP/analytics workloads with moderate concurrency |
+| **Generational ZGC** *(Java 21+; default ZGC mode in Java 23+)* | Ultra-low latency | Sub-millisecond STW pauses regardless of heap size | Higher CPU/memory headroom needed; uncommits unused memory (`-XX:+ZUncommit`, on by default) | Latency-sensitive services, wide-table `SELECT` scans, and high-concurrency workloads sensitive to stream timeouts |
+| **Shenandoah GC** *(OpenJDK builds with Shenandoah)* | Low latency | Low STW pauses largely independent of heap size | Supports concurrent compaction and uncommit (`-XX:ShenandoahUncommitDelay`) | Low-pause alternative on Java 11/17 LTS runtimes where Generational ZGC is unavailable |
+| **Parallel GC** | Maximum raw throughput | Longer STW pauses (hundreds of ms to seconds on large heaps) | Lowest GC metadata and barrier overhead | Offline ETL pipelines, bulk backfill jobs, and batch workers where total completion time matters more than tail latency |
+| **Serial GC** | Minimal memory footprint | Long STW pauses on large heaps (single-threaded) | Smallest JVM memory overhead | Single-core containers, CLI tools, and small services with heaps under 512 MB |
+
+#### Collector Guidance &amp; Example Flags
+
+<Tabs>
+<Tab title="Generational ZGC (Low Latency)">
+
+Use **Generational ZGC** when GC pauses cause request queuing, tail-latency spikes, or HTTP read/write timeouts during concurrent queries or large scans. Unlike single-generation ZGC, Generational ZGC separates young and old objects so short-lived row allocations are reclaimed cheaply without scanning the entire heap.
+
+```bash
+# Java 21 – 22 (enable generational mode explicitly)
+java -Xms4g -Xmx16g -XX:+UseZGC -XX:+ZGenerational -jar app.jar
+
+# Java 23+ (generational mode is the default for -XX:+UseZGC)
+java -Xms4g -Xmx16g -XX:+UseZGC -jar app.jar
+```
+
+<Note>
+**Heap headroom and memory uncommit:** Concurrent collectors like ZGC need generous free heap headroom so allocation does not outpace the GC threads (which triggers an allocation stall). If you set `-Xms` lower than `-Xmx`, ZGC uncommits unused heap memory back to the OS after `-XX:ZUncommitDelay` (300 seconds by default); setting `-Xms` equal to `-Xmx` disables uncommit for predictable peak latency. Start with ample `-Xmx` headroom and optimize down based on load testing.
+</Note>
+
+</Tab>
+<Tab title="G1GC (Balanced Default)">
+
+**G1GC** is the default collector on modern JDKs and works well for most applications. Tune pause targets and periodic uncommit if your service experiences bursts of ClickHouse traffic followed by idle periods:
+
+```bash
+# Balanced configuration with generous heap headroom and periodic uncommit (Java 12+)
+java -Xms4g -Xmx8g -XX:MaxGCPauseMillis=100 -XX:G1PeriodicGCInterval=60000 -jar app.jar
+
+# Container alternative using a percentage of the cgroup memory limit
+java -XX:MaxRAMPercentage=75.0 -XX:MaxGCPauseMillis=100 -XX:G1PeriodicGCInterval=60000 -jar app.jar
+```
+
+Watch out for **humongous allocations**: objects larger than half a G1 region (for example, materialized result lists or large `byte[]` payloads) are allocated directly in the old generation and can trigger premature full GCs. Stream results instead of buffering full responses in memory, or increase `-XX:G1HeapRegionSize` if large buffers are unavoidable.
+
+</Tab>
+<Tab title="Shenandoah GC (Java 11/17 Low Latency)">
+
+If you run Java 11 or Java 17 LTS and need low pause times without upgrading to Java 21+ for Generational ZGC, **Shenandoah GC** (available in most OpenJDK distributions such as Eclipse Temurin, Amazon Corretto, and Red Hat builds) keeps compaction pauses short and returns unused heap pages to the OS:
+
+```bash
+java -Xms4g -Xmx8g -XX:+UseShenandoahGC -XX:ShenandoahUncommitDelay=60000 -jar app.jar
+```
+
+</Tab>
+<Tab title="Parallel &amp; Serial GC (Batch / Minimal Footprint)">
+
+Use **Parallel GC** for batch ETL and offline ingestion workers where maximizing rows/sec per CPU core matters more than pause times:
+
+```bash
+java -Xms4g -Xmx8g -XX:+UseParallelGC -jar etl-worker.jar
+```
+
+Use **Serial GC** only for constrained, single-core containers or small CLI tools with tight memory budgets (for example, under 512 MB heap) where multi-threaded GC structures add unnecessary RSS overhead:
+
+```bash
+java -Xmx512m -XX:+UseSerialGC -jar small-tool.jar
+```
+
+</Tab>
+</Tabs>
+
+### Heap Sizing and Container Limits {#gc-heap-sizing}
+
+- **Set explicit heap bounds with room to spare:** Always configure `-Xmx` or `-XX:MaxRAMPercentage` in containers instead of relying on unconfigured host defaults. Give throughput-heavy services generous heap headroom (for example, 8–16 GB on dedicated nodes, or up to 75% of the container limit via `-XX:MaxRAMPercentage=75.0`) to prevent GC thrashing, then optimize down after measuring under realistic load. Leave 25–40% of the container memory limit outside `-Xmx` for native memory used by JVM metaspace, thread stacks, HTTP/socket buffers, and JNI compression libraries (`lz4-java`, `zstd-jni`).
+- **Distinguish OS RSS from live heap:** Do not diagnose a memory leak from OS RSS (`ru_maxrss` or container `working_set`) alone. Inspect post-GC heap usage, allocation rate, and GC pause duration with JVM Flight Recorder (JFR), GC logs (`-Xlog:gc*`), or Micrometer JVM binders (`JvmGcMetrics`, `JvmMemoryMetrics`) alongside the client's `db.client.operation.duration` and `clickhouse.client.operation.serialization.duration` metrics.
+
+### Reducing Client-Side Allocation Pressure {#gc-client-tuning}
+
+Selecting a collector does not eliminate allocation cost. Apply these client patterns to minimize heap churn before tuning GC flags:
+
+- **Stream reads instead of materializing all rows:** Use `client.query(...)` with `ClickHouseBinaryFormatReader` (or `client.queryRecords(...)` for bounded streams) rather than `client.queryAll(...)` on large result sets. Streaming lets short-lived row objects die in the young generation immediately after processing.
+- **Reuse numeric buffers in `ClickHouseBinaryFormatReader`:** Call `.allowBinaryReaderToReuseBuffers(true)` on `Client.Builder` for large numeric-heavy reads so the reader reuses pre-allocated byte buffers instead of allocating per value. Each reader instance is single-threaded and not shared across queries.
+- **Prefer typed primitive getters over generic boxing:** On hot read loops, use index-based primitive methods on `ClickHouseBinaryFormatReader` (such as `getLong(int)`, `getInteger(int)`, `getDouble(int)`) instead of `readValue(...)` or `GenericRecord` map lookups, avoiding per-column boxing and name-lookup allocations.
+- **Stream inserts instead of building large `List` batches:** For high-volume writes, stream from an `InputStream` or implement `DataStreamWriter` (`client.insert(table, columns, writer, format, settings)`) instead of holding millions of POJOs in a `List` or pre-allocating large `byte[]` buffers.
+- **Right-size network and compression buffers:** `Client.Builder.setClientNetworkBufferSize(int)` (default `300_000` bytes) and `setLZ4UncompressedBufferSize(int)` (default `65_536` bytes) are allocated per active operation. Avoid oversized values when running high request concurrency.
+- **Close responses promptly:** Always wrap `QueryResponse`, `InsertResponse`, and `Records` in `try-with-resources` so buffers and pooled HTTP connections are released immediately and objects are not retained into the old generation.
 
 
 ## Migration Guide {#migration_guide}
