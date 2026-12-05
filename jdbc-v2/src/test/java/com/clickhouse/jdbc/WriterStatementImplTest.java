@@ -765,6 +765,60 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "stringColumnTypes")
+    public static Object[][] stringColumnTypes() {
+        return new Object[][] {
+                {"String"}, {"Nullable(String)"}, {"LowCardinality(String)"}, {"LowCardinality(Nullable(String))"},
+                {"FixedString(3)"}, {"SimpleAggregateFunction(anyLast, String)"},
+                {"SimpleAggregateFunction(anyLast, Nullable(String))"},
+        };
+    }
+
+    @SuppressWarnings("deprecation")
+    @Test(groups = {"integration"}, dataProvider = "stringColumnTypes")
+    public void testWriterStoresTextStreamBytesForStringColumn(String type) throws Exception {
+        String table = "writer_stmt_text_bytes_" + UUID.randomUUID().toString().replace('-', '_');
+        // not UTF-8: a String column must get the bytes as they are
+        byte[] raw = {(byte) 0xFF, (byte) 0x80, 0x41};
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 1);
+                    ps.setAsciiStream(2, new ByteArrayInputStream(raw));
+                    ps.setInt(3, 7);
+                    ps.addBatch();
+                    ps.setInt(1, 2);
+                    ps.setUnicodeStream(2, new ByteArrayInputStream(raw), raw.length);
+                    ps.setInt(3, 7);
+                    ps.addBatch();
+                    ps.executeBatch();
+                }
+
+                List<List<Object>> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, hex(v), tail FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getInt(3)));
+                    }
+                }
+                Assert.assertEquals(actual, Arrays.asList(Arrays.asList(1, "FF8041", 7), Arrays.asList(2, "FF8041", 7)),
+                        type);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
     /**
      * Stream that gives {@code value} in whole frames of 3 bytes, as {@code AudioInputStream} does: a read with
      * room for less than one frame returns 0.

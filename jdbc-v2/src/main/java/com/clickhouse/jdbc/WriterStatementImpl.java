@@ -7,6 +7,7 @@ import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.ParsedPreparedStatement;
@@ -325,11 +326,15 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * @return {@code true} for a {@code String} or {@code FixedString} column, for which the writer sends the bytes
-     *         of a value as they are
+     * @return {@code true} for a {@code String} or {@code FixedString} column (also inside
+     *         {@code SimpleAggregateFunction}), for which the writer sends the bytes of a value as they are
      */
     private boolean isStringColumn(int parameterIndex) {
-        switch (tableSchema.getColumnByIndex(parameterIndex).getDataType()) {
+        ClickHouseColumn column = tableSchema.getColumnByIndex(parameterIndex);
+        if (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+            column = column.getNestedColumns().get(0);
+        }
+        switch (column.getDataType()) {
             case String:
             case FixedString:
                 return true;
@@ -395,11 +400,12 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     /**
      * Reads a stream parameter straight into one array, in reads of at most the stream buffer size. The writer keeps
      * only the value, so the stream is read when the parameter is set. The array starts at the length, or at the
-     * buffer size when that is smaller, and doubles when it has less room than a full read, up to the length. With a
-     * length, the array ends at that length, so the value is returned with no copy. A full read (the buffer size, or
-     * the rest of the length) that returns 0 or less ends the data, so a stream that returns 0 cannot make the loop
-     * spin. A read with less room that returns 0 grows the array and reads again, because a stream of whole frames
-     * (for example {@code AudioInputStream}) returns 0 when the room is less than one frame.
+     * buffer size when that is smaller, and doubles up to the length. A full array reads the next part into a
+     * scratch buffer first, so that it grows only when more data comes. With a length, the array ends at that length,
+     * so the value is returned with no copy. A full read (the buffer size, or the rest of the length) that returns 0
+     * or less ends the data, so a stream that returns 0 cannot make the loop spin. A read with less room that returns
+     * 0 grows the array and reads again, because a stream of whole frames (for example {@code AudioInputStream})
+     * returns 0 when the room is less than one frame.
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
@@ -416,24 +422,31 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         try {
             int capacity = (int) Math.min(length, streamBufferSize);
             T value = newArray.apply(capacity);
+            T scratch = null;
             int count = 0;
             while (count < length) {
                 int max = (int) Math.min(streamBufferSize, length - count);
-                int request = Math.min(max, capacity - count);
-                int part = request == 0 ? 0 : read.read(value, count, request);
+                boolean full = count == capacity;
+                if (full && scratch == null) {
+                    scratch = newArray.apply(streamBufferSize);
+                }
+                int request = full ? max : Math.min(max, capacity - count);
+                int part = full ? read.read(scratch, 0, request) : read.read(value, count, request);
                 if (part > request) {
                     throw new IOException("The stream returned " + part + " for a read of at most " + request);
                 }
-                if (part > 0) {
-                    count += part;
-                } else if (part < 0 || request == max) {
+                if (part < 0 || (part == 0 && request == max)) {
                     break;
-                } else if (capacity == MAX_STREAM_VALUE_LENGTH) {
-                    throw new IOException("The stream is longer than " + MAX_STREAM_VALUE_LENGTH);
-                } else {
-                    capacity = (int) Math.min(Math.min(length, 2L * capacity), MAX_STREAM_VALUE_LENGTH);
+                }
+                if (full || part == 0) {
+                    // room for the part read into the scratch buffer, or for a full read after a read with less room
+                    capacity = grow(capacity, length, (long) count + (full ? part : max));
                     value = copyOf.apply(value, capacity);
                 }
+                if (full) {
+                    System.arraycopy(scratch, 0, value, count, part);
+                }
+                count += part;
             }
             if (length != Long.MAX_VALUE) {
                 checkStreamEnd(parameterIndex, length, count);
@@ -443,6 +456,19 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
+    }
+
+    /**
+     * @return the next length of the value array: double, at least {@code needed}, up to {@code length} and the
+     *         largest array
+     * @throws IOException when the largest array cannot hold {@code needed}
+     */
+    private static int grow(int capacity, long length, long needed) throws IOException {
+        long next = Math.min(Math.min(length, Math.max(2L * capacity, needed)), MAX_STREAM_VALUE_LENGTH);
+        if (next < needed) {
+            throw new IOException("The stream is longer than " + MAX_STREAM_VALUE_LENGTH);
+        }
+        return (int) next;
     }
 
     private void checkStreamLength(int parameterIndex, long length) throws SQLException {
