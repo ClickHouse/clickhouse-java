@@ -167,8 +167,8 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 | `setConnectionRequestTimeout(long timeout, ChronoUnit unit)` | `timeout` - timeout value<br/>`unit` - time unit | Sets connection request timeout. This take effect only for getting connection from a pool. | `10000` | `connection_request_timeout` |
 | `setSocketTimeout(long timeout, ChronoUnit unit)` | `timeout` - timeout value<br/>`unit` - time unit | Sets socket timeout that affects read and write operations | `0` | `socket_timeout` |
 | `setExecutionTimeout(long timeout, ChronoUnit timeUnit)` | `timeout` - timeout value<br/>`timeUnit` - time unit | Sets maximum execution timeout for queries | `0` | `max_execution_time` |
-| `retryOnFailures(ClientFaultCause ...causes)` | `causes` - enum constant of `ClientFaultCause` | Sets recoverable/retriable fault types. | `NoHttpResponse` `ConnectTimeout` `ConnectionRequestTimeout` | `client_retry_on_failures` |
-| `setMaxRetries(int maxRetries)` | `maxRetries` - number of retries | Sets maximum number of retries for failures defined by `retryOnFailures` | `3` | `retry` |
+| `retryOnFailures(ClientFaultCause ...causes)` | `causes` - enum constant of `ClientFaultCause` | Sets recoverable/retriable fault types. `ClientFaultCause.None` disables retries. | `NoHttpResponse` `ConnectTimeout` `ConnectionRequestTimeout` `ServerRetryable` | `client_retry_on_failures` |
+| `setMaxRetries(int maxRetries)` | `maxRetries` - number of retries | Sets maximum number of retries for failures defined by `retryOnFailures`. With more than one endpoint, the maximum is the larger of this value and the number of endpoints minus 1. See [Retries and Input Streams](#insert-stream-retries). | `3` | `retry` |
 
 </Tab>
 
@@ -654,6 +654,25 @@ try (InputStream dataStream = getDataStream()) {
 }
 
 ```
+
+#### Retries and Input Streams {#insert-stream-retries}
+
+Before each retry (see `retryOnFailures` and `setMaxRetries` in [Client Configuration](#client-configuration)), the client calls `reset()` on the `InputStream`. The client does not call `mark()`, so the application must set a mark at the start of the data. If `reset()` fails, the insert fails with `ClientException: Failed to reset stream before next attempt`.
+
+| Stream | Retry |
+|--------|-------|
+| `ByteArrayInputStream` | Works. Its mark is at the start of the data until the application sets a different mark. |
+| `BufferedInputStream` with no mark | Fails: `IOException: Resetting to invalid mark`. |
+| `BufferedInputStream` after `mark(readlimit)` | Works if the data is not larger than `readlimit`. |
+| A stream for which `markSupported()` returns `false`, for example `FileInputStream` | Fails: `IOException: mark/reset not supported`. |
+
+```java
+BufferedInputStream data = new BufferedInputStream(source);
+data.mark(Integer.MAX_VALUE); // keep all data for a retry
+client.insert(TABLE_NAME, data, ClickHouseFormat.CSV).get();
+```
+
+For a stream that cannot be reset, use the `insert` method with a `DataStreamWriter` (the client calls `onOutput` again for each retry), or disable retries with `retryOnFailures(ClientFaultCause.None)`.
 
 ### insert(String tableName, List&lt;?> data, InsertSettings settings) {#insertstring-tablename-listlt-data-insertsettings-settings}
 
