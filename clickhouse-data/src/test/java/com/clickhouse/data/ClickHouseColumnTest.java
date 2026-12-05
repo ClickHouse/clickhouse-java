@@ -562,6 +562,34 @@ public class ClickHouseColumnTest {
                 ClickHouseDataType.MultiPoint);
     }
 
+    @DataProvider(name = "integerAndGeometryAliasProvider")
+    public Object[][] integerAndGeometryAliasProvider() {
+        return new Object[][] {
+                {"SIGNED", ClickHouseDataType.Int64},
+                {"signed", ClickHouseDataType.Int64},
+                {"UNSIGNED", ClickHouseDataType.UInt64},
+                {"Unsigned", ClickHouseDataType.UInt64},
+                {"BIGINT SIGNED", ClickHouseDataType.Int64},
+                {"BIGINT UNSIGNED", ClickHouseDataType.UInt64},
+                {"INT UNSIGNED", ClickHouseDataType.UInt32},
+                {"GEOMETRY", ClickHouseDataType.Geometry},
+                {"Geometry", ClickHouseDataType.Geometry},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "integerAndGeometryAliasProvider")
+    public void testIntegerAndGeometryAliases(String typeName, ClickHouseDataType expected) {
+        Assert.assertEquals(ClickHouseColumn.of("v", typeName).getDataType(), expected);
+
+        ClickHouseColumn nullable = ClickHouseColumn.of("v", "Nullable(" + typeName + ")");
+        Assert.assertTrue(nullable.isNullable());
+        Assert.assertEquals(nullable.getDataType(), expected);
+        Assert.assertEquals(ClickHouseColumn.of("v", "Array(" + typeName + ")").getArrayBaseColumn().getDataType(),
+                expected);
+        Assert.assertEquals(ClickHouseColumn.of("v", "Tuple(a " + typeName + ", b String)").getNestedColumns()
+                .get(0).getDataType(), expected);
+    }
+
     private static int getVariantOrdNum(ClickHouseColumn column, ClickHouseDataType dataType) {
         for (int i = 0; i < column.getNestedColumns().size(); i++) {
             if (column.getNestedColumns().get(i).getDataType() == dataType) {
