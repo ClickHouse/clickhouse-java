@@ -641,6 +641,58 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "fourCharReadReaderSetters")
+    public static Object[][] fourCharReadReaderSetters() {
+        return new Object[][] {
+                {"setCharacterStream", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, fourCharReadReader(v))},
+                {"setCharacterStream(long)", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, fourCharReadReader(v + "tail"), (long) charLength(v))},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "fourCharReadReaderSetters", timeOut = 60000)
+    public void testWriterEncodesCharacterStreamAsSetString(String setter, ParameterSetter bind) throws Exception {
+        String table = "writer_stmt_char_encoding_" + UUID.randomUUID().toString().replace('-', '_');
+        // with a buffer of 4 characters, a read ends after the 4th character
+        List<String> values = Arrays.asList("abc\uD83D\uDE00", "abcd\uD83D\uDE00", "abc\uD83D", "abc\uD83Dd", "\uDE00abc");
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, c String, s String) ORDER BY id");
+            }
+
+            try {
+                List<List<Object>> expected = new ArrayList<>();
+                try (PreparedStatement ps = writerStatement(connection, table,
+                        "INSERT INTO " + table + " VALUES (?, ?, ?)", 4)) {
+                    for (int r = 0; r < values.size(); r++) {
+                        String v = values.get(r);
+                        ps.setInt(1, r);
+                        bind.set(ps, 2, v);
+                        ps.setString(3, v);
+                        ps.addBatch();
+                        String utf8 = new String(v.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+                        expected.add(Arrays.asList(r, utf8, utf8));
+                    }
+                    ps.executeBatch();
+                }
+
+                List<List<Object>> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, c, s FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getString(3)));
+                    }
+                }
+                Assert.assertEquals(actual, expected, setter);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testWriterRejectsNonPositiveStreamBufferSize() throws Exception {
         try (Connection connection = getJdbcConnection()) {

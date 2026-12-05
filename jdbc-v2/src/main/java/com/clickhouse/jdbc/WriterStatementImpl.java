@@ -13,11 +13,15 @@ import com.clickhouse.jdbc.internal.ParsedPreparedStatement;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStreamWriter;
 import java.io.Reader;
+import java.io.Writer;
 import java.math.BigDecimal;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
@@ -68,7 +72,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     /**
      * @param streamBufferSize maximum size of the read buffer of the stream setters, in bytes for an
      *                         {@code InputStream} and in characters for a {@code Reader}. A setter with a
-     *                         length that is not more than this size reads into an array of that length.
+     *                         shorter length uses a buffer of that length.
      * @throws IllegalArgumentException when {@code streamBufferSize} is not positive
      */
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
@@ -252,19 +256,19 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, Long.MAX_VALUE));
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, length));
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, length));
     }
 
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, length));
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, length));
     }
 
     @Override
@@ -275,13 +279,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, Long.MAX_VALUE));
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readBytes(parameterIndex, x, length));
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, length));
     }
 
     @Override
@@ -292,13 +296,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        writer.setString(parameterIndex, readChars(parameterIndex, x, length));
+        writer.setString(parameterIndex, readStream(parameterIndex, x, length));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        writer.setString(parameterIndex, readChars(parameterIndex, x, Long.MAX_VALUE));
+        writer.setString(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
@@ -312,139 +316,94 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * Reads the bytes of a stream parameter. The writer keeps only the value, so the stream is read when
-     * the parameter is set.
+     * Reads at most {@code max} bytes or characters of a stream parameter into a buffer.
+     */
+    @FunctionalInterface
+    private interface StreamRead {
+        /**
+         * @return number of bytes or characters read, 0 or less when the stream has no more data
+         */
+        int read(int max) throws IOException;
+    }
+
+    /**
+     * Adds the first {@code count} bytes or characters of the buffer to the value.
+     */
+    @FunctionalInterface
+    private interface StreamWrite {
+        void write(int count) throws IOException;
+    }
+
+    /**
+     * Reads the bytes of a stream parameter, as {@link #readStream(int, long, StreamRead, StreamWrite, Closeable)}
+     * says.
      *
-     * @param parameterIndex index of the parameter, for the error message
-     * @param x              stream, or {@code null}
-     * @param length         number of bytes to read, or {@link Long#MAX_VALUE} to read to the end of the stream
      * @return the bytes, or {@code null} when {@code x} is {@code null}
-     * @throws SQLException when the length is negative, the stream ends before {@code length} bytes,
-     *                      the stream returns more bytes than requested, or the stream cannot be read
      */
-    private byte[] readBytes(int parameterIndex, InputStream x, long length) throws SQLException {
+    private byte[] readStream(int parameterIndex, InputStream x, long length) throws SQLException {
         checkStreamLength(parameterIndex, length);
         if (x == null) {
             return null;
         }
-        try {
-            if (length <= streamBufferSize) {
-                // the value fits one buffer: read it into the result directly
-                byte[] bytes = new byte[(int) length];
-                checkStreamEnd(parameterIndex, length, fill(x, bytes, bytes.length));
-                return bytes;
-            }
-            // the stream can be shorter than the length, so allocate only as the data arrives
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            byte[] buffer = new byte[streamBufferSize];
-            long remaining = length;
-            while (remaining > 0) {
-                int chunk = (int) Math.min(buffer.length, remaining);
-                int read = fill(x, buffer, chunk);
-                bytes.write(buffer, 0, read);
-                remaining -= read;
-                if (read < chunk) {
-                    break;
-                }
-            }
-            if (length != Long.MAX_VALUE) {
-                checkStreamEnd(parameterIndex, length, bytes.size());
-            }
-            return bytes.toByteArray();
-        } catch (IOException e) {
-            throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
-                    ExceptionUtils.SQL_STATE_SQL_ERROR, e);
-        }
+        byte[] buffer = new byte[(int) Math.min(length, streamBufferSize)];
+        ByteArrayOutputStream value = new ByteArrayOutputStream(buffer.length);
+        readStream(parameterIndex, length, max -> x.read(buffer, 0, max), count -> value.write(buffer, 0, count), value);
+        return value.toByteArray();
     }
 
     /**
-     * Reads the characters of a character stream parameter. The writer keeps only the value, so the
-     * stream is read when the parameter is set.
+     * Reads the characters of a character stream parameter, as
+     * {@link #readStream(int, long, StreamRead, StreamWrite, Closeable)} says, and encodes them in UTF-8.
+     *
+     * @return the UTF-8 bytes, or {@code null} when {@code x} is {@code null}
+     */
+    private byte[] readStream(int parameterIndex, Reader x, long length) throws SQLException {
+        checkStreamLength(parameterIndex, length);
+        if (x == null) {
+            return null;
+        }
+        char[] buffer = new char[(int) Math.min(length, streamBufferSize)];
+        ByteArrayOutputStream value = new ByteArrayOutputStream(buffer.length);
+        Writer utf8 = new OutputStreamWriter(value, StandardCharsets.UTF_8);
+        readStream(parameterIndex, length, max -> x.read(buffer, 0, max), count -> utf8.write(buffer, 0, count), utf8);
+        return value.toByteArray();
+    }
+
+    /**
+     * Reads a stream parameter in parts of at most the stream buffer size. The writer keeps only the value, so the
+     * stream is read when the parameter is set. A read that returns 0 or less ends the data, so a stream that
+     * returns 0 cannot make the loop spin.
      *
      * @param parameterIndex index of the parameter, for the error message
-     * @param x              reader, or {@code null}
-     * @param length         number of characters to read, or {@link Long#MAX_VALUE} to read to the end of the
-     *                       stream
-     * @return the characters, or {@code null} when {@code x} is {@code null}
-     * @throws SQLException when the length is negative, the stream ends before {@code length} characters,
-     *                      the stream returns more characters than requested, or the stream cannot be read
+     * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
+     *                       the stream
+     * @param read           reads a part of the stream
+     * @param write          adds the part to the value
+     * @param end            closed after the last part
+     * @throws SQLException when the stream ends before {@code length}, a read returns more than requested, or the
+     *                      stream cannot be read
      */
-    private String readChars(int parameterIndex, Reader x, long length) throws SQLException {
-        checkStreamLength(parameterIndex, length);
-        if (x == null) {
-            return null;
-        }
+    private void readStream(int parameterIndex, long length, StreamRead read, StreamWrite write, Closeable end)
+            throws SQLException {
         try {
-            if (length <= streamBufferSize) {
-                // the value fits one buffer: read it into an array of that length, with no builder
-                char[] chars = new char[(int) length];
-                checkStreamEnd(parameterIndex, length, fill(x, chars, chars.length));
-                return new String(chars);
-            }
-            // the stream can be shorter than the length, so allocate only as the data arrives
-            StringBuilder chars = new StringBuilder();
-            char[] buffer = new char[streamBufferSize];
-            long remaining = length;
-            while (remaining > 0) {
-                int chunk = (int) Math.min(buffer.length, remaining);
-                int read = fill(x, buffer, chunk);
-                chars.append(buffer, 0, read);
-                remaining -= read;
-                if (read < chunk) {
-                    break;
+            long count = 0;
+            int max;
+            int part;
+            while (count < length && (part = read.read(max = (int) Math.min(streamBufferSize, length - count))) > 0) {
+                if (part > max) {
+                    throw new IOException("The stream returned " + part + " for a read of at most " + max);
                 }
+                write.write(part);
+                count += part;
             }
+            end.close();
             if (length != Long.MAX_VALUE) {
-                checkStreamEnd(parameterIndex, length, chars.length());
+                checkStreamEnd(parameterIndex, length, count);
             }
-            return chars.toString();
         } catch (IOException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
-    }
-
-    /**
-     * Reads into {@code buffer} until {@code length} bytes are read or the stream has no more data. A read that
-     * returns 0 bytes ends the data, as -1 does, so a stream that returns 0 cannot make the loop spin.
-     *
-     * @return number of bytes read, less than {@code length} only when the stream has no more data
-     * @throws IOException when the stream cannot be read, or returns more bytes than requested
-     */
-    private int fill(InputStream x, byte[] buffer, int length) throws IOException {
-        int count = 0;
-        int read;
-        while (count < length && (read = x.read(buffer, count, length - count)) > 0) {
-            count = addRead(count, read, length);
-        }
-        return count;
-    }
-
-    /**
-     * Reads into {@code buffer} until {@code length} characters are read or the stream has no more data. A read
-     * that returns 0 characters ends the data, as -1 does, so a reader that returns 0 cannot make the loop spin.
-     *
-     * @return number of characters read, less than {@code length} only when the stream has no more data
-     * @throws IOException when the stream cannot be read, or returns more characters than requested
-     */
-    private int fill(Reader x, char[] buffer, int length) throws IOException {
-        int count = 0;
-        int read;
-        while (count < length && (read = x.read(buffer, count, length - count)) > 0) {
-            count = addRead(count, read, length);
-        }
-        return count;
-    }
-
-    /**
-     * @return {@code count + read}
-     * @throws IOException when {@code read} is more than the {@code length - count} that was requested
-     */
-    private int addRead(int count, int read, int length) throws IOException {
-        if (read > length - count) {
-            throw new IOException("The stream returned " + read + " for a read of at most " + (length - count));
-        }
-        return count + read;
     }
 
     private void checkStreamLength(int parameterIndex, long length) throws SQLException {
