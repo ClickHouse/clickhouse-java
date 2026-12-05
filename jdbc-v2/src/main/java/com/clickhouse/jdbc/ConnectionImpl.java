@@ -479,6 +479,9 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
                 return new WriterStatementImpl(this, sql, tableSchema, parsedStatement);
             }
         }
+        if (config.isFlagSet(DriverProperties.STREAMING_PREPARED_STATEMENT)) {
+            return new StreamingPreparedStatementImpl(this, sql, parsedStatement);
+        }
         return new PreparedStatementImpl(this, sql, parsedStatement);
     }
 
