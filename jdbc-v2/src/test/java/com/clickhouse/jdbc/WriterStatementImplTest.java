@@ -702,13 +702,16 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"Int32", "-42", "toString(v)", "-42"},
                 {"Decimal(10, 2)", "1.25", "toString(v)", "1.25"},
                 {"Dynamic", "żółw", "concat(dynamicType(v), ':', toString(v))", "String:żółw"},
+                {"Variant(String, UInt64)", "b", "concat(variantType(v), ':', toString(v))", "String:b"},
+                {"FixedString(8)", "żółw", "hex(v)", "C5BCC3B3C5827700"},
+                {"LowCardinality(Nullable(String))", "żółw", "toString(v)", "żółw"},
         };
     }
 
     @Test(groups = {"integration"}, dataProvider = "characterStreamColumnTypes")
-    public void testWriterConvertsCharacterStreamForNonStringColumn(String type, String value, String select,
-                                                                   String expected) throws Exception {
-        if (type.equals("Dynamic") && earlierThan(24, 8)) {
+    public void testWriterStoresCharacterStreamByColumnType(String type, String value, String select, String expected)
+            throws Exception {
+        if ((type.startsWith("Dynamic") || type.startsWith("Variant")) && earlierThan(24, 8)) {
             return;
         }
         String table = "writer_stmt_char_type_" + UUID.randomUUID().toString().replace('-', '_');
@@ -716,6 +719,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_dynamic_type"), "1");
+        properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_variant_type"), "1");
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
