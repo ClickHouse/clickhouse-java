@@ -221,6 +221,59 @@ public class ClickHouseColumnTest {
     }
 
     @Test(groups = { "unit" })
+    public void testTimeAndDateTimePrecisionSelectThe64BitTypes() {
+        // Time(P) with P > 0 is Time64(P), and DateTime(P) with P > 0 is DateTime64(P). The precision was
+        // read as a time zone, which left the column 4 bytes wide where the server reads 8.
+        ClickHouseColumn column = ClickHouseColumn.of("v", "Time(1)");
+        Assert.assertEquals(column.getDataType(), ClickHouseDataType.Time64);
+        Assert.assertEquals(column.getScale(), 1);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.Time64.getByteLength());
+        Assert.assertEquals(column.getValueDataType(), ClickHouseDataType.Time64);
+        Assert.assertTrue(column.isFixedLength());
+        Assert.assertNotNull(column.newValue(new ClickHouseTestDataConfig()));
+
+        column = ClickHouseColumn.of("v", "Time(0)");
+        Assert.assertEquals(column.getDataType(), ClickHouseDataType.Time);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.Time.getByteLength());
+
+        column = ClickHouseColumn.of("v", "DateTime(3)");
+        Assert.assertEquals(column.getDataType(), ClickHouseDataType.DateTime64);
+        Assert.assertEquals(column.getScale(), 3);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.DateTime64.getByteLength());
+        Assert.assertEquals(column.getValueDataType(), ClickHouseDataType.DateTime64);
+        Assert.assertTrue(column.isFixedLength());
+        Assert.assertNotNull(column.newValue(new ClickHouseTestDataConfig()));
+
+        column = ClickHouseColumn.of("v", "DateTime(0)");
+        Assert.assertEquals(column.getDataType(), ClickHouseDataType.DateTime);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.DateTime32.getByteLength());
+
+        column = ClickHouseColumn.of("v", "DateTime(3, 'UTC')");
+        Assert.assertEquals(column.getDataType(), ClickHouseDataType.DateTime64);
+        Assert.assertEquals(column.getScale(), 3);
+        Assert.assertEquals(column.getTimeZone().getID(), "UTC");
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.DateTime64.getByteLength());
+
+        column = ClickHouseColumn.of("v", "DateTime('UTC')");
+        Assert.assertEquals(column.getDataType(), ClickHouseDataType.DateTime);
+        Assert.assertEquals(column.getTimeZone().getID(), "UTC");
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.DateTime32.getByteLength());
+    }
+
+    @Test(groups = { "unit" })
+    public void testTimeAndDateTimePrecisionInsideNestedTypes() {
+        ClickHouseColumn nullable = ClickHouseColumn.of("v", "Nullable(Time(1))");
+        Assert.assertTrue(nullable.isNullable());
+        Assert.assertEquals(nullable.getDataType(), ClickHouseDataType.Time64);
+        Assert.assertEquals(nullable.getScale(), 1);
+
+        ClickHouseColumn array = ClickHouseColumn.of("v", "Array(DateTime(3))");
+        Assert.assertEquals(array.getArrayBaseColumn().getDataType(), ClickHouseDataType.DateTime64);
+        Assert.assertEquals(array.getArrayBaseColumn().getEstimatedLength(),
+                ClickHouseDataType.DateTime64.getByteLength());
+    }
+
+    @Test(groups = { "unit" })
     public void testArray() {
         ClickHouseColumn column = ClickHouseColumn.of("arr",
                 "Array(Array(Array(Array(Array(Map(LowCardinality(String), Tuple(Array(UInt8),LowCardinality(String))))))))");
