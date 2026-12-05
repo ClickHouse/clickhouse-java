@@ -333,6 +333,42 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
         Assert.assertEquals(records.get(0).getInteger("tail"), 7);
     }
 
+    @DataProvider(name = "integerAliasesInSchema")
+    private Object[][] integerAliasesInSchema() {
+        return new Object[][] {
+                {"SIGNED", -7L, "-7"},
+                {"unsigned", 7L, "7"},
+                {"Nullable(SIGNED)", -7L, "-7"},
+                {"Array(UNSIGNED)", Arrays.asList(7L, 8L), "[7,8]"},
+        };
+    }
+
+    @Test (groups = { "integration" }, dataProvider = "integerAliasesInSchema")
+    public void writeIntegerAliasWithSchemaFromTypeNameTest(String type, Object value, String expected) throws Exception {
+        String tableName = "rowBinaryFormatWriterTest_aliasSchemaFromTypeName_" + UUID.randomUUID().toString().replace('-', '_');
+        initTable(tableName,
+                "CREATE TABLE \"" + tableName + "\" (id Int32, v " + type + ", tail UInt8) ORDER BY id",
+                new CommandSettings());
+        TableSchema schema = new TableSchema(Arrays.asList(ClickHouseColumn.of("id", "Int32"),
+                ClickHouseColumn.of("v", type), ClickHouseColumn.of("tail", "UInt8")));
+        ClickHouseFormat format = ClickHouseFormat.RowBinary;
+
+        try (InsertResponse response = client.insert(tableName, out -> {
+            RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
+            w.setValue("id", 1);
+            w.setValue("v", value);
+            w.setValue("tail", 7);
+            w.commitRow();
+        }, format, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
+            Assert.assertEquals(response.getWrittenRows(), 1);
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT toString(v) AS s, tail FROM \"" + tableName + "\"");
+        Assert.assertEquals(records.size(), 1);
+        Assert.assertEquals(records.get(0).getString("s"), expected);
+        Assert.assertEquals(records.get(0).getInteger("tail"), 7);
+    }
+
     // A null element in a non-nullable Enum sub-column reaches serializeEnumData directly (no
     // per-element null preamble is written for non-nullable nested columns), which is the path
     // that used to throw an opaque NullPointerException. Covers every container seam that routes
