@@ -193,7 +193,20 @@ public class RowBinaryFormatSerializer {
     }
 
     public static boolean writeValuePreamble(OutputStream out, boolean defaultsSupport, ClickHouseColumn column, Object value) throws IOException {
+        if (value == null && !(defaultsSupport && column.hasDefault()) && isSimpleAggregateFunctionOfNullable(column)) {
+            // The null marker belongs to the nested type, so SerializerUtils.serializeData writes it.
+            if (defaultsSupport) {
+                SerializerUtils.writeNonNull(out);//Write 0 for no default
+            }
+            return true;
+        }
         return writeValuePreamble(out, defaultsSupport, value, column.isNullable(), column.getDataType(), column.hasDefault(), column.getColumnName());
+    }
+
+    private static boolean isSimpleAggregateFunctionOfNullable(ClickHouseColumn column) {
+        return column.getDataType() == ClickHouseDataType.SimpleAggregateFunction
+                && !column.getNestedColumns().isEmpty()
+                && column.getNestedColumns().get(0).isNullable();
     }
 
     public static boolean writeValuePreamble(OutputStream out, boolean defaultsSupport, Object value, boolean isNullable, ClickHouseDataType dataType, boolean hasDefault, String column) throws IOException {
