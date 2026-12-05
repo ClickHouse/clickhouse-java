@@ -878,17 +878,20 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
 
                 return listString.toString();
             } else if (x instanceof Map) {
+                // {'k': v, ...} is only valid in the Values input format. In an SQL expression
+                // '{' starts a query parameter {name:Type}, so render the value as a map() call,
+                // which is valid in any position, including INSERT ... VALUES.
                 Map<?, ?> tmpMap = (Map<?, ?>) x;
                 StringBuilder mapString = new StringBuilder();
-                mapString.append('{');
+                mapString.append("map(");
                 for (Object key : tmpMap.keySet()) {
-                    mapString.append(encodeObject(key)).append(": ").append(encodeObject(tmpMap.get(key))).append(',');
+                    mapString.append(encodeObject(key)).append(", ").append(encodeObject(tmpMap.get(key))).append(',');
                 }
                 if (!tmpMap.isEmpty()) {
                     mapString.setLength(mapString.length() - 1);
                 }
 
-                mapString.append('}');
+                mapString.append(')');
 
                 return mapString.toString();
             } else if (x instanceof Reader) {
