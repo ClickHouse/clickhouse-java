@@ -52,9 +52,11 @@ public class StreamingPreparedStatementImplTest extends AbstractPreparedStatemen
             props.setProperty(DriverProperties.STREAMING_PREPARED_STATEMENT.getKey(), streamingEnabled.toString());
         }
         try (Connection conn = getDefaultJdbcConnection(props)) {
-            runQuery("CREATE TABLE " + table + " (id Int32, val Int32, label String) ENGINE = Memory");
+            runQuery("CREATE TABLE " + table + " (id Int32, val Int32, label String) ORDER BY id");
             try (PreparedStatement ps = conn.prepareStatement(String.format(sqlTemplate, table))) {
                 assertEquals(ps.getClass(), expectedClass);
+            } finally {
+                runQuery("DROP TABLE IF EXISTS " + table + " SYNC");
             }
         }
     }

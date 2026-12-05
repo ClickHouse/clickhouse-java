@@ -83,6 +83,10 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     private static final Instant MAX_UNIX_NANO_INSTANT = Instant.ofEpochSecond(0, Long.MAX_VALUE);
     private static final Pattern TIME_DATASET_TYPE = Pattern.compile("(^|[(, ])Time(64)?\\b");
+    private static final Pattern FLOAT32_TYPE = Pattern.compile("\\bFloat32\\b");
+    private static final Pattern FLOAT_OR_GEO_TYPE = Pattern.compile(
+            "\\b(Float32|Float64|Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon)\\b");
+    private static final Pattern FLOAT_TOKEN = Pattern.compile("^-?(?:\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|inf|nan)");
 
     private static final String KNOWN_ISSUE_TIME_FRACTIONAL_SECONDS =
             "Time: Duration is encoded with 9 fractional digits, which ClickHouse Time rejects";
@@ -91,6 +95,14 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     private final Set<String> testedCatalogTypes = ConcurrentHashMap.newKeySet();
     private final Set<String> matchedCatalogKnownIssues = ConcurrentHashMap.newKeySet();
+
+    /**
+     * ClickHouse versions before 26.8 parse decimal float literals in {@code VALUES} inexactly
+     * (subnormal {@code Float64} values underflow to zero and some {@code Float32} values shift by 1 ULP).
+     */
+    private boolean hasLegacyFloatLiteralParsing() {
+        return ClickHouseVersion.of(getServerVersion()).check("(,26.8)");
+    }
 
     protected void configureConnectionProperties(Properties properties) {
     }
@@ -273,7 +285,12 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
                 Client client = conn.unwrap(ConnectionImpl.class).getClient();
                 String actualTsv = readTableAsTsv(client, table, dataSet.getRequiredSettings());
-                assertTsvRowsEqual("multi-column dataset", dataSet.getTsv(), actualTsv);
+                List<String> columnTypes = new ArrayList<>(valueCols.size() + 1);
+                columnTypes.add("Int32");
+                for (DataTypeGenerator col : dataSet.getColumns().values()) {
+                    columnTypes.add(col.getType());
+                }
+                assertTsvRowsEqual("multi-column dataset", columnTypes, dataSet.getTsv(), actualTsv);
             } finally {
                 st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             }
@@ -444,6 +461,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
+        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing();
+        List<String> columnTypes = Arrays.asList("Int32", typeName);
         String[] expectedLines = expectedTsv.split("\n", -1);
         String[] actualLines = actualTsv.split("\n", -1);
         assertEquals(actualLines.length, expectedLines.length, typeName + ": row count mismatch");
@@ -454,21 +473,129 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                     matchedCatalogKnownIssues.add(KNOWN_ISSUE_DATETIME64_OVERFLOW);
                     continue;
                 }
+                if (legacyFloatParsing && matchesWithinOneUlp(columnTypes, expectedLines[i], actualLines[i])) {
+                    continue;
+                }
                 assertEquals(actualLines[i], expectedLines[i], typeName + ": mismatch at row " + i);
             }
         }
     }
 
-    private static void assertTsvRowsEqual(String suiteName, String expectedTsv, String actualTsv) {
+    private void assertTsvRowsEqual(String suiteName, List<String> columnTypes,
+                                    String expectedTsv, String actualTsv) {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
+        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing();
         String[] expectedLines = expectedTsv.split("\n", -1);
         String[] actualLines = actualTsv.split("\n", -1);
         assertEquals(actualLines.length, expectedLines.length, suiteName + ": row count mismatch");
         for (int i = 0; i < expectedLines.length; i++) {
-            assertEquals(actualLines[i], expectedLines[i], suiteName + ": mismatch at row " + i);
+            if (!actualLines[i].equals(expectedLines[i])) {
+                if (legacyFloatParsing && matchesWithinOneUlp(columnTypes, expectedLines[i], actualLines[i])) {
+                    continue;
+                }
+                assertEquals(actualLines[i], expectedLines[i], suiteName + ": mismatch at row " + i);
+            }
         }
+    }
+
+    private static boolean matchesWithinOneUlp(List<String> columnTypes, String expectedLine, String actualLine) {
+        String[] expectedCols = expectedLine.split("\t", -1);
+        String[] actualCols = actualLine.split("\t", -1);
+        if (expectedCols.length != actualCols.length || expectedCols.length != columnTypes.size()) {
+            return false;
+        }
+        for (int c = 0; c < expectedCols.length; c++) {
+            if (expectedCols[c].equals(actualCols[c])) {
+                continue;
+            }
+            String colType = columnTypes.get(c);
+            if (!FLOAT_OR_GEO_TYPE.matcher(colType).find()) {
+                return false;
+            }
+            boolean isFloat32 = FLOAT32_TYPE.matcher(colType).find();
+            if (!columnMatchesWithinOneUlp(expectedCols[c], actualCols[c], isFloat32)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean columnMatchesWithinOneUlp(String expected, String actual, boolean isFloat32) {
+        List<String> expectedTokens = tokenizeTsvField(expected);
+        List<String> actualTokens = tokenizeTsvField(actual);
+        if (expectedTokens.size() != actualTokens.size()) {
+            return false;
+        }
+        for (int i = 0; i < expectedTokens.size(); i++) {
+            String e = expectedTokens.get(i);
+            String a = actualTokens.get(i);
+            if (e.equals(a)) {
+                continue;
+            }
+            if (!FLOAT_TOKEN.matcher(e).matches() || !FLOAT_TOKEN.matcher(a).matches()) {
+                return false;
+            }
+            if (isFloat32) {
+                float ef = Float.parseFloat(e);
+                float af = Float.parseFloat(a);
+                if (!Float.isFinite(ef) || !Float.isFinite(af)) {
+                    return false;
+                }
+                int eb = Float.floatToRawIntBits(ef);
+                int ab = Float.floatToRawIntBits(af);
+                if ((eb < 0) != (ab < 0) || Math.abs((long) eb - (long) ab) > 1L) {
+                    return false;
+                }
+            } else {
+                double ed = Double.parseDouble(e);
+                double ad = Double.parseDouble(a);
+                if (!Double.isFinite(ed) || !Double.isFinite(ad)) {
+                    return false;
+                }
+                long eb = Double.doubleToRawLongBits(ed);
+                long ab = Double.doubleToRawLongBits(ad);
+                if ((eb < 0) != (ab < 0) || Math.abs(eb - ab) > 1L) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static List<String> tokenizeTsvField(String field) {
+        List<String> tokens = new ArrayList<>();
+        int i = 0;
+        int len = field.length();
+        while (i < len) {
+            char ch = field.charAt(i);
+            if (ch == '\'') {
+                int start = i++;
+                while (i < len) {
+                    char c = field.charAt(i++);
+                    if (c == '\\' && i < len) {
+                        i++;
+                    } else if (c == '\'') {
+                        break;
+                    }
+                }
+                tokens.add(field.substring(start, i));
+            } else if ((ch >= '0' && ch <= '9') || (ch == '-' && i + 1 < len && field.charAt(i + 1) >= '0' && field.charAt(i + 1) <= '9')) {
+                java.util.regex.Matcher m = FLOAT_TOKEN.matcher(field.substring(i));
+                if (m.find()) {
+                    tokens.add(m.group());
+                    i += m.end();
+                } else {
+                    tokens.add(String.valueOf(ch));
+                    i++;
+                }
+            } else {
+                tokens.add(String.valueOf(ch));
+                i++;
+            }
+        }
+        return tokens;
     }
 
     @Test(groups = {"integration"})
