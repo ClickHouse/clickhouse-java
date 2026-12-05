@@ -129,7 +129,8 @@ public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
         String[] cols = toStringArray(headerFragment, text.getValueSeparator(), isQuoted(format));
         String[] types = null;
         if (ClickHouseFormat.TSVWithNamesAndTypes == format
-                || ClickHouseFormat.TabSeparatedWithNamesAndTypes == format) {
+                || ClickHouseFormat.TabSeparatedWithNamesAndTypes == format
+                || ClickHouseFormat.CSVWithNamesAndTypes == format) {
             buf = input.readCustom(text::readRecord);
             if (buf.isEmpty()) {
                 input.close();
