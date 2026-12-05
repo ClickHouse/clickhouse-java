@@ -653,6 +653,8 @@ public class SerializerUtils {
 
         //Serialize the value to the stream based on the type
         switch (column.getDataType()) {
+            // For integer types, the conversion checks the range of the column type,
+            // so the value is written with a writer that does not check it again.
             case Int8:
                 BinaryStreamUtils.writeInt8(stream, (byte) convertToLong(value, column));
                 break;
@@ -672,22 +674,22 @@ public class SerializerUtils {
                 BinaryStreamUtils.writeInt256(stream, convertToBigInteger(value, column));
                 break;
             case UInt8:
-                BinaryStreamUtils.writeUnsignedInt8(stream, (int) convertToLong(value, column));
+                BinaryStreamUtils.writeInt8(stream, (byte) convertToLong(value, column));
                 break;
             case UInt16:
-                BinaryStreamUtils.writeUnsignedInt16(stream, (int) convertToLong(value, column));
+                BinaryStreamUtils.writeInt16(stream, (short) convertToLong(value, column));
                 break;
             case UInt32:
-                BinaryStreamUtils.writeUnsignedInt32(stream, convertToLong(value, column));
+                BinaryStreamUtils.writeInt32(stream, (int) convertToLong(value, column));
                 break;
             case UInt64:
-                BinaryStreamUtils.writeUnsignedInt64(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeInt64(stream, convertToBigInteger(value, column).longValue());
                 break;
             case UInt128:
-                BinaryStreamUtils.writeUnsignedInt128(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeInt128(stream, convertToBigInteger(value, column));
                 break;
             case UInt256:
-                BinaryStreamUtils.writeUnsignedInt256(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeInt256(stream, convertToBigInteger(value, column));
                 break;
             case BFloat16:
                 BinaryStreamUtils.writeBFloat16(stream, (float) value);
@@ -1056,14 +1058,8 @@ public class SerializerUtils {
     public static Integer convertToInteger(Object value) {
         if (value instanceof Integer) {
             return (Integer) value;
-        } else if (value instanceof Short || value instanceof Byte) {
-            return ((Number) value).intValue();
         } else if (value instanceof Number) {
-            long v = convertToLong(value);
-            if (v != (int) v) {
-                throw new IllegalArgumentException("Cannot convert " + value + " to Integer: the value is out of range");
-            }
-            return (int) v;
+            return ((Number) value).intValue();
         } else if (value instanceof String) {
             return Integer.parseInt((String) value);
         } else if (value instanceof Boolean) {
@@ -1076,17 +1072,8 @@ public class SerializerUtils {
     public static Long convertToLong(Object value) {
         if (value instanceof Long) {
             return (Long) value;
-        } else if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
-            return ((Number) value).longValue();
-        } else if ((value instanceof Double || value instanceof Float)
-                && ((Number) value).doubleValue() >= -0x1p63 && ((Number) value).doubleValue() < 0x1p63) {
-            return (long) ((Number) value).doubleValue();
         } else if (value instanceof Number) {
-            BigInteger v = convertToBigInteger(value);
-            if (v.bitLength() >= Long.SIZE) {
-                throw new IllegalArgumentException("Cannot convert " + value + " to Long: the value is out of range");
-            }
-            return v.longValue();
+            return ((Number) value).longValue();
         } else if (value instanceof String) {
             return Long.parseLong((String) value);
         } else if (value instanceof Boolean) {
@@ -1103,15 +1090,22 @@ public class SerializerUtils {
      * @throws IllegalArgumentException if the value cannot be converted or does not fit the column type
      */
     private static long convertToLong(Object value, ClickHouseColumn column) {
+        long v;
         if (value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte) {
-            long v = ((Number) value).longValue();
-            int bitLength = Long.SIZE - Long.numberOfLeadingZeros(v < 0 ? ~v : v);
-            if (!fitsIntegerType(Long.signum(v), bitLength, column.getDataType())) {
-                throw integerOutOfRange(value, column);
-            }
-            return v;
+            v = ((Number) value).longValue();
+        } else if ((value instanceof Double || value instanceof Float)
+                && ((Number) value).doubleValue() >= -0x1p63 && ((Number) value).doubleValue() < 0x1p63) {
+            v = (long) ((Number) value).doubleValue();
+        } else if (value instanceof String) {
+            v = Long.parseLong((String) value);
+        } else {
+            return convertToBigInteger(value, column).longValue();
         }
-        return convertToBigInteger(value, column).longValue();
+        int bitLength = Long.SIZE - Long.numberOfLeadingZeros(v < 0 ? ~v : v);
+        if (!fitsIntegerType(Long.signum(v), bitLength, column.getDataType())) {
+            throw integerOutOfRange(value, column.getDataType());
+        }
+        return v;
     }
 
     /**
@@ -1122,7 +1116,7 @@ public class SerializerUtils {
     private static BigInteger convertToBigInteger(Object value, ClickHouseColumn column) {
         BigInteger v = convertToBigInteger(value);
         if (!fitsIntegerType(v.signum(), v.bitLength(), column.getDataType())) {
-            throw integerOutOfRange(value, column);
+            throw integerOutOfRange(value, column.getDataType());
         }
         return v;
     }
@@ -1137,13 +1131,12 @@ public class SerializerUtils {
         return type.isSigned() ? bitLength < bits : signum >= 0 && bitLength <= bits;
     }
 
-    private static IllegalArgumentException integerOutOfRange(Object value, ClickHouseColumn column) {
-        ClickHouseDataType type = column.getDataType();
+    private static IllegalArgumentException integerOutOfRange(Object value, ClickHouseDataType type) {
         int bits = type.getByteLength() * Byte.SIZE;
         BigInteger min = type.isSigned() ? BigInteger.ONE.shiftLeft(bits - 1).negate() : BigInteger.ZERO;
         BigInteger max = BigInteger.ONE.shiftLeft(type.isSigned() ? bits - 1 : bits).subtract(BigInteger.ONE);
-        return new IllegalArgumentException("Cannot write " + value + " into column '" + column.getColumnName()
-                + "' of type " + type.name() + ": the value is out of range [" + min + ", " + max + "]");
+        return new IllegalArgumentException("Cannot convert " + value + " to " + type.name()
+                + ": the value is out of range [" + min + ", " + max + "]");
     }
 
     /**
@@ -1157,14 +1150,27 @@ public class SerializerUtils {
             return BigInteger.valueOf(((Number) value).longValue());
         } else if (value instanceof Double || value instanceof Float) {
             double d = ((Number) value).doubleValue();
-            if (Double.isNaN(d) || Double.isInfinite(d)) {
+            if (d >= -0x1p63 && d < 0x1p63) {
+                return BigInteger.valueOf((long) d);
+            } else if (Double.isNaN(d) || Double.isInfinite(d)) {
                 throw new IllegalArgumentException("Cannot convert " + value + " to BigInteger");
             }
             return new BigDecimal(d).toBigInteger();
         } else if (value instanceof BigDecimal) {
             return toIntegerPart((BigDecimal) value);
         } else if (value instanceof Number) {
-            return toIntegerPart(new BigDecimal(value.toString()));
+            // In the long range, longValue() is exact for an integer and drops the fraction of another number.
+            // Out of it, only the text keeps all digits, for example of UnsignedLong or a BigDecimal-based number.
+            Number number = (Number) value;
+            double d = number.doubleValue();
+            if (d > -0x1p63 && d < 0x1p63) {
+                return BigInteger.valueOf(number.longValue());
+            }
+            try {
+                return toIntegerPart(new BigDecimal(number.toString()));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Cannot convert " + value + " to BigInteger", e);
+            }
         } else {
             return NumberConverter.toBigInteger(value);
         }

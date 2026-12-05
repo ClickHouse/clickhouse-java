@@ -5,6 +5,7 @@ import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.format.BinaryStreamUtils;
 import com.clickhouse.data.value.UnsignedLong;
+import org.apache.commons.lang3.math.Fraction;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.DoubleAdder;
 
 public class SerializerUtilsPrimitiveSerializationTests {
 
@@ -137,11 +139,11 @@ public class SerializerUtilsPrimitiveSerializationTests {
 
     @DataProvider(name = "outOfRangeIntegerValues")
     private Object[][] outOfRangeIntegerValues() {
-        String int8 = "of type Int8: the value is out of range [-128, 127]";
-        String uint8 = "of type UInt8: the value is out of range [0, 255]";
-        String int32 = "of type Int32: the value is out of range [-2147483648, 2147483647]";
-        String uint32 = "of type UInt32: the value is out of range [0, 4294967295]";
-        String int64 = "of type Int64: the value is out of range [-9223372036854775808, 9223372036854775807]";
+        String int8 = "to Int8: the value is out of range [-128, 127]";
+        String uint8 = "to UInt8: the value is out of range [0, 255]";
+        String int32 = "to Int32: the value is out of range [-2147483648, 2147483647]";
+        String uint32 = "to UInt32: the value is out of range [0, 4294967295]";
+        String int64 = "to Int64: the value is out of range [-9223372036854775808, 9223372036854775807]";
         return new Object[][] {
                 {"Int8", 128, int8},
                 {"Int8", (short) -129, int8},
@@ -149,8 +151,8 @@ public class SerializerUtilsPrimitiveSerializationTests {
                 {"Int8", "-129", int8},
                 {"UInt8", 256, uint8},
                 {"UInt8", (byte) -1, uint8},
-                {"Int16", 32768L, "of type Int16: the value is out of range [-32768, 32767]"},
-                {"UInt16", -1.5d, "of type UInt16: the value is out of range [0, 65535]"},
+                {"Int16", 32768L, "to Int16: the value is out of range [-32768, 32767]"},
+                {"UInt16", -1.5d, "to UInt16: the value is out of range [0, 65535]"},
                 {"Int32", 2147483648L, int32},
                 {"Int32", "2147483648", int32},
                 {"Int32", "1.5", "For input string"},
@@ -158,19 +160,23 @@ public class SerializerUtilsPrimitiveSerializationTests {
                 {"UInt32", -1, uint32},
                 {"UInt32", BigInteger.ONE.shiftLeft(64), uint32},
                 {"Int64", new BigInteger("9223372036854775808"), int64},
+                {"Int64", "9223372036854775808", "For input string"},
                 {"Int64", 1.0E19d, int64},
+                {"Int64", (double) Long.MAX_VALUE, int64},
+                {"Int64", (float) Long.MAX_VALUE, int64},
+                {"Int64", new CustomNumber("-9223372036854775809"), int64},
                 {"Int64", UnsignedLong.MAX_VALUE, int64},
                 {"Int64", new CustomNumber("1e20"), int64},
-                {"UInt64", -1L, "of type UInt64: the value is out of range [0, 18446744073709551615]"},
+                {"UInt64", -1L, "to UInt64: the value is out of range [0, 18446744073709551615]"},
                 {"UInt64", Double.NaN, "Cannot convert NaN"},
                 {"Int128", BigInteger.ONE.shiftLeft(127).toString(),
-                        "of type Int128: the value is out of range [-170141183460469231731687303715884105728, "},
+                        "to Int128: the value is out of range [-170141183460469231731687303715884105728, "},
                 {"UInt128", BigInteger.ONE.shiftLeft(128),
-                        "of type UInt128: the value is out of range [0, 340282366920938463463374607431768211455]"},
+                        "to UInt128: the value is out of range [0, 340282366920938463463374607431768211455]"},
                 {"Int256", new BigDecimal(BigInteger.ONE.shiftLeft(255).negate().subtract(BigInteger.ONE)),
-                        "of type Int256: the value is out of range [-578960446186580977117854925043439539266349923328202"},
+                        "to Int256: the value is out of range [-578960446186580977117854925043439539266349923328202"},
                 {"UInt256", new BigDecimal("9.99E+77"),
-                        "of type UInt256: the value is out of range [0, 1157920892373161954235709850086879078532699846656405"},
+                        "to UInt256: the value is out of range [0, 1157920892373161954235709850086879078532699846656405"},
         };
     }
 
@@ -248,7 +254,16 @@ public class SerializerUtilsPrimitiveSerializationTests {
                 {"UInt256", new BigDecimal("1E+77"), BigInteger.TEN.pow(77)},
                 {"UInt256", new BigDecimal(uint256Max).add(new BigDecimal("0.5")), uint256Max},
                 {"Int256", new BigDecimal(int256Min).subtract(new BigDecimal("0.5")), int256Min},
+                {"UInt64", 1000.75d, BigInteger.valueOf(1000)},
+                {"Int64", doubleAdder(Math.nextUp(1e18)), BigInteger.valueOf((long) Math.nextUp(1e18))},
+                {"Int32", Fraction.getFraction(-7, 2), BigInteger.valueOf(-3)},
         };
+    }
+
+    private static DoubleAdder doubleAdder(double value) {
+        DoubleAdder adder = new DoubleAdder();
+        adder.add(value);
+        return adder;
     }
 
     @Test

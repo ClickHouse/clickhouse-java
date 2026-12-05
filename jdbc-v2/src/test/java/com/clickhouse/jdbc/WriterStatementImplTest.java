@@ -505,7 +505,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 ps.setInt(3, 7);
                 SQLException thrown = Assert.expectThrows(SQLException.class, ps::addBatch);
                 Assert.assertTrue(thrown.getCause() instanceof IllegalArgumentException
-                                && thrown.getCause().getMessage().contains("of type Int32: the value is out of range"),
+                                && thrown.getCause().getMessage().contains("to Int32: the value is out of range"),
                         "Expected an out-of-range error, but got: " + thrown);
             } finally {
                 try (Statement stmt = connection.createStatement()) {
