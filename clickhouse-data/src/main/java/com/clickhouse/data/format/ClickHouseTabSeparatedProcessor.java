@@ -26,21 +26,55 @@ import com.clickhouse.data.format.tsv.ByteFragment;
 
 @Deprecated
 public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
-    private static String[] toStringArray(ByteFragment headerFragment, byte delimitter) {
-        return toStringArray(headerFragment, delimitter, false);
+    private static String[] toStringArray(ByteFragment headerFragment, byte delimitter, boolean quoted) {
+        String value = headerFragment.asString(true);
+        if (delimitter == (byte) 0) {
+            return new String[] { unquote(value, quoted) };
+        }
+        if (!quoted) {
+            ByteFragment[] split = headerFragment.split(delimitter);
+            String[] array = new String[split.length];
+            for (int i = 0; i < split.length; i++) {
+                array[i] = split[i].asString(true);
+            }
+            return array;
+        }
+        return splitQuoted(value, (char) (delimitter & 0xFF));
     }
 
-    private static String[] toStringArray(ByteFragment headerFragment, byte delimitter, boolean quoted) {
-        if (delimitter == (byte) 0) {
-            return new String[] { unquote(headerFragment.asString(true), quoted) };
+    /**
+     * Splits a CSV record on the separator, ignoring separators inside a quoted
+     * field, and removes the quoting as it goes. ClickHouse quotes every name
+     * and type, and a type such as Decimal(18, 2) contains commas, so splitting
+     * on the raw separator first would tear the type apart.
+     */
+    private static String[] splitQuoted(String value, char separator) {
+        List<String> fields = new ArrayList<>(4);
+        StringBuilder field = new StringBuilder(value.length());
+        boolean inQuotes = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (inQuotes) {
+                if (c != '"') {
+                    field.append(c);
+                } else if (i + 1 < value.length() && value.charAt(i + 1) == '"') {
+                    // a doubled quote inside a quoted field is one literal quote
+                    field.append('"');
+                    i++;
+                } else {
+                    inQuotes = false;
+                }
+            } else if (c == '"') {
+                inQuotes = true;
+            } else if (c == separator) {
+                fields.add(field.toString());
+                field.setLength(0);
+            } else {
+                field.append(c);
+            }
         }
-
-        ByteFragment[] split = headerFragment.split(delimitter);
-        String[] array = new String[split.length];
-        for (int i = 0; i < split.length; i++) {
-            array[i] = unquote(split[i].asString(true), quoted);
-        }
-        return array;
+        fields.add(field.toString());
+        return fields.toArray(new String[0]);
     }
 
     /**
@@ -56,6 +90,10 @@ public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
 
     static String unquoteForTest(String value, boolean quoted) {
         return unquote(value, quoted);
+    }
+
+    static String[] splitQuotedForTest(String value, char separator) {
+        return splitQuoted(value, separator);
     }
 
     static boolean isQuotedForTest(ClickHouseFormat format) {
