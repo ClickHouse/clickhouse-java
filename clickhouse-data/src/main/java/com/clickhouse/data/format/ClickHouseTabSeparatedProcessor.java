@@ -27,16 +27,45 @@ import com.clickhouse.data.format.tsv.ByteFragment;
 @Deprecated
 public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
     private static String[] toStringArray(ByteFragment headerFragment, byte delimitter) {
+        return toStringArray(headerFragment, delimitter, false);
+    }
+
+    private static String[] toStringArray(ByteFragment headerFragment, byte delimitter, boolean quoted) {
         if (delimitter == (byte) 0) {
-            return new String[] { headerFragment.asString(true) };
+            return new String[] { unquote(headerFragment.asString(true), quoted) };
         }
 
         ByteFragment[] split = headerFragment.split(delimitter);
         String[] array = new String[split.length];
         for (int i = 0; i < split.length; i++) {
-            array[i] = split[i].asString(true);
+            array[i] = unquote(split[i].asString(true), quoted);
         }
         return array;
+    }
+
+    /**
+     * Removes the CSV quoting from a single field. A quoted field doubles an
+     * inner quote to escape it, so "" becomes ".
+     */
+    private static String unquote(String value, boolean quoted) {
+        if (!quoted || value.length() < 2 || value.charAt(0) != '"' || value.charAt(value.length() - 1) != '"') {
+            return value;
+        }
+        return value.substring(1, value.length() - 1).replace("\"\"", "\"");
+    }
+
+    static String unquoteForTest(String value, boolean quoted) {
+        return unquote(value, quoted);
+    }
+
+    static boolean isQuotedForTest(ClickHouseFormat format) {
+        return isQuoted(format);
+    }
+
+    /** Whether the format quotes its values, as CSV does. */
+    private static boolean isQuoted(ClickHouseFormat format) {
+        return format == ClickHouseFormat.CSV || format == ClickHouseFormat.CSVWithNames
+                || format == ClickHouseFormat.CSVWithNamesAndTypes;
     }
 
     // initialize in readColumns()
@@ -97,7 +126,7 @@ public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
             input.close();
             throw new IllegalArgumentException("ClickHouse error: " + header);
         }
-        String[] cols = toStringArray(headerFragment, text.getValueSeparator());
+        String[] cols = toStringArray(headerFragment, text.getValueSeparator(), isQuoted(format));
         String[] types = null;
         if (ClickHouseFormat.TSVWithNamesAndTypes == format
                 || ClickHouseFormat.TabSeparatedWithNamesAndTypes == format) {
@@ -108,7 +137,7 @@ public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
             }
             ByteFragment typesFragment = new ByteFragment(buf.array(), buf.position(),
                     buf.lastByte() == text.getRecordSeparator() ? buf.length() - 1 : buf.length());
-            types = toStringArray(typesFragment, text.getValueSeparator());
+            types = toStringArray(typesFragment, text.getValueSeparator(), isQuoted(format));
         }
 
         ClickHouseRenameMethod m = config.getColumnRenameMethod();

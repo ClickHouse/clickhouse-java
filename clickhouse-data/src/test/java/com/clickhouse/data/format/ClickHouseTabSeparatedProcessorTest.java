@@ -243,4 +243,27 @@ public class ClickHouseTabSeparatedProcessorTest extends BaseDataProcessorTest {
             }
         }
     }
+    @Test(groups = { "unit" })
+    public void testCsvHeaderQuotingIsRemoved() {
+        // A CSV header quotes its names, and a name may contain a comma. The
+        // shared reader used to split on the separator and keep the quotes.
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("\"s\"", true), "s");
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("\"a,b\"", true), "a,b");
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("\"he said \"\"hi\"\"\"", true), "he said \"hi\"");
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("plain", true), "plain");
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("", true), "");
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("\"", true), "\"");
+
+        // A format that does not quote keeps its bytes untouched.
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest("\"s\"", false), "\"s\"");
+
+        // Only the CSV family quotes.
+        Assert.assertTrue(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.CSV));
+        Assert.assertTrue(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.CSVWithNames));
+        Assert.assertTrue(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.CSVWithNamesAndTypes));
+        Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TSV));
+        Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TabSeparated));
+        Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TSVWithNames));
+    }
+
 }
