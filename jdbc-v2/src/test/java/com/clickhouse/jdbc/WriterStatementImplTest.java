@@ -5,6 +5,7 @@ import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.jdbc.internal.SqlParserFacade;
 import org.testng.Assert;
+import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
@@ -694,8 +695,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
-    @DataProvider(name = "characterStreamColumnTypes")
-    public static Object[][] characterStreamColumnTypes() {
+    @DataProvider(name = "textStreamColumnTypes")
+    public static Object[][] textStreamColumnTypes() {
         return new Object[][] {
                 {"Enum8('a' = 1, 'b' = 2)", "b", "toString(v)", "b"},
                 {"UUID", "61f0c404-5cb3-11e7-907b-a6006ad3dba0", "toString(v)", "61f0c404-5cb3-11e7-907b-a6006ad3dba0"},
@@ -708,34 +709,43 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         };
     }
 
-    @Test(groups = {"integration"}, dataProvider = "characterStreamColumnTypes")
-    public void testWriterStoresCharacterStreamByColumnType(String type, String value, String select, String expected)
+    @SuppressWarnings("deprecation")
+    @Test(groups = {"integration"}, dataProvider = "textStreamColumnTypes")
+    public void testWriterStoresTextStreamByColumnType(String type, String value, String select, String expected)
             throws Exception {
-        if ((type.startsWith("Dynamic") || type.startsWith("Variant")) && earlierThan(24, 8)) {
-            return;
+        boolean experimental = type.startsWith("Dynamic") || type.startsWith("Variant");
+        if (experimental && earlierThan(24, 8)) {
+            throw new SkipException(type + " needs ClickHouse 24.8 or later");
         }
-        String table = "writer_stmt_char_type_" + UUID.randomUUID().toString().replace('-', '_');
+        String table = "writer_stmt_text_type_" + UUID.randomUUID().toString().replace('-', '_');
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
-        properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_dynamic_type"), "1");
-        properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_variant_type"), "1");
+        if (experimental) {
+            properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_dynamic_type"), "1");
+            properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_variant_type"), "1");
+        }
+        List<ParameterSetter> setters = Arrays.asList(
+                (s, i, v) -> s.setCharacterStream(i, reader(v)),
+                (s, i, v) -> s.setCharacterStream(i, reader(v + "tail"), (long) charLength(v)),
+                (s, i, v) -> s.setAsciiStream(i, utf8Stream(v)),
+                (s, i, v) -> s.setUnicodeStream(i, utf8Stream(v), utf8Length(v)));
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
             }
 
             try {
+                List<List<Object>> expectedRows = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
-                    ps.setInt(1, 1);
-                    ps.setCharacterStream(2, reader(value));
-                    ps.setInt(3, 7);
-                    ps.addBatch();
-                    ps.setInt(1, 2);
-                    ps.setCharacterStream(2, reader(value + "tail"), (long) charLength(value));
-                    ps.setInt(3, 7);
-                    ps.addBatch();
+                    for (int r = 0; r < setters.size(); r++) {
+                        ps.setInt(1, r);
+                        setters.get(r).set(ps, 2, value);
+                        ps.setInt(3, 7);
+                        ps.addBatch();
+                        expectedRows.add(Arrays.asList(r, expected, 7));
+                    }
                     ps.executeBatch();
                 }
 
@@ -746,8 +756,144 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                         actual.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getInt(3)));
                     }
                 }
-                Assert.assertEquals(actual, Arrays.asList(Arrays.asList(1, expected, 7), Arrays.asList(2, expected, 7)),
-                        type);
+                Assert.assertEquals(actual, expectedRows, type);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    /**
+     * Stream that gives {@code value} in whole frames of 3 bytes, as {@code AudioInputStream} does: a read with
+     * room for less than one frame returns 0.
+     */
+    private static InputStream frameStream(String value) {
+        ByteArrayInputStream in = new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+        return new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("cannot read a single byte of a 3-byte frame");
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                int frames = length - length % 3;
+                return frames == 0 ? (in.available() == 0 ? -1 : 0) : in.read(buffer, offset, frames);
+            }
+        };
+    }
+
+    /**
+     * Reader that gives {@code value} in whole frames of 3 characters: a read with room for less than one frame
+     * returns 0.
+     */
+    private static Reader frameReader(String value) {
+        StringReader in = new StringReader(value);
+        int[] left = {value.length()};
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                int frames = length - length % 3;
+                if (frames == 0) {
+                    return left[0] == 0 ? -1 : 0;
+                }
+                int read = in.read(buffer, offset, frames);
+                left[0] -= Math.max(read, 0);
+                return read;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @DataProvider(name = "frameStreamSetters")
+    public static Object[][] frameStreamSetters() {
+        return new Object[][] {
+                {"setBinaryStream", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, frameStream(v))},
+                {"setBinaryStream(long)", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, frameStream(v), (long) utf8Length(v))},
+                {"setCharacterStream", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, frameReader(v))},
+                {"setCharacterStream(long)", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, frameReader(v), (long) charLength(v))},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "frameStreamSetters", timeOut = 60000)
+    public void testWriterReadsStreamOfWholeFrames(String setter, ParameterSetter bind) throws Exception {
+        String table = "writer_stmt_frames_" + UUID.randomUUID().toString().replace('-', '_');
+        StringBuilder text = new StringBuilder();
+        while (text.length() < 9000) {
+            text.append("abc");
+        }
+        // the default buffer of 8192 has room for 2730 frames, then 2 bytes or characters
+        List<String> values = Arrays.asList("abc", text.toString());
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    for (int r = 0; r < values.size(); r++) {
+                        ps.setInt(1, r);
+                        bind.set(ps, 2, values.get(r));
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+
+                List<String> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT s FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(rs.getString(1));
+                    }
+                }
+                Assert.assertEquals(actual, values, setter);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterKeepsSetBytesValueWhenCallerChangesArray() throws Exception {
+        String table = "writer_stmt_bytes_copy_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (a String, b String, tail Int32) ORDER BY tail");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    byte[] buffer = {'A'};
+                    ps.setBytes(1, buffer);
+                    buffer[0] = 'B';
+                    ps.setBytes(2, buffer);
+                    buffer[0] = 'C';
+                    ps.setInt(3, 7);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT a, b, tail FROM " + table)) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(Arrays.asList(rs.getString(1), rs.getString(2), rs.getInt(3)),
+                            Arrays.asList("A", "B", 7));
+                    Assert.assertFalse(rs.next());
+                }
             } finally {
                 try (Statement stmt = connection.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
