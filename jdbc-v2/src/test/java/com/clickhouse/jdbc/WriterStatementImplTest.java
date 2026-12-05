@@ -1,5 +1,6 @@
 package com.clickhouse.jdbc;
 
+import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.jdbc.internal.SqlParserFacade;
@@ -685,6 +686,64 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     }
                 }
                 Assert.assertEquals(actual, expected, setter);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "characterStreamColumnTypes")
+    public static Object[][] characterStreamColumnTypes() {
+        return new Object[][] {
+                {"Enum8('a' = 1, 'b' = 2)", "b", "toString(v)", "b"},
+                {"UUID", "61f0c404-5cb3-11e7-907b-a6006ad3dba0", "toString(v)", "61f0c404-5cb3-11e7-907b-a6006ad3dba0"},
+                {"Int32", "-42", "toString(v)", "-42"},
+                {"Decimal(10, 2)", "1.25", "toString(v)", "1.25"},
+                {"Dynamic", "żółw", "concat(dynamicType(v), ':', toString(v))", "String:żółw"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "characterStreamColumnTypes")
+    public void testWriterConvertsCharacterStreamForNonStringColumn(String type, String value, String select,
+                                                                   String expected) throws Exception {
+        if (type.equals("Dynamic") && earlierThan(24, 8)) {
+            return;
+        }
+        String table = "writer_stmt_char_type_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_dynamic_type"), "1");
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 1);
+                    ps.setCharacterStream(2, reader(value));
+                    ps.setInt(3, 7);
+                    ps.addBatch();
+                    ps.setInt(1, 2);
+                    ps.setCharacterStream(2, reader(value + "tail"), (long) charLength(value));
+                    ps.setInt(3, 7);
+                    ps.addBatch();
+                    ps.executeBatch();
+                }
+
+                List<List<Object>> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, " + select + ", tail FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getInt(3)));
+                    }
+                }
+                Assert.assertEquals(actual, Arrays.asList(Arrays.asList(1, expected, 7), Arrays.asList(2, expected, 7)),
+                        type);
             } finally {
                 try (Statement stmt = connection.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
