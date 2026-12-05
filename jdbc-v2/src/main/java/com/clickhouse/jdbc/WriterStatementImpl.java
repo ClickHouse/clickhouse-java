@@ -71,9 +71,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * @param streamBufferSize maximum size of the read buffer of the stream setters, in bytes for an
-     *                         {@code InputStream} and in characters for a {@code Reader}. A setter with a
-     *                         shorter length uses a buffer of that length.
+     * @param streamBufferSize maximum size of one read of the stream setters, in bytes for an
+     *                         {@code InputStream} and in characters for a {@code Reader}. It is also the first
+     *                         size of the value array when the length is unknown or larger.
      * @throws IllegalArgumentException when {@code streamBufferSize} is not positive
      */
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
@@ -371,9 +371,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     /**
      * Reads a stream parameter straight into one array, in reads of at most the stream buffer size. The writer keeps
      * only the value, so the stream is read when the parameter is set. The array starts at the length, or at the
-     * buffer size when that is smaller, and doubles when it is full, up to the length. A value that fills the array
-     * is returned with no copy. A read that returns 0 or less ends the data, so a stream that returns 0 cannot make
-     * the loop spin.
+     * buffer size when that is smaller, and doubles when it is full, up to the length. With a length, the array
+     * ends at that length, so the value is returned with no copy. A read that returns 0 or less ends the data, so
+     * a stream that returns 0 cannot make the loop spin.
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
