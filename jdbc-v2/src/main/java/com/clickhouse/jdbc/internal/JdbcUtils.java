@@ -330,7 +330,7 @@ public class JdbcUtils {
                 ClickHouseDataType baseType = baseColumn.isNested() ? ClickHouseDataType.Tuple : baseColumn.getDataType();
                 Object[] convertedValues = convertList(listValue, convertToJavaClass(baseType),
                         getArrayDimensions(column));
-                return new Array(column, convertedValues, multiDimensionalArrayElementType);
+                return new Array(column, convertedValues, multiDimensionalArrayElementType, listValue.toArray());
             }
 
             // base type is unknown. all objects should be converted
@@ -352,7 +352,8 @@ public class JdbcUtils {
                 ClickHouseDataType baseType = column.getArrayBaseColumn().getDataType();
                 Object[] convertedValues = convertArray(arrayValue.getArray(), convertToJavaClass(baseType),
                         column.getArrayNestedLevel());
-                return new Array(column, convertedValues, multiDimensionalArrayElementType);
+                return new Array(column, convertedValues, multiDimensionalArrayElementType,
+                        arrayToObjectArray(arrayValue.getArray()));
             }
 
             return new Array(column, arrayValue.getArrayOfObjects(), multiDimensionalArrayElementType);
