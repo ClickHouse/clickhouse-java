@@ -137,20 +137,68 @@ public class SerializerUtilsPrimitiveSerializationTests {
 
     @DataProvider(name = "outOfRangeIntegerValues")
     private Object[][] outOfRangeIntegerValues() {
-        String outOfRange = "should be between";
+        String int8 = "of type Int8: the value is out of range [-128, 127]";
+        String uint8 = "of type UInt8: the value is out of range [0, 255]";
+        String int32 = "of type Int32: the value is out of range [-2147483648, 2147483647]";
+        String uint32 = "of type UInt32: the value is out of range [0, 4294967295]";
+        String int64 = "of type Int64: the value is out of range [-9223372036854775808, 9223372036854775807]";
         return new Object[][] {
-                {"Int8", 4294967296L, outOfRange},
-                {"Int32", 2147483648L, outOfRange},
-                {"Int32", "2147483648", "For input string"},
-                {"UInt32", BigInteger.ONE.shiftLeft(64), outOfRange},
-                {"Int64", new BigInteger("9223372036854775808"), outOfRange},
-                {"Int64", 1.0E19d, outOfRange},
-                {"Int64", UnsignedLong.MAX_VALUE, outOfRange},
-                {"Int64", new CustomNumber("1e20"), outOfRange},
+                {"Int8", 128, int8},
+                {"Int8", (short) -129, int8},
+                {"Int8", 4294967296L, int8},
+                {"Int8", "-129", int8},
+                {"UInt8", 256, uint8},
+                {"UInt8", (byte) -1, uint8},
+                {"Int16", 32768L, "of type Int16: the value is out of range [-32768, 32767]"},
+                {"UInt16", -1.5d, "of type UInt16: the value is out of range [0, 65535]"},
+                {"Int32", 2147483648L, int32},
+                {"Int32", "2147483648", int32},
+                {"Int32", "1.5", "For input string"},
+                {"UInt32", 4294967296L, uint32},
+                {"UInt32", -1, uint32},
+                {"UInt32", BigInteger.ONE.shiftLeft(64), uint32},
+                {"Int64", new BigInteger("9223372036854775808"), int64},
+                {"Int64", 1.0E19d, int64},
+                {"Int64", UnsignedLong.MAX_VALUE, int64},
+                {"Int64", new CustomNumber("1e20"), int64},
+                {"UInt64", -1L, "of type UInt64: the value is out of range [0, 18446744073709551615]"},
                 {"UInt64", Double.NaN, "Cannot convert NaN"},
-                {"Int128", BigInteger.ONE.shiftLeft(127).toString(), outOfRange},
-                {"Int256", new BigDecimal(BigInteger.ONE.shiftLeft(255).negate().subtract(BigInteger.ONE)), outOfRange},
-                {"UInt256", new BigDecimal("9.99E+77"), outOfRange},
+                {"Int128", BigInteger.ONE.shiftLeft(127).toString(),
+                        "of type Int128: the value is out of range [-170141183460469231731687303715884105728, "},
+                {"UInt128", BigInteger.ONE.shiftLeft(128),
+                        "of type UInt128: the value is out of range [0, 340282366920938463463374607431768211455]"},
+                {"Int256", new BigDecimal(BigInteger.ONE.shiftLeft(255).negate().subtract(BigInteger.ONE)),
+                        "of type Int256: the value is out of range [-578960446186580977117854925043439539266349923328202"},
+                {"UInt256", new BigDecimal("9.99E+77"),
+                        "of type UInt256: the value is out of range [0, 1157920892373161954235709850086879078532699846656405"},
+        };
+    }
+
+    @Test(dataProvider = "integerTypeBounds")
+    public void testSerializeIntegerColumnAcceptsTypeBounds(String type, Number min, Number max) throws IOException {
+        RowBinaryWithNamesAndTypesFormatReader reader = serializeColumn(type, new Object[]{min, max});
+
+        reader.next();
+        Assert.assertEquals(reader.getBigInteger("value"), new BigInteger(min.toString()));
+        reader.next();
+        Assert.assertEquals(reader.getBigInteger("value"), new BigInteger(max.toString()));
+    }
+
+    @DataProvider(name = "integerTypeBounds")
+    private Object[][] integerTypeBounds() {
+        return new Object[][] {
+                {"Int8", (byte) -128, 127},
+                {"UInt8", 0, (short) 255},
+                {"Int16", (short) -32768, 32767L},
+                {"UInt16", 0L, 65535},
+                {"Int32", Integer.MIN_VALUE, 2147483647L},
+                {"UInt32", (byte) 0, 4294967295L},
+                {"Int64", Long.MIN_VALUE, Long.MAX_VALUE},
+                {"UInt64", 0, UnsignedLong.MAX_VALUE},
+                {"Int128", BigInteger.ONE.shiftLeft(127).negate(), BigInteger.ONE.shiftLeft(127).subtract(BigInteger.ONE)},
+                {"UInt128", 0L, BinaryStreamUtils.U_INT128_MAX},
+                {"Int256", BigInteger.ONE.shiftLeft(255).negate(), BigInteger.ONE.shiftLeft(255).subtract(BigInteger.ONE)},
+                {"UInt256", (short) 0, BinaryStreamUtils.U_INT256_MAX},
         };
     }
 

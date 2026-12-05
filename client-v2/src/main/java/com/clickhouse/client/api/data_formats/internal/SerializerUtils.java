@@ -4,11 +4,9 @@ import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.serde.POJOFieldDeserializer;
 import com.clickhouse.data.ClickHouseAggregateFunction;
-import com.clickhouse.data.ClickHouseChecker;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseEnum;
-import com.clickhouse.data.ClickHouseValues;
 import com.clickhouse.data.format.BinaryStreamUtils;
 import com.clickhouse.data.value.ClickHouseBitmap;
 import com.clickhouse.data.value.ClickHouseGeoMultiPolygonValue;
@@ -656,42 +654,40 @@ public class SerializerUtils {
         //Serialize the value to the stream based on the type
         switch (column.getDataType()) {
             case Int8:
-                BinaryStreamUtils.writeInt8(stream, convertToInteger(value));
+                BinaryStreamUtils.writeInt8(stream, (byte) convertToLong(value, column));
                 break;
             case Int16:
-                BinaryStreamUtils.writeInt16(stream, convertToInteger(value));
+                BinaryStreamUtils.writeInt16(stream, (short) convertToLong(value, column));
                 break;
             case Int32:
-                BinaryStreamUtils.writeInt32(stream, convertToInteger(value));
+                BinaryStreamUtils.writeInt32(stream, (int) convertToLong(value, column));
                 break;
             case Int64:
-                BinaryStreamUtils.writeInt64(stream, convertToLong(value));
+                BinaryStreamUtils.writeInt64(stream, convertToLong(value, column));
                 break;
             case Int128:
-                BinaryStreamUtils.writeInt128(stream, ClickHouseChecker.between(convertToBigInteger(value),
-                        ClickHouseValues.TYPE_BIG_INTEGER, INT128_MIN, INT128_MAX));
+                BinaryStreamUtils.writeInt128(stream, convertToBigInteger(value, column));
                 break;
             case Int256:
-                BinaryStreamUtils.writeInt256(stream, ClickHouseChecker.between(convertToBigInteger(value),
-                        ClickHouseValues.TYPE_BIG_INTEGER, INT256_MIN, INT256_MAX));
+                BinaryStreamUtils.writeInt256(stream, convertToBigInteger(value, column));
                 break;
             case UInt8:
-                BinaryStreamUtils.writeUnsignedInt8(stream, convertToInteger(value));
+                BinaryStreamUtils.writeUnsignedInt8(stream, (int) convertToLong(value, column));
                 break;
             case UInt16:
-                BinaryStreamUtils.writeUnsignedInt16(stream, convertToInteger(value));
+                BinaryStreamUtils.writeUnsignedInt16(stream, (int) convertToLong(value, column));
                 break;
             case UInt32:
-                BinaryStreamUtils.writeUnsignedInt32(stream, convertToLong(value));
+                BinaryStreamUtils.writeUnsignedInt32(stream, convertToLong(value, column));
                 break;
             case UInt64:
-                BinaryStreamUtils.writeUnsignedInt64(stream, convertToBigInteger(value));
+                BinaryStreamUtils.writeUnsignedInt64(stream, convertToBigInteger(value, column));
                 break;
             case UInt128:
-                BinaryStreamUtils.writeUnsignedInt128(stream, convertToBigInteger(value));
+                BinaryStreamUtils.writeUnsignedInt128(stream, convertToBigInteger(value, column));
                 break;
             case UInt256:
-                BinaryStreamUtils.writeUnsignedInt256(stream, convertToBigInteger(value));
+                BinaryStreamUtils.writeUnsignedInt256(stream, convertToBigInteger(value, column));
                 break;
             case BFloat16:
                 BinaryStreamUtils.writeBFloat16(stream, (float) value);
@@ -1057,21 +1053,17 @@ public class SerializerUtils {
         }
     }
 
-    private static final BigInteger LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
-    private static final BigInteger LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
-    private static final BigInteger INT128_MIN = BigInteger.ONE.shiftLeft(127).negate();
-    private static final BigInteger INT128_MAX = BigInteger.ONE.shiftLeft(127).subtract(BigInteger.ONE);
-    private static final BigInteger INT256_MIN = BigInteger.ONE.shiftLeft(255).negate();
-    private static final BigInteger INT256_MAX = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.ONE);
-
     public static Integer convertToInteger(Object value) {
         if (value instanceof Integer) {
             return (Integer) value;
         } else if (value instanceof Short || value instanceof Byte) {
             return ((Number) value).intValue();
         } else if (value instanceof Number) {
-            return (int) ClickHouseChecker.between(convertToLong(value), ClickHouseValues.TYPE_LONG,
-                    Integer.MIN_VALUE, Integer.MAX_VALUE);
+            long v = convertToLong(value);
+            if (v != (int) v) {
+                throw new IllegalArgumentException("Cannot convert " + value + " to Integer: the value is out of range");
+            }
+            return (int) v;
         } else if (value instanceof String) {
             return Integer.parseInt((String) value);
         } else if (value instanceof Boolean) {
@@ -1090,8 +1082,11 @@ public class SerializerUtils {
                 && ((Number) value).doubleValue() >= -0x1p63 && ((Number) value).doubleValue() < 0x1p63) {
             return (long) ((Number) value).doubleValue();
         } else if (value instanceof Number) {
-            return ClickHouseChecker.between(convertToBigInteger(value), ClickHouseValues.TYPE_BIG_INTEGER,
-                    LONG_MIN, LONG_MAX).longValue();
+            BigInteger v = convertToBigInteger(value);
+            if (v.bitLength() >= Long.SIZE) {
+                throw new IllegalArgumentException("Cannot convert " + value + " to Long: the value is out of range");
+            }
+            return v.longValue();
         } else if (value instanceof String) {
             return Long.parseLong((String) value);
         } else if (value instanceof Boolean) {
@@ -1099,6 +1094,56 @@ public class SerializerUtils {
         } else {
             throw new IllegalArgumentException("Cannot convert " + value + " to Long");
         }
+    }
+
+    /**
+     * Converts a value for an integer column of at most 64 bits ({@code Int8} to {@code Int64}, {@code UInt8} to
+     * {@code UInt32}) to the column type.
+     *
+     * @throws IllegalArgumentException if the value cannot be converted or does not fit the column type
+     */
+    private static long convertToLong(Object value, ClickHouseColumn column) {
+        if (value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte) {
+            long v = ((Number) value).longValue();
+            int bitLength = Long.SIZE - Long.numberOfLeadingZeros(v < 0 ? ~v : v);
+            if (!fitsIntegerType(Long.signum(v), bitLength, column.getDataType())) {
+                throw integerOutOfRange(value, column);
+            }
+            return v;
+        }
+        return convertToBigInteger(value, column).longValue();
+    }
+
+    /**
+     * Converts a value for an integer column to the column type.
+     *
+     * @throws IllegalArgumentException if the value cannot be converted or does not fit the column type
+     */
+    private static BigInteger convertToBigInteger(Object value, ClickHouseColumn column) {
+        BigInteger v = convertToBigInteger(value);
+        if (!fitsIntegerType(v.signum(), v.bitLength(), column.getDataType())) {
+            throw integerOutOfRange(value, column);
+        }
+        return v;
+    }
+
+    /**
+     * Checks the range of an integer type with N bits: a signed type holds -2^(N-1) to 2^(N-1)-1, so the value
+     * needs fewer than N bits; an unsigned type holds 0 to 2^N-1. The bit length does not include the sign bit,
+     * as in {@link BigInteger#bitLength()}.
+     */
+    private static boolean fitsIntegerType(int signum, int bitLength, ClickHouseDataType type) {
+        int bits = type.getByteLength() * Byte.SIZE;
+        return type.isSigned() ? bitLength < bits : signum >= 0 && bitLength <= bits;
+    }
+
+    private static IllegalArgumentException integerOutOfRange(Object value, ClickHouseColumn column) {
+        ClickHouseDataType type = column.getDataType();
+        int bits = type.getByteLength() * Byte.SIZE;
+        BigInteger min = type.isSigned() ? BigInteger.ONE.shiftLeft(bits - 1).negate() : BigInteger.ZERO;
+        BigInteger max = BigInteger.ONE.shiftLeft(type.isSigned() ? bits - 1 : bits).subtract(BigInteger.ONE);
+        return new IllegalArgumentException("Cannot write " + value + " into column '" + column.getColumnName()
+                + "' of type " + type.name() + ": the value is out of range [" + min + ", " + max + "]");
     }
 
     /**
