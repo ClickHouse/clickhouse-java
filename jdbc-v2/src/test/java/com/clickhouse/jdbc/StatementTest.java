@@ -1957,7 +1957,8 @@ public class StatementTest extends JdbcIntegrationTest {
 
 
     private void assertQueryTimeout(Statement stmt, int expectedTimeoutSec) {
-        final String slowQuery = "SELECT count(), sum(sipHash64(number)) FROM numbers(1000000000) SETTINGS max_threads = 1;";
+        final String slowQuery = "SELECT count() FROM numbers(100) WHERE sleepEachRow(0.1) = 0 " +
+                "SETTINGS max_block_size = 1, max_threads = 1;";
         long start = System.currentTimeMillis();
         expectThrows(SQLTimeoutException.class, () -> {
             try (ResultSet rs = stmt.executeQuery(slowQuery)) {
