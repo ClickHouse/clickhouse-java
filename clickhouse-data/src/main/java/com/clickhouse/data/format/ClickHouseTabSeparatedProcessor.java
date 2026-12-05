@@ -27,7 +27,11 @@ import com.clickhouse.data.format.tsv.ByteFragment;
 @Deprecated
 public class ClickHouseTabSeparatedProcessor extends ClickHouseDataProcessor {
     private static String[] toStringArray(ByteFragment headerFragment, byte delimitter, boolean quoted) {
-        String value = headerFragment.asString(true);
+        // CSV keeps a backslash as a literal byte and escapes a quote by doubling
+        // it, so the TSV unescaping below must not run: it would eat the byte
+        // after every backslash, and a backslash before a closing quote would
+        // drop that quote and fuse the next columns into the same field.
+        String value = headerFragment.asString(!quoted);
         if (delimitter == (byte) 0) {
             return new String[] { unquote(value, quoted) };
         }

@@ -267,6 +267,29 @@ public class ClickHouseTabSeparatedProcessorTest extends BaseDataProcessorTest {
         Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TSVWithNames));
     }
 
+    @Test(groups = { "unit" })
+    public void testReadCsvKeepsBackslashLiteral() throws IOException {
+        // CSV does not escape with a backslash. Unescaping as TSV would eat the
+        // byte after every backslash, and a backslash before a closing quote
+        // would drop that quote and fuse the next column into the same field.
+        String result = "\"a\\\",\"b\"\n\"String\",\"Int32\"\n";
+        ClickHouseDataConfig config = new ClickHouseTestDataConfig() {
+            @Override
+            public ClickHouseFormat getFormat() {
+                return ClickHouseFormat.CSVWithNamesAndTypes;
+            }
+        };
+        ClickHouseInputStream input = ClickHouseInputStream.of(Collections.singletonList(result), String.class,
+                s -> s.getBytes(), null);
+        ClickHouseTabSeparatedProcessor p = new ClickHouseTabSeparatedProcessor(config, input, null, null, null);
+        List<ClickHouseColumn> columns = p.getColumns();
+        Assert.assertEquals(columns.size(), 2);
+        Assert.assertEquals(columns.get(0).getColumnName(), "a\\");
+        Assert.assertEquals(columns.get(0).getDataType(), ClickHouseDataType.String);
+        Assert.assertEquals(columns.get(1).getColumnName(), "b");
+        Assert.assertEquals(columns.get(1).getDataType(), ClickHouseDataType.Int32);
+    }
+
     @DataProvider(name = "csvRecordProvider")
     private Object[][] getCsvRecords() {
         return new Object[][] {
