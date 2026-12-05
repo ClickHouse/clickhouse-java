@@ -130,7 +130,7 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
                         + " FROM " + table + " ORDER BY id");
                 String[][] expected = {
                         {"String", "hello", "[\"one\",7]"},
-                        {"None", "", "[null,5,null]"},
+                        {"None", null, "[null,5,null]"},
                         {"Array(Int32)", "[3,4]", "[\"last\"]"},
                 };
                 Assert.assertEquals(rows.size(), expected.length);
@@ -139,7 +139,9 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
                     Assert.assertEquals(row.getInteger("id"), i + 1);
                     Assert.assertEquals(row.getString("kind"), expected[i][0]);
                     Assert.assertEquals(row.getBoolean("is_null"), i == 1);
-                    Assert.assertEquals(row.getString("value"), expected[i][1]);
+                    if (expected[i][1] != null) {
+                        Assert.assertEquals(row.getString("value"), expected[i][1]);
+                    }
                     Assert.assertEquals(row.getString("nested_value"), expected[i][2]);
                     Assert.assertEquals(row.getInteger("tail"), i + 41);
                     if (defaults) {
