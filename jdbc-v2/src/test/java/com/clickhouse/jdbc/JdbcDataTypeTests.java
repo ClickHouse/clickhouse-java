@@ -1411,6 +1411,39 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
     }
 
     @Test(groups = { "integration" })
+    public void testEnumLabelsWithEscapes() throws SQLException {
+        // Each label holds a character that the type name writes as a backslash escape. The driver
+        // must return the label the server stores, not the escape with its backslash dropped.
+        runQuery("DROP TABLE IF EXISTS test_enum_escaped_labels");
+        runQuery("CREATE TABLE test_enum_escaped_labels (order Int8, "
+                + "e8 Enum8('c\\td' = 1, 'a\\nb' = 2, 'x\\0y' = 3, 'p\\\\q' = 4), "
+                + "e16 Nullable(Enum16('c\\td' = 1, 'a\\nb' = 2, 'x\\0y' = 3, 'p\\\\q' = 4))"
+                + ") ORDER BY ()");
+        runQuery("INSERT INTO test_enum_escaped_labels VALUES (1, 1, 1), (2, 2, 2), (3, 3, 3), (4, 4, NULL)");
+
+        String[] expected = { "c\td", "a\nb", "x\0y", "p\\q" };
+        try (Connection conn = getJdbcConnection()) {
+            try (Statement stmt = conn.createStatement()) {
+                try (ResultSet rs = stmt.executeQuery("SELECT * FROM test_enum_escaped_labels ORDER BY order")) {
+                    for (int i = 0; i < expected.length; i++) {
+                        assertTrue(rs.next());
+                        assertEquals(rs.getString("e8"), expected[i]);
+                        assertEquals(rs.getObject("e8"), expected[i]);
+                        assertEquals(rs.getInt("e8"), i + 1);
+                        if (i < 3) {
+                            assertEquals(rs.getString("e16"), expected[i]);
+                            assertEquals(rs.getObject("e16"), expected[i]);
+                        } else {
+                            assertNull(rs.getString("e16"));
+                        }
+                    }
+                    assertFalse(rs.next());
+                }
+            }
+        }
+    }
+
+    @Test(groups = { "integration" })
     public void testEnumZeroLikeValues() throws SQLException {
         runQuery("DROP TABLE IF EXISTS test_enum_zero_like");
         runQuery("CREATE TABLE test_enum_zero_like (order Int8, "
