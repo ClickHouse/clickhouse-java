@@ -657,53 +657,22 @@ try (InputStream dataStream = getDataStream()) {
 
 #### Retries and Input Streams {#insert-stream-retries}
 
-The client retries an insert that fails for a cause in `retryOnFailures` (key `client_retry_on_failures`). The default causes are:
-
-- `NoHttpResponse`: the server closed the connection and sent no response.
-- `ConnectTimeout`: the client cannot connect to the server.
-- `ConnectionRequestTimeout`: the client cannot get a connection from the pool in time.
-- `ServerRetryable`: the server returned an error for which `ServerException#isRetryable()` returns `true`, for example `MEMORY_LIMIT_EXCEEDED` (241) or `TOO_MANY_PARTS` (252).
-
-The client makes at most `setMaxRetries` retries (key `retry`, default `3`). For more than one endpoint, see `setMaxRetries` in [Client Configuration](#client-configuration).
-
-Before each retry, the client calls `reset()` on the `InputStream`. It does this also when the failed attempt read no data, for example after a connection failure. The client does not call `mark()`. Thus, `reset()` moves the stream back to the last mark that the application set, and the insert fails if the stream has no valid mark:
+Before each retry (see `retryOnFailures` and `setMaxRetries` in [Client Configuration](#client-configuration)), the client calls `reset()` on the `InputStream`. The client does not call `mark()`, so the application must set a mark at the start of the data. If `reset()` fails, the insert fails with `ClientException: Failed to reset stream before next attempt`.
 
 | Stream | Retry |
 |--------|-------|
 | `ByteArrayInputStream` | Works. Its mark is at the start of the data until the application sets a different mark. |
 | `BufferedInputStream` with no mark | Fails: `IOException: Resetting to invalid mark`. |
-| `BufferedInputStream` after `mark(readlimit)` | Works if the data is not larger than `readlimit`. The stream keeps in memory all data that it read after the mark. |
-| A stream for which `markSupported()` returns `false`, for example `FileInputStream` or `GZIPInputStream` | Fails: `IOException: mark/reset not supported`. |
-
-When `reset()` fails, the insert fails with `ClientException: Failed to reset stream before next attempt`, and the client makes no more attempts. The cause of this exception is the `IOException` from `reset()`. The client logs the error of the failed attempt at the `WARN` level.
-
-A retry after a server error can occur after the client sent all of the data. Thus, for a retry, the stream must keep all of the data. Use the procedure that applies to your data source:
-
-**The data fits in memory.** Use a `ByteArrayInputStream`, or call `mark()` at the start of the data before you call `insert`:
+| `BufferedInputStream` after `mark(readlimit)` | Works if the data is not larger than `readlimit`. |
+| A stream for which `markSupported()` returns `false`, for example `FileInputStream` | Fails: `IOException: mark/reset not supported`. |
 
 ```java
 BufferedInputStream data = new BufferedInputStream(source);
-data.mark(Integer.MAX_VALUE); // the stream keeps all data in memory
+data.mark(Integer.MAX_VALUE); // keep all data for a retry
 client.insert(TABLE_NAME, data, ClickHouseFormat.CSV).get();
 ```
 
-**You can open the source again, for example a file.** Use `insert(String tableName, DataStreamWriter writer, ClickHouseFormat format, InsertSettings settings)`. The client calls `DataStreamWriter#onOutput` for each request that it sends, so for a retry the writer reads the source again from the start. The client calls `DataStreamWriter#onRetry` before each retry.
-
-```java
-Path file = Paths.get("data.csv");
-client.insert(TABLE_NAME, out -> Files.copy(file, out), ClickHouseFormat.CSV, new InsertSettings()).get();
-```
-
-**You cannot reset the stream.** Disable retries. Then the client does not call `reset()`, and the insert fails with the error of the first attempt. For one insert:
-
-```java
-InsertSettings settings = new InsertSettings();
-settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
-        Collections.singletonList(ClientFaultCause.None));
-client.insert(TABLE_NAME, dataStream, ClickHouseFormat.CSV, settings).get();
-```
-
-For all operations of the client, use `Client.Builder#retryOnFailures(ClientFaultCause.None)`. `setMaxRetries(0)` disables retries only when the client has one endpoint.
+For a stream that cannot be reset, use the `insert` method with a `DataStreamWriter` (the client calls `onOutput` again for each retry), or disable retries with `retryOnFailures(ClientFaultCause.None)`.
 
 ### insert(String tableName, List&lt;?> data, InsertSettings settings) {#insertstring-tablename-listlt-data-insertsettings-settings}
 
