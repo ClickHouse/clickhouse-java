@@ -729,18 +729,27 @@ properties.put(ClientConfigProperties.serverSetting("output_format_json_quote_de
 
 ### Decimal and Float64 Values in Queries {#decimal-and-float64-values-in-queries}
 
-`PreparedStatement` puts the parameter values into the SQL text on the client side.
-`setBigDecimal()` and `setObject()` with a `BigDecimal` use `BigDecimal.toString()`, also when the target type is `Types.DECIMAL`. The value has no quotes, for example `123.45` or `1E+20`.
+How a `PreparedStatement` sends its parameter values depends on the statement and on the connection property `beta.row_binary_for_simple_insert`:
+- The driver sends the values in `RowBinary` format, not in the SQL text, only when all these conditions are true:
+  - `beta.row_binary_for_simple_insert` is `true` (the default is `false`).
+  - The statement is an `INSERT INTO ... VALUES` with one `VALUES` list, and each value in the list is a `?`. For example, `INSERT INTO t VALUES (?, ?)` or `INSERT INTO t (c1, c2) VALUES (?, ?)`.
+  - The target is a table that the driver can find in the statement, not a table function (`INSERT INTO FUNCTION ...`).
+- In all other cases, the driver puts the values into the SQL text on the client side, and then sends the SQL text to the server.
+  This includes each `SELECT`, each `INSERT INTO ... SELECT`, and each `INSERT` that has a literal, a function or an expression in its `VALUES` list (`VALUES (1, ?)`, `VALUES (now(), ?)`, `VALUES (? + 1)`) or that has more than one `VALUES` list.
+
+The same rule applies to `executeBatch()`.
+
+In the SQL text, `setBigDecimal()` and `setObject()` with a `BigDecimal` use `BigDecimal.toString()`, also when the target type is `Types.DECIMAL`. The value has no quotes, for example `123.45` or `1E+20`.
 ClickHouse reads an unquoted number that has a decimal point or an exponent, or that is too large for 64 bits, as `Float64`.
 A `Float64` value has only 15–17 significant digits.
 Thus, in a condition such as `WHERE col_decimal < ?`, the server compares the column with a `Float64` value. The result can be wrong for high-precision columns, for example `Decimal(18, S)`, `Decimal(38, S)` and `Decimal(76, S)`.
 The driver does not quote these values, because it cannot reliably find from the SQL text where quotes are necessary.
 
 Inserts are not affected when each `?` is a full value in `INSERT INTO ... VALUES (?, ?)`:
-- With the default `PreparedStatement`, the server reads the literal with the type of the column.
-- With `beta.row_binary_for_simple_insert=true`, an insert with one `VALUES` list that has only `?` values uses the `RowBinary` writer. This writer writes the `BigDecimal` value in binary format.
+- In the SQL text, the server reads the literal with the type of the column.
+- In `RowBinary` format, the driver encodes the `BigDecimal` value with the type of the column.
 
-A `?` in an expression, for example `VALUES (? + 1)`, or in `INSERT INTO ... SELECT ?`, is affected.
+A `?` in an expression, for example `VALUES (? + 1)`, or in `INSERT INTO ... SELECT ?`, is affected. The driver always sends these statements as SQL text.
 
 To send a high-precision `BigDecimal` value in a query, use one of these options.
 
