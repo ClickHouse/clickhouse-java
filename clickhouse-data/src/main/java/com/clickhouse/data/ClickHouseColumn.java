@@ -680,7 +680,11 @@ public final class ClickHouseColumn implements Serializable {
                     i = ClickHouseUtils.readParameters(args, i, len, params) - 1;
                 } else if (ch == ')') {
                     if (brackets <= 0) {
-                        break;
+                        // An unmatched ')' used to end the type here and drop the
+                        // rest of the name silently: "Variant(String), Int32)" was
+                        // read as "Variant(String)". The server rejects the name
+                        // with SYNTAX_ERROR, so reject it as well.
+                        throw new IllegalArgumentException("Unexpected ')' at position " + i + " in " + args);
                     } else {
                         if (--brackets <= 0) {
                             i++;
@@ -749,6 +753,13 @@ public final class ClickHouseColumn implements Serializable {
         column.fixedByteLength = fixedLength;
         column.estimatedByteLength = estimatedLength;
         list.add(update(column));
+
+        if (brackets > 0) {
+            // A ')' opened by Nullable, LowCardinality or a parameter list was
+            // never closed: "Nullable(String" used to be accepted and read as
+            // Nullable(String). The server rejects such a name, so reject it.
+            throw new IllegalArgumentException("Missing ')' for '(' in " + args);
+        }
 
         return i;
     }

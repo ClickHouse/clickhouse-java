@@ -184,8 +184,37 @@ public class ClickHouseColumnTest {
     }
 
     @Test(groups = { "unit" })
+    public void testUnbalancedParenthesesAreRejected() {
+        // An extra ')' used to end the type early and drop the rest of the name
+        // without an error: "Variant(String), Int32)" was read as "Variant(String)".
+        for (String type : new String[] {
+                "Variant(String), Int32)",
+                "Tuple(Int32), String)",
+                "Array(Int32), String" }) {
+            Assert.assertThrows("should reject " + type, IllegalArgumentException.class,
+                    () -> ClickHouseColumn.of("c", type));
+        }
+
+        // A ')' opened by Nullable, LowCardinality or a parameter list and never
+        // closed used to be accepted and read as the closed type.
+        for (String type : new String[] {
+                "Nullable(String",
+                "LowCardinality(String",
+                "DateTime64(3" }) {
+            Assert.assertThrows("should reject " + type, IllegalArgumentException.class,
+                    () -> ClickHouseColumn.of("c", type));
+        }
+
+        // The balanced forms still parse.
+        Assert.assertNotNull(ClickHouseColumn.of("c", "Nullable(LowCardinality(String))"));
+    }
+
+    @Test(groups = { "unit" })
     public void testParse() {
-        ClickHouseColumn column = ClickHouseColumn.of("arr", "Nullable(Array(Nullable(UInt8))");
+        ClickHouseColumn column = ClickHouseColumn.of("arr", "Nullable(Array(Nullable(UInt8)))");
+        // A missing ')' is a name the server rejects, so it must not parse.
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> ClickHouseColumn.of("arr", "Nullable(Array(Nullable(UInt8))"));
         Assert.assertNotNull(column);
 
         List<ClickHouseColumn> list = ClickHouseColumn.parse("a String not null, b String null");
