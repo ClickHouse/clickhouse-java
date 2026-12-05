@@ -52,6 +52,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -75,6 +76,7 @@ public final class ClickHouseColumn implements Serializable {
     private static final String KEYWORD_MAP = ClickHouseDataType.Map.name();
     private static final String KEYWORD_NESTED = ClickHouseDataType.Nested.name();
     private static final String KEYWORD_VARIANT = ClickHouseDataType.Variant.name();
+    private static final Pattern VARIANT_SORT_KEY_SEPARATOR = Pattern.compile("\\s*,\\s*");
     private static final String KEYWORD_JSON = ClickHouseDataType.JSON.name();
     private static final String KEYWORD_QBIT = ClickHouseDataType.QBit.name();
 
@@ -569,7 +571,7 @@ public final class ClickHouseColumn implements Serializable {
 
             List<ClickHouseDataType> variantDataTypes = new ArrayList<>();
             if (matchedKeyword.equals(KEYWORD_VARIANT)) {
-                nestedColumns.sort(Comparator.comparing(o -> o.getDataType().name()));
+                nestedColumns.sort(Comparator.comparing(ClickHouseColumn::variantSortKey));
                 nestedColumns.forEach(c -> {
                     c.columnName = "v." + c.getDataType().name();
                     variantDataTypes.add(c.dataType);
@@ -1130,6 +1132,20 @@ public final class ClickHouseColumn implements Serializable {
 
     public String getOriginalTypeName() {
         return originalTypeName;
+    }
+
+    /**
+     * Returns the name by which the server orders this column among the members of a {@code Variant}:
+     * the full type name, such as {@code Array(Int64)} or {@code LowCardinality(String)}, with the
+     * arguments separated by {@code ", "}. A type without arguments uses its data type name, so an
+     * alias sorts as the type it stands for.
+     */
+    private static String variantSortKey(ClickHouseColumn column) {
+        String typeName = column.getOriginalTypeName().trim();
+        if (typeName.indexOf('(') < 0) {
+            return column.getDataType().name();
+        }
+        return VARIANT_SORT_KEY_SEPARATOR.matcher(typeName).replaceAll(", ");
     }
 
     public boolean isFirstColumn() {

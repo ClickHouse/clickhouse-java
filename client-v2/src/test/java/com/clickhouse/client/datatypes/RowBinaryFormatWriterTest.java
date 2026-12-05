@@ -333,6 +333,50 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
         Assert.assertEquals(records.get(0).getInteger("tail"), 7);
     }
 
+    @DataProvider(name = "variantMembersInSchema")
+    private Object[][] variantMembersInSchema() {
+        return new Object[][] {
+                {"Variant(Array(Int64), Array(Float64))", Arrays.asList(7L), "[7]", "Array(Int64)"},
+                {"Variant(Array(Int64), Array(Float64))", Arrays.asList(2.5d), "[2.5]", "Array(Float64)"},
+                {"Variant(Map(String, String), LowCardinality(String))", "s", "s", "LowCardinality(String)"},
+        };
+    }
+
+    @Test (groups = { "integration" }, dataProvider = "variantMembersInSchema")
+    public void writeVariantWithSchemaFromTypeNameTest(String type, Object value, String expectedValue,
+                                                       String expectedMember) throws Exception {
+        String tableName = "rowBinaryFormatWriterTest_variantSchemaFromTypeName_" + UUID.randomUUID().toString().replace('-', '_');
+        initTable(tableName,
+                "CREATE TABLE \"" + tableName + "\" (id Int32, v " + type + ", tail UInt8) ORDER BY id",
+                (CommandSettings) new CommandSettings()
+                        .serverSetting("allow_experimental_variant_type", "1")
+                        .serverSetting("allow_suspicious_variant_types", "1")
+                        .serverSetting("allow_suspicious_low_cardinality_types", "1"));
+        TableSchema schema = new TableSchema(Arrays.asList(ClickHouseColumn.of("id", "Int32"),
+                ClickHouseColumn.of("v", type), ClickHouseColumn.of("tail", "UInt8")));
+        ClickHouseFormat format = ClickHouseFormat.RowBinary;
+
+        try (InsertResponse response = client.insert(tableName, out -> {
+            RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
+            w.setValue("id", 1);
+            w.setValue("v", value);
+            w.setValue("tail", 7);
+            w.commitRow();
+        }, format, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
+            Assert.assertEquals(response.getWrittenRows(), 1);
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT toString(v) AS s, variantType(v) AS t, v, tail FROM \""
+                + tableName + "\"");
+        Assert.assertEquals(records.size(), 1);
+        Assert.assertEquals(records.get(0).getString("s"), expectedValue);
+        Assert.assertEquals(records.get(0).getString("t"), expectedMember);
+        Assert.assertEquals(records.get(0).getInteger("tail"), 7);
+        if (value instanceof String) {
+            Assert.assertEquals(records.get(0).getString("v"), value);
+        }
+    }
+
     // A null element in a non-nullable Enum sub-column reaches serializeEnumData directly (no
     // per-element null preamble is written for non-nullable nested columns), which is the path
     // that used to throw an opaque NullPointerException. Covers every container seam that routes
