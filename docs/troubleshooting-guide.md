@@ -19,10 +19,13 @@ The links go to the full description.
   (`QuerySettings#setQueryId` or `Client.Builder#setQueryIdGenerator`). See
   [integration-ops.md](integration-ops.md#2-query-correlation-with-server-logs-systemquery_log).
 - **Read the logs.** Set the logger `com.clickhouse.client.api` (`client-v2`), `com.clickhouse.jdbc` (JDBC) or
-  `com.clickhouse.client` (V1) to `DEBUG`. Keep the Apache HttpClient loggers at `INFO`: at `DEBUG`, they write the
-  request headers with the credentials. Their names start with `org.apache.hc`, or in a jar with the classifier `all`,
-  with `com.clickhouse.shaded.org.apache.hc` (`client-v2`) or `com.clickhouse.client.internal.org.apache.hc`
-  (`clickhouse-jdbc`). See "Logging" in [clickhouse-docs/index.mdx](clickhouse-docs/index.mdx).
+  `com.clickhouse.client` (V1) to `DEBUG`. In the same configuration, set the Apache HttpClient loggers to `INFO`: at
+  `DEBUG`, they write the request headers with the credentials. Their names start with `org.apache.hc`, or in a jar
+  with the classifier `all`, with `com.clickhouse.shaded.org.apache.hc` (`client-v2`) or
+  `com.clickhouse.client.internal.org.apache.hc` (`clickhouse-jdbc`, also with the classifier `all-dependencies`). The
+  last one is under `com.clickhouse.client`: it gets the `DEBUG` level of `com.clickhouse.client` unless it has its own
+  level, for example `<logger name="com.clickhouse.client.internal.org.apache.hc" level="INFO"/>` in Logback. See
+  "Logging" in [clickhouse-docs/index.mdx](clickhouse-docs/index.mdx).
 
 ## Configuration
 
