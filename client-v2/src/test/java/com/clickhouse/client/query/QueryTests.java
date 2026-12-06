@@ -95,6 +95,8 @@ import java.util.stream.BaseStream;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 @Test(groups = {"integration"})
 public class QueryTests extends BaseIntegrationTest {
 
@@ -356,6 +358,7 @@ public class QueryTests extends BaseIntegrationTest {
     @Test(groups = {"integration"})
     public void testQueryAllInsertSelect() {
         client.queryAll("CREATE TABLE IF NOT EXISTS nums (number Int16) ORDER BY number;");
+        waitForTableOnAllReplicas(client, "nums");
         String sql = "INSERT INTO nums SELECT * FROM system.numbers LIMIT 100";
         List<GenericRecord> records = client.queryAll(sql);
         Assert.assertTrue(records.isEmpty());
@@ -1494,6 +1497,7 @@ public class QueryTests extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), commandSettings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
 
             // Insert data
@@ -1689,6 +1693,7 @@ public class QueryTests extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), settings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
             // Insert data
             StringBuilder insertStmtBuilder = new StringBuilder();
@@ -1780,6 +1785,7 @@ public class QueryTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table + " (col1 UInt32, col2 String) ORDER BY tuple()").get();
+        waitForTableOnAllReplicas(client, table);
 
         ByteArrayOutputStream insertData = new ByteArrayOutputStream();
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(insertData))) {
@@ -2200,6 +2206,7 @@ public class QueryTests extends BaseIntegrationTest {
         final String createTableSQL = QuerySamplePOJO.generateTableCreateSQL(tableName);
         client.execute("DROP TABLE IF EXISTS test_query_all_with_pojo").get();
         client.execute(createTableSQL).get();
+        waitForTableOnAllReplicas(client, tableName);
 
         QuerySamplePOJO pojo = new QuerySamplePOJO();
         TableSchema schema = client.getTableSchema(tableName);
@@ -2236,6 +2243,7 @@ public class QueryTests extends BaseIntegrationTest {
         try {
             client.execute("DROP TABLE IF EXISTS " + tableName).get();
             client.execute(createSQL).get();
+            waitForTableOnAllReplicas(client, tableName);
         } catch (Exception e) {
             throw e;
         }
@@ -2271,6 +2279,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS test_json_values", commandSettings).get(1, TimeUnit.SECONDS);
         try {
             client.execute("CREATE TABLE test_json_values (json JSON) ORDER BY ()", commandSettings).get(1, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, "test_json_values");
             client.execute("INSERT INTO test_json_values VALUES ('{\"a\" : {\"b\" : 42}, \"c\" : [1, 2, 3]}')", commandSettings).get(1, TimeUnit.SECONDS);
 
             QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.CSV).serverSetting("output_format_json_quote_64bit_integers", "1");
@@ -2325,6 +2334,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("CREATE TABLE `" + tableName + "` " +
                 "(idx UInt8, lowest_value SimpleAggregateFunction(min, UInt8), count SimpleAggregateFunction(sum, Int64), mp SimpleAggregateFunction(maxMap, Map(UInt8, UInt8))) " +
                 "ORDER BY ();").get();
+        waitForTableOnAllReplicas(client, tableName);
 
 
             try (InsertResponse response = client.insert(tableName, new ByteArrayInputStream("1\t2\t3\t{1:2}".getBytes(StandardCharsets.UTF_8)), ClickHouseFormat.TSV).get(30, TimeUnit.SECONDS)) {
@@ -2350,6 +2360,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("CREATE TABLE `" + tableName + "` " +
                 "(idx UInt8, lowest_value SimpleAggregateFunction(min, UInt8), count SimpleAggregateFunction(sum, Int64), date SimpleAggregateFunction(anyLast, DateTime32)) " +
                 "ORDER BY ()").get();
+        waitForTableOnAllReplicas(client, tableName);
 
 
         try (InsertResponse response = client.insert(tableName, new ByteArrayInputStream("1\t2\t3\t2024-12-22T12:00:00".getBytes(StandardCharsets.UTF_8)), ClickHouseFormat.TSV).get(30, TimeUnit.SECONDS)) {
@@ -2375,6 +2386,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("CREATE TABLE `" + tableName + "` " +
                 "(idx UInt8, enum1 Enum8('a' = 1, 'b' = 2, 'c' = 3), enum2 Enum16('atch' = 1, 'batch' = 2, 'catch' = 3)) " +
                 "ORDER BY ()").get();
+        waitForTableOnAllReplicas(client, tableName);
 
         try (InsertResponse response = client.insert(tableName, new ByteArrayInputStream("1\ta\t2".getBytes(StandardCharsets.UTF_8)), ClickHouseFormat.TSV).get(30, TimeUnit.SECONDS)) {
             Assert.assertEquals(response.getWrittenRows(), 1);
@@ -2416,6 +2428,7 @@ public class QueryTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table);
         client.execute(tableCreate);
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (0, 'db'), (1, 'fast'), (2, 'not a java')");
         String[] values = new String[] {"db", "fast", "not a java"};
@@ -2585,8 +2598,10 @@ public class QueryTests extends BaseIntegrationTest {
             client.execute("DROP TABLE IF EXISTS test_duplicate_column_names1").get().close();
             client.execute("DROP TABLE IF EXISTS test_duplicate_column_names2").get().close();
             client.execute("CREATE TABLE test_duplicate_column_names1 (name String ) ORDER BY ()").get().close();
+            waitForTableOnAllReplicas(client, "test_duplicate_column_names1");
             client.execute("INSERT INTO test_duplicate_column_names1 VALUES ('some name')").get().close();
             client.execute("CREATE TABLE test_duplicate_column_names2 (name String ) ORDER BY ()").get().close();
+            waitForTableOnAllReplicas(client, "test_duplicate_column_names2");
             client.execute("INSERT INTO test_duplicate_column_names2 VALUES ('another name')").get().close();
 
             List<GenericRecord> records = client.queryAll("SELECT * FROM test_duplicate_column_names1, test_duplicate_column_names2");

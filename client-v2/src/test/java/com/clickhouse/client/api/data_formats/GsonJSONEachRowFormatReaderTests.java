@@ -17,6 +17,8 @@ import java.io.OutputStreamWriter;
 import java.util.Collections;
 import java.util.Map;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 @Test(groups = {"integration"})
 public class GsonJSONEachRowFormatReaderTests extends AbstractJSONEachRowFormatReaderTests {
 
@@ -45,6 +47,7 @@ public class GsonJSONEachRowFormatReaderTests extends AbstractJSONEachRowFormatR
         final String table = "test_row_to_object_json";
         final String createStmt = "CREATE TABLE IF NOT EXISTS " + table + " (key String, sensor1 Decimal, sensor2 Decimal, params JSON) Order By (key)";
         client.execute(createStmt).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("TRUNCATE " + table).get().close();
 
         try (InsertResponse response = client.insert(table, out -> {
