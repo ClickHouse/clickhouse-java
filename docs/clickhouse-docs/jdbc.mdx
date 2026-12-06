@@ -72,6 +72,7 @@ There are a few things to note about the URL syntax:
 ### Connection Properties
 Main configuration parameters are defined in the [java client](/integrations/language-clients/java/client#client-configuration). They should be passed
 as is to the driver. Driver has some own properties that aren't part of the client configuration they're listed below.
+`Driver#getPropertyInfo` returns all client and driver properties with their default values and descriptions.
 
 **Driver properties**:
 | Property                         | Default | Description                                                    |
@@ -129,6 +130,49 @@ Note: no need to url encode JDBC URL or properties, they will be automatically e
 We deliberately avoid adding default settings to connection properties to avoid problems with read-only profiles.
 However some users need to pass format settings (for example to read JSON as String) and we recommend using `readonly=2` profile.
 Read more about read-only profiles [here](/concepts/features/configuration/settings/constraints-on-settings#read-only).
+
+### Waiting for the End of a Query {#wait-end-of-query}
+
+The HTTP parameter `wait_end_of_query` controls when the server starts to send a response.
+The driver does not set it for the statements of the application. Thus, the server default `0` applies, and the server sends the rows of a result set while the query runs.
+With `wait_end_of_query=1`, the server keeps the full response. It sends the response only after the query ends.
+
+To enable it for a connection, set the property `clickhouse_setting_wait_end_of_query` to `1` in the connection properties, or add `clickhouse_setting_wait_end_of_query=1` to the JDBC URL:
+
+```java
+Properties properties = new Properties();
+properties.setProperty("user", "default");
+properties.setProperty("password", getPassword());
+properties.put(ClientConfigProperties.serverSetting("wait_end_of_query"), "1"); // clickhouse_setting_wait_end_of_query
+
+Connection conn = Driver.connect("jdbc:ch:http://localhost:8123/", properties);
+```
+
+To enable it for one statement, use `com.clickhouse.jdbc.StatementImpl#getLocalSettings` (see [Operation Identification](#operation-identification)):
+
+```java
+StatementImpl stmt = (StatementImpl) conn.createStatement();
+stmt.getLocalSettings().waitEndOfQuery(true);
+```
+
+The driver sends the property as the `wait_end_of_query` URL parameter. This parameter is not a setting, and the server reads it before it parses the query. Thus:
+- A `readonly=1` profile accepts the parameter. Do not use the setting name `http_wait_end_of_query` in the property: a `readonly=1` profile rejects it.
+- The `SETTINGS` clause of a query cannot enable it. The server rejects `SETTINGS wait_end_of_query=1` as an unknown setting. `SETTINGS http_wait_end_of_query=1` has no effect on the response.
+
+The server setting [`http_wait_end_of_query`](/reference/settings/session-settings#http_wait_end_of_query) gives the default value of the parameter. To enable it for all HTTP queries of a user, set it in the settings profile of that user.
+
+| Behavior | `wait_end_of_query=0` (default) | `wait_end_of_query=1` |
+|----------|---------------------------------|-----------------------|
+| First row of a result set | Available when the server sends the first data. | Available only after the query ends. |
+| Server resources | The server sends the data while the query runs. | The server keeps the full response. With the default [`http_response_buffer_size`](/reference/settings/session-settings#http_response_buffer_size) `0`, it writes each response to a temporary file on its disk, also a small response. |
+| Update count of `executeUpdate` and `executeBatch` | Not changed by this parameter. For a statement without a result set, the server sends the summary after the statement ends. | Not changed by this parameter. |
+| Statistics of a query with a result set, for example the span attributes `db.response.returned_rows` and `clickhouse.response.read_rows` | Can be incomplete. The server sends the `X-ClickHouse-Summary` header before the first rows. Thus, the header has only the progress up to that point, and `result_rows` can be `0`. | Complete. |
+| Error during a query | If the server already sent rows, `ResultSet.next()` can return rows before it throws the exception. The last of these rows can have wrong values, because the driver reads a part of the error message as row data. | `executeQuery` throws a `SQLException` with the server error code. The application gets no rows. |
+
+Recommendations:
+- Keep the default for queries that return many rows. The application can process the rows while the query runs, and the server does not keep the result.
+- Use `wait_end_of_query=1` for queries with small results when the application needs complete statistics, or when it must get an error before it processes rows.
+- With `wait_end_of_query=1`, the driver gets no data until the query ends. Make the socket timeout longer than the longest query. The property `socket_timeout` sets it (default `0`, no timeout), and `Connection#setNetworkTimeout` changes it.
 
 ### Client Identification {#client-identification}
 
@@ -303,7 +347,8 @@ There are few ways to change the mapping:
     - `rs.getByte(1)` can return `Byte` value of `Int16` column if it fits into `Byte`.
 - conversion from wider to narrower type isn't recommend because of data coruption risk.
 - `Bool` type acts as number, too.
-- All number types can be read as `java.lang.String`.
+- All number types can be read as `java.lang.String`. For the text form of `Float64` values, see [Decimal and Float64 Values in Queries](#decimal-and-float64-values-in-queries).
+- A `BigDecimal` that is set with `PreparedStatement#setBigDecimal` can lose precision in a query condition. See [Decimal and Float64 Values in Queries](#decimal-and-float64-values-in-queries).
 - Storing java `Float.MAX_VALUE` as `Float` has issue (https://github.com/ClickHouse/clickhouse-java/issues/809). Saving same value as `Double` solves the issue.
 
 **String Types**
@@ -314,7 +359,7 @@ There are few ways to change the mapping:
 | FixedString                 | VARCHAR     | java.lang.String            |
 
 - `String` can be read only as `java.lang.String` or `byte[]`.
-- `FixedString` is read as is and will be padded with zeros to the length of the column. (For example `FixedString(10)` for `'John'` will be read as `'John\0\0\0\0\0\0\0\0\0'`.)
+- `FixedString(N)` values are padded with zero bytes (`\0`) to `N` bytes. `getString(...)`, and `getObject(...)` when it returns a `String`, cut the value after its last valid UTF-8 character: they remove the trailing `\0` characters and an incomplete multi-byte character at the end (decoded as `U+FFFD`). For example `FixedString(10)` for `'John'` is read as `'John'`. `getBytes(...)`, `getBinaryStream(...)` and `getObject(..., byte[].class)` return all `N` bytes.
 
 **Enum Types**
 
@@ -682,6 +727,49 @@ properties.put(ClientConfigProperties.serverSetting("output_format_json_quote_64
 properties.put(ClientConfigProperties.serverSetting("output_format_json_quote_decimals"), "0");
 ```
 
+### PreparedStatement Internals {#preparedstatement-internals}
+
+How a `PreparedStatement` sends its parameter values depends on the statement and on the connection property `beta.row_binary_for_simple_insert`:
+- The driver sends the values in `RowBinary` format, not in the SQL text, only when all these conditions are true:
+  - `beta.row_binary_for_simple_insert` is `true` (the default is `false`).
+  - The statement is an `INSERT INTO ... VALUES` with one `VALUES` list, and each value in the list is a `?`. For example, `INSERT INTO t VALUES (?, ?)` or `INSERT INTO t (c1, c2) VALUES (?, ?)`.
+  - The target is a table that the driver can find in the statement, not a table function (`INSERT INTO FUNCTION ...`).
+- In all other cases, the driver puts the values into the SQL text on the client side, and then sends the SQL text to the server.
+  This includes each `SELECT`, each `INSERT INTO ... SELECT`, and each `INSERT` that has a literal, a function or an expression in its `VALUES` list (`VALUES (1, ?)`, `VALUES (now(), ?)`, `VALUES (? + 1)`) or that has more than one `VALUES` list.
+
+The same rule applies to `executeBatch()`.
+
+### Decimal and Float64 Values in Queries {#decimal-and-float64-values-in-queries}
+
+In the SQL text ([PreparedStatement Internals](#preparedstatement-internals)), `setBigDecimal()` and `setObject()` write a `BigDecimal` with `BigDecimal.toString()` and no quotes, for example `123.45` or `1E+20`.
+ClickHouse reads an unquoted number with a decimal point or an exponent, or one that does not fit in 64 bits, as `Float64` (15–17 significant digits).
+Thus, a condition such as `WHERE col_decimal < ?` can give a wrong result for high-precision `Decimal` columns. A `?` that is a full value in `INSERT INTO ... VALUES (?, ?)` keeps the full precision.
+
+To keep the precision, set the value with `setString()` and cast it to the type of the column. The expression keeps its `Decimal` type, also in `SELECT` and in arithmetic:
+
+```java
+public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold) throws SQLException {
+    String sql = "SELECT col_decimal FROM test_table WHERE col_decimal < CAST(? AS Decimal(38, 10))";
+    List<BigDecimal> results = new ArrayList<>();
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+        // toPlainString() prevents scientific notation (for example 1E+20)
+        ps.setString(1, threshold.toPlainString());
+        try (ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                results.add(rs.getBigDecimal(1));
+            }
+        }
+    }
+    return results;
+}
+```
+
+- `toDecimal64(?, S)`, `toDecimal128(?, S)` and `toDecimal256(?, S)` also work, but only with `setString()`.
+- Without a cast, a string value works only in a comparison with a `Decimal` column, such as `WHERE col_decimal < ?`. In `? + 1`, `abs(?)` or `SELECT ?`, the value is a `String`.
+- With client-v2, a typed [query parameter](/integrations/language-clients/java/client#querystring-sqlquery-mapltstring-object-queryparams-querysettings-settings) such as `{threshold:Decimal(38, 10)}` keeps the full precision.
+
+`ResultSet#getString` on a `Float64` column uses `Double.toString(double)`. Thus, the text can be different from the text of the server, for example `1.0E-4` for `0.0001` and `1.0E7` for `10000000`.
+
 ### Handling Dates, Times, and Timezones {#handling-dates-times-and-timezones}
 
 Please read [Date/Time Guide](/integrations/language-clients/java/date-time-guide) that explains common pitfalls
@@ -958,7 +1046,7 @@ try (Connection conn = DriverManager.getConnection(url, properties)) {
 | String                      | ✅                 | VARCHAR                    | java.lang.String           | VARCHAR                    | java.lang.String                        |
 | FixedString                 | ✅                 | VARCHAR                    | java.lang.String           | VARCHAR                    | java.lang.String                        |
 
-- `FixedString` is read as is in both versions. For example `FixedString(10)` for `'John'` will be read as `'John\0\0\0\0\0\0\0\0\0'`.
+- `FixedString` text is different: V1 reads it as is, and V2 `getString(...)` and `getObject(...)` (when it returns a `String`) remove the trailing `\0` padding and an incomplete multi-byte character at the end. For example `FixedString(10)` for `'John'` is read as `'John\0\0\0\0\0\0'` in V1 and as `'John'` in V2. In V2, `getBytes(...)` returns all `N` bytes.
 - When `PreparedStatement#setBytes` is used it will be converted to `unhex('<hex_string>')` and then read as `String`.
 - Strings are stored in UTF-8 encoding.
 

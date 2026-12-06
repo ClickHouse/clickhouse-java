@@ -135,8 +135,8 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 
 | Method | Arguments | Description | Default | Key |
 |--------|-----------|-------------|---------|-----|
-| `addEndpoint(String endpoint)` | `endpoint` - URL formatted server address | Adds a server endpoint to list of available servers. Currently only one endpoint is supported. | `none` | `none` |
-| `addEndpoint(Protocol protocol, String host, int port, boolean secure)` | `protocol` - connection protocol<br/>`host` - IP or hostname<br/>`secure` - use HTTPS | Adds a server endpoint to list of available servers. Currently only one endpoint is supported. | `none` | `none` |
+| `addEndpoint(String endpoint)` | `endpoint` - URL formatted server address | Adds a server endpoint to list of available servers. More than one endpoint can be added: a request that fails with a retryable cause quarantines that endpoint for 30 s and the request goes to the next one. | `none` | `none` |
+| `addEndpoint(Protocol protocol, String host, int port, boolean secure)` | `protocol` - connection protocol<br/>`host` - IP or hostname<br/>`secure` - use HTTPS | Adds a server endpoint to list of available servers. More than one endpoint can be added: a request that fails with a retryable cause quarantines that endpoint for 30 s and the request goes to the next one. | `none` | `none` |
 | `enableConnectionPool(boolean enable)` | `enable` - flag to enable/disable | Sets if a connection pool is enabled | `true` | `connection_pool_enabled` |
 | `setMaxConnections(int maxConnections)` | `maxConnections` - number of connections | Sets how many connections can a client open to each server endpoint. | `10` | `max_open_connections` |
 | `setConnectionTTL(long timeout, ChronoUnit unit)` | `timeout` - timeout value<br/>`unit` - time unit | Sets connection TTL after which connection will be considered as not active | `-1` | `connection_ttl` |
@@ -167,8 +167,8 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 | `setConnectionRequestTimeout(long timeout, ChronoUnit unit)` | `timeout` - timeout value<br/>`unit` - time unit | Sets connection request timeout. This take effect only for getting connection from a pool. | `10000` | `connection_request_timeout` |
 | `setSocketTimeout(long timeout, ChronoUnit unit)` | `timeout` - timeout value<br/>`unit` - time unit | Sets socket timeout that affects read and write operations | `0` | `socket_timeout` |
 | `setExecutionTimeout(long timeout, ChronoUnit timeUnit)` | `timeout` - timeout value<br/>`timeUnit` - time unit | Sets maximum execution timeout for queries | `0` | `max_execution_time` |
-| `retryOnFailures(ClientFaultCause ...causes)` | `causes` - enum constant of `ClientFaultCause` | Sets recoverable/retriable fault types. | `NoHttpResponse` `ConnectTimeout` `ConnectionRequestTimeout` | `client_retry_on_failures` |
-| `setMaxRetries(int maxRetries)` | `maxRetries` - number of retries | Sets maximum number of retries for failures defined by `retryOnFailures` | `3` | `retry` |
+| `retryOnFailures(ClientFaultCause ...causes)` | `causes` - enum constant of `ClientFaultCause` | Sets recoverable/retriable fault types. `ClientFaultCause.None` disables retries. | `NoHttpResponse` `ConnectTimeout` `ConnectionRequestTimeout` `ServerRetryable` | `client_retry_on_failures` |
+| `setMaxRetries(int maxRetries)` | `maxRetries` - number of retries | Sets maximum number of retries for failures defined by `retryOnFailures`. With more than one endpoint, the maximum is the larger of this value and the number of endpoints minus 1. See [Retries and Input Streams](#insert-stream-retries). | `3` | `retry` |
 
 </Tab>
 
@@ -655,6 +655,25 @@ try (InputStream dataStream = getDataStream()) {
 
 ```
 
+#### Retries and Input Streams {#insert-stream-retries}
+
+Before each retry (see `retryOnFailures` and `setMaxRetries` in [Client Configuration](#client-configuration)), the client calls `reset()` on the `InputStream`. The client does not call `mark()`, so the application must set a mark at the start of the data. If `reset()` fails, the insert fails with `ClientException: Failed to reset stream before next attempt`.
+
+| Stream | Retry |
+|--------|-------|
+| `ByteArrayInputStream` | Works. Its mark is at the start of the data until the application sets a different mark. |
+| `BufferedInputStream` with no mark | Fails: `IOException: Resetting to invalid mark`. |
+| `BufferedInputStream` after `mark(readlimit)` | Works if the data is not larger than `readlimit`. |
+| A stream for which `markSupported()` returns `false`, for example `FileInputStream` | Fails: `IOException: mark/reset not supported`. |
+
+```java
+BufferedInputStream data = new BufferedInputStream(source);
+data.mark(Integer.MAX_VALUE); // keep all data for a retry
+client.insert(TABLE_NAME, data, ClickHouseFormat.CSV).get();
+```
+
+For a stream that cannot be reset, use the `insert` method with a `DataStreamWriter` (the client calls `onOutput` again for each retry), or disable retries with `retryOnFailures(ClientFaultCause.None)`.
+
 ### insert(String tableName, List&lt;?> data, InsertSettings settings) {#insertstring-tablename-listlt-data-insertsettings-settings}
 
 Sends a write request to database. The list of objects is converted into an efficient format and then is sent to a server. The class of the list items should be registered up-front using `register(Class, TableSchema)` method.
@@ -884,7 +903,7 @@ Configuration options for query operations.
 | `setQueryId(String queryId)`                 | Sets query ID that will be assigned to the operation.                                                                      |
 | `setFormat(ClickHouseFormat format)`         | Sets response format. See `RowBinaryWithNamesAndTypes` for the full list.                                                  |
 | `setMaxExecutionTime(Integer maxExecutionTime)` | Sets operation execution time on server. Won't affect read timeout.                                                    |
-| `waitEndOfQuery(Boolean waitEndOfQuery)`     | Requests the server to wait for the end of the query before sending a response.                                            |
+| `waitEndOfQuery(Boolean waitEndOfQuery)`     | Sets the HTTP parameter `wait_end_of_query`. When `true`, the server sends the response only after the query ends. The server metrics of the response are then complete, but the first row is available only after the query ends. The `Client#queryRecords` methods and the `Client#queryAll` methods that return `List<GenericRecord>` always set it to `true`. See [Waiting for the End of a Query](/integrations/language-clients/java/jdbc#wait-end-of-query). |
 | `setUseServerTimeZone(Boolean useServerTimeZone)` | Server timezone (see client config) will be used to parse date/time types in the result of an operation. Default `false`.  |
 | `setUseTimeZone(String timeZone)`            | Requests server to use `timeZone` for time conversion. See [session_timezone](/reference/settings/session-settings#session_timezone). |
 | `serverSetting(String name, String value)`   | Sets individual server settings for an operation.                                                                          |
@@ -1201,6 +1220,8 @@ public void inspectResponseMetrics(Client client) throws Exception {
 }
 ```
 
+The server metrics come from the `X-ClickHouse-Summary` response header. For a query with a result set, the server sends this header before the first rows. Thus, the values show only the progress up to that point. To get complete values, set `QuerySettings#waitEndOfQuery(true)`. `Client#queryRecords` sets it, so the metrics of the `Records` that it returns are complete.
+
 ### Spans Reported {#v2-o11y-spans}
 
 Tracing in Client V2 produces two types of spans arranged in a parent-child hierarchy:
@@ -1377,11 +1398,11 @@ Table below shows what old options are supported in the new client and their new
 | `ClickHouseClientOption#MAX_EXECUTION_TIME` | `Client.Builder#setExecutionTimeout` | |
 | `ClickHouseClientOption#RETRY` | `Client.Builder#setMaxRetries` | See also `retryOnFailures` |
 | `ClickHouseHttpOption#AHC_RETRY_ON_FAILURE` | `Client.Builder#retryOnFailures` | |
-| `ClickHouseClientOption#FAILOVER` | ✗ | |
+| `ClickHouseClientOption#FAILOVER` | ✓ | Not a builder method: Client V2 fails over between the endpoints given to `addEndpoint` by default |
 | `ClickHouseClientOption#REPEAT_ON_SESSION_LOCK` | ✗ | |
-| `ClickHouseClientOption#SESSION_ID` | ✗ | |
-| `ClickHouseClientOption#SESSION_CHECK` | ✗ | |
-| `ClickHouseClientOption#SESSION_TIMEOUT` | ✗ | |
+| `ClickHouseClientOption#SESSION_ID` | `Client.Builder#setSessionId` | |
+| `ClickHouseClientOption#SESSION_CHECK` | `Client.Builder#setSessionCheck` | |
+| `ClickHouseClientOption#SESSION_TIMEOUT` | `Client.Builder#setSessionTimeout` | |
 
 </Tab>
 
@@ -1451,7 +1472,7 @@ Table below shows what old options are supported in the new client and their new
 | `ClickHouseClientOption#MAX_RESULT_ROWS` | ✗ | Is server side setting |
 | `ClickHouseClientOption#RESULT_OVERFLOW_MODE` | ✗ | Is server side setting |
 | `ClickHouseHttpOption#RECEIVE_QUERY_PROGRESS` | ✗ | Server side setting |
-| `ClickHouseHttpOption#WAIT_END_OF_QUERY` | ✗ | Server side setting |
+| `ClickHouseHttpOption#WAIT_END_OF_QUERY` | ✗ | HTTP parameter. See `QuerySettings#waitEndOfQuery` |
 | `ClickHouseHttpOption#REMEMBER_LAST_SET_ROLES` | `Client#setDBRoles` | Runtime config now. See also `QuerySettings#setDBRoles` and `InsertSettings#setDBRoles` |
 
 </Tab>
@@ -1477,7 +1498,7 @@ Table below shows what old options are supported in the new client and their new
 
 | V1 Configuration | V2 Builder Method | Comments |
 |------------------|-------------------|----------|
-| `ClickHouseDefaults#AUTO_SESSION` | ✗ | Session support will be reviewed |
+| `ClickHouseDefaults#AUTO_SESSION` | ✗ | No automatic session; set one explicitly with `Client.Builder#setSessionId` |
 | `ClickHouseDefaults#BUFFERING` | ✗ | |
 | `ClickHouseDefaults#MAX_REQUESTS` | ✗ | |
 | `ClickHouseDefaults#ROUNDING_MODE` | | |
