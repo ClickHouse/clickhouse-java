@@ -642,11 +642,17 @@ public void readSpecialTypes(ResultSet rs) throws SQLException {
 }
 ```
 
+### PreparedStatement internals
+
+[`ConnectionImpl#prepareStatement`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/ConnectionImpl.java) selects how the `?` values are sent:
+- [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) sends the rows in RowBinary format. The driver uses it only when `beta.row_binary_for_simple_insert=true` and the statement is an `INSERT INTO <table> [(columns)] VALUES (?, ...)` with one `VALUES` list of only `?` values, into a table (not a table function).
+- [`PreparedStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/PreparedStatementImpl.java) puts the `?` values into the SQL text on the client side. The driver uses it for all other statements: `SELECT`, `INSERT ... SELECT`, a literal, a function or an expression in `VALUES`, more than one `VALUES` list.
+
+The same rule applies to `executeBatch()`.
+
 ### Decimal parameters in queries
 
-[`ConnectionImpl#prepareStatement`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/ConnectionImpl.java) selects how the `?` values are sent. It returns [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java), which sends the rows in RowBinary format, only when `beta.row_binary_for_simple_insert=true` and the statement is an `INSERT INTO <table> [(columns)] VALUES (?, ...)` with one `VALUES` list of only `?` values, into a table (not a table function). For all other statements (`SELECT`, `INSERT ... SELECT`, a literal, a function or an expression in `VALUES`, more than one `VALUES` list), it returns [`PreparedStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/PreparedStatementImpl.java), which puts the `?` values into the SQL text on the client side. In the SQL text, `setBigDecimal()` and `setObject()` write a `BigDecimal` without quotes, with `BigDecimal.toString()`. ClickHouse reads an unquoted number with a decimal point or an exponent, or a number that is too large for 64 bits, as `Float64` (15–17 significant digits). Thus, `WHERE col_decimal < ?` compares the column with a `Float64` value. The result can be wrong for `Decimal(18, S)`, `Decimal(38, S)`, `Decimal(76, S)` and other high-precision columns.
-
-A `?` that is a full value in `INSERT INTO ... VALUES (?, ?)` is not affected: in the SQL text, the server reads it with the type of the column, and `WriterStatementImpl` encodes it with the type of the column. A `?` in an expression (`VALUES (? + 1)`) or in `INSERT INTO ... SELECT ?` is affected: these statements always use the SQL text.
+In the SQL text, `setBigDecimal()` and `setObject()` write a `BigDecimal` without quotes, with `BigDecimal.toString()`. ClickHouse reads an unquoted number with a decimal point or an exponent, or one that does not fit in 64 bits, as `Float64` (15–17 significant digits). Thus, `WHERE col_decimal < ?` can give a wrong result for high-precision `Decimal` columns. A `?` that is a full value in `INSERT INTO ... VALUES (?, ?)` keeps the full precision.
 
 Send the value as a string and cast it to the type of the column. The expression keeps its `Decimal` type, also in `SELECT` and in arithmetic:
 
@@ -667,7 +673,7 @@ public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold
 }
 ```
 
-With `setString()`, `toDecimal128(?, 10)` and `toDecimal256(?, 10)` also work. A plain `setString()` without a cast works only in a comparison with a `Decimal` column. In `? + 1`, `abs(?)` or `SELECT ?`, the value is a `String`. With the [Java Client](integration-client.md), a typed query parameter such as `{threshold:Decimal(38, 10)}` keeps the full precision. For details, see [Decimal and Float64 Values in Queries](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#decimal-and-float64-values-in-queries).
+`toDecimal128(?, S)` and `toDecimal256(?, S)` with `setString()` also work. Without a cast, a string value works only in a comparison with a `Decimal` column. With the [Java Client](integration-client.md), a typed query parameter such as `{threshold:Decimal(38, 10)}` keeps the full precision. For details, see [Decimal and Float64 Values in Queries](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#decimal-and-float64-values-in-queries).
 
 ### Operation configuration — tuning heavy reads
 

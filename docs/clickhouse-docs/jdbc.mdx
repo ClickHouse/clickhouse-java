@@ -727,7 +727,7 @@ properties.put(ClientConfigProperties.serverSetting("output_format_json_quote_64
 properties.put(ClientConfigProperties.serverSetting("output_format_json_quote_decimals"), "0");
 ```
 
-### Decimal and Float64 Values in Queries {#decimal-and-float64-values-in-queries}
+### PreparedStatement Internals {#preparedstatement-internals}
 
 How a `PreparedStatement` sends its parameter values depends on the statement and on the connection property `beta.row_binary_for_simple_insert`:
 - The driver sends the values in `RowBinary` format, not in the SQL text, only when all these conditions are true:
@@ -739,23 +739,13 @@ How a `PreparedStatement` sends its parameter values depends on the statement an
 
 The same rule applies to `executeBatch()`.
 
-In the SQL text, `setBigDecimal()` and `setObject()` with a `BigDecimal` use `BigDecimal.toString()`, also when the target type is `Types.DECIMAL`. The value has no quotes, for example `123.45` or `1E+20`.
-ClickHouse reads an unquoted number that has a decimal point or an exponent, or that is too large for 64 bits, as `Float64`.
-A `Float64` value has only 15–17 significant digits.
-Thus, in a condition such as `WHERE col_decimal < ?`, the server compares the column with a `Float64` value. The result can be wrong for high-precision columns, for example `Decimal(18, S)`, `Decimal(38, S)` and `Decimal(76, S)`.
-The driver does not quote these values, because it cannot reliably find from the SQL text where quotes are necessary.
+### Decimal and Float64 Values in Queries {#decimal-and-float64-values-in-queries}
 
-Inserts are not affected when each `?` is a full value in `INSERT INTO ... VALUES (?, ?)`:
-- In the SQL text, the server reads the literal with the type of the column.
-- In `RowBinary` format, the driver encodes the `BigDecimal` value with the type of the column.
+In the SQL text ([PreparedStatement Internals](#preparedstatement-internals)), `setBigDecimal()` and `setObject()` write a `BigDecimal` with `BigDecimal.toString()` and no quotes, for example `123.45` or `1E+20`.
+ClickHouse reads an unquoted number with a decimal point or an exponent, or one that does not fit in 64 bits, as `Float64` (15–17 significant digits).
+Thus, a condition such as `WHERE col_decimal < ?` can give a wrong result for high-precision `Decimal` columns. A `?` that is a full value in `INSERT INTO ... VALUES (?, ?)` keeps the full precision.
 
-A `?` in an expression, for example `VALUES (? + 1)`, or in `INSERT INTO ... SELECT ?`, is affected. The driver always sends these statements as SQL text.
-
-To send a high-precision `BigDecimal` value in a query, use one of these options.
-
-**Option A: cast a string to `Decimal` (recommended).** Set the value with `setString(index, value.toPlainString())`, and cast it to the type of the column in the SQL text.
-The server parses the string directly as `Decimal(P, S)`, and the expression keeps its `Decimal` type. This works in `WHERE`, in `SELECT` and in arithmetic.
-`toPlainString()` prevents scientific notation, for example `1E+20`.
+To keep the precision, set the value with `setString()` and cast it to the type of the column. The expression keeps its `Decimal` type, also in `SELECT` and in arithmetic:
 
 ```java
 public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold) throws SQLException {
@@ -774,19 +764,11 @@ public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold
 }
 ```
 
-With `setString()`, `toDecimal64(?, S)`, `toDecimal128(?, S)` and `toDecimal256(?, S)` also work. Do not use these functions with `setBigDecimal()`: their argument is then a `Float64` value.
+- `toDecimal64(?, S)`, `toDecimal128(?, S)` and `toDecimal256(?, S)` also work, but only with `setString()`.
+- Without a cast, a string value works only in a comparison with a `Decimal` column, such as `WHERE col_decimal < ?`. In `? + 1`, `abs(?)` or `SELECT ?`, the value is a `String`.
+- With client-v2, a typed [query parameter](/integrations/language-clients/java/client#querystring-sqlquery-mapltstring-object-queryparams-querysettings-settings) such as `{threshold:Decimal(38, 10)}` keeps the full precision.
 
-**Option B: compare the column with a string (comparisons only).** `WHERE col_decimal < ?` with `setString(index, value.toPlainString())` also works, because the server converts the string constant to the `Decimal` type of the column.
-`setString()` sends a `String` literal. Do not use it in arithmetic (`? + 1`), in numeric functions (`abs(?)`), or as an untyped `SELECT ?`.
-The server rejects the first two with `ILLEGAL_TYPE_OF_ARGUMENT`, and `SELECT ?` returns a `String`.
-
-**Option C: typed query parameters of client-v2.** With client-v2 (`Client#query`) instead of JDBC `?` placeholders, use a typed parameter such as `{threshold:Decimal(38, 10)}`.
-The server parses the `BigDecimal` value directly as `Decimal(38, 10)`, with full precision. See [query parameters](/integrations/language-clients/java/client#querystring-sqlquery-mapltstring-object-queryparams-querysettings-settings).
-
-`Float64` values as text:
-- `ResultSet#getString` on a `Float64` column formats the value with `Double.toString(double)`. `ResultSet#getObject` does the same when the connection property `jdbc_type_mappings` is `Float64=java.lang.String`.
-  Absolute values from `0.001` (inclusive) to `10000000` (exclusive) use plain notation. Other values use scientific notation, for example `1.0E-4` and `1.0E7`. Thus, the text can be different from the text of the server (`0.0001`, `10000000`).
-- A number that is set with `setString()` is a `String` value for ClickHouse, not a `Float64` value. `ResultSet#getDouble` and `ResultSet#getBigDecimal` on a `String` column parse the text with `Double.parseDouble(String)` and `new BigDecimal(String)`, respectively.
+`ResultSet#getString` on a `Float64` column uses `Double.toString(double)`. Thus, the text can be different from the text of the server, for example `1.0E-4` for `0.0001` and `1.0E7` for `10000000`.
 
 ### Handling Dates, Times, and Timezones {#handling-dates-times-and-timezones}
 
