@@ -88,6 +88,7 @@ as is to the driver. Driver has some own properties that aren't part of the clie
 | `jdbc_sql_parser` | `JAVACC` | Configures which SQL parser to use. Choices: `ANTLR4`, `ANTLR4_PARAMS_PARSER`, `JAVACC`. |
 | `remember_last_set_roles` | `true` | Remember last set roles for the connection. |
 | `jdbc_multi_dimensional_array_element_type` | `true` | `Array.getBaseTypeName()` and `Array.getBaseType()` of a multi-dimensional array return the element type, which is the next array level. Set to `false` to return the innermost non-array type, as in earlier versions. See **Array Element Type Metadata** below. |
+| `jdbc_json_parser_factory` | `null` | Fully qualified name of the `JsonParserFactory` class for `JSONEachRow` results (beta). The class must have a public constructor with no arguments. See [JSONEachRow Result Sets](#jsoneachrow). |
 
 <Info>
 **Server Settings**
@@ -833,6 +834,51 @@ try (PreparedStatement ps = conn.prepareStatement("INSERT INTO mytable VALUES (?
 }
 ```
 
+## JSONEachRow Result Sets {#jsoneachrow}
+
+<Note>
+`JSONEachRow` result sets are in beta. Their behavior can change in a later release.
+</Note>
+
+By default, the driver reads results in `RowBinaryWithNamesAndTypes`. It can also read them in `JSONEachRow`, with the `JSONEachRowFormatReader` of the client (see [Reading JSONEachRow](/integrations/language-clients/java/client#reading-jsoneachrow)). Use it, for example, to get a `JSON` column from `getObject(...)` as nested maps of Jackson or Gson.
+
+Set two connection properties:
+
+- `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`): the full class name of a `JsonParserFactory`: `com.clickhouse.client.api.data_formats.JacksonJsonParserFactory`, `com.clickhouse.client.api.data_formats.GsonJsonParserFactory`, or a class of your own. A class of your own must be public (a nested class must be `static`) and have a public constructor with no arguments. The driver loads the class when it creates the connection. Add the JSON library of the factory (Jackson or Gson) to the application. Without this property, a `JSONEachRow` result fails with `SQLException`.
+- `format` (`ClientConfigProperties.INPUT_OUTPUT_FORMAT`): `JSONEachRow`.
+
+The `all` jar of `clickhouse-jdbc` relocates the `com.google` packages and has no Gson classes. For this reason, `GsonJsonParserFactory` fails with `NoClassDefFoundError` with that jar, also when Gson is on the classpath. Use `JacksonJsonParserFactory` with the `all` jar.
+
+```java
+Properties properties = new Properties();
+properties.setProperty("user", "default");
+properties.setProperty("password", getPassword());
+properties.setProperty(DriverProperties.JSON_PARSER_FACTORY.getKey(), JacksonJsonParserFactory.class.getName());
+properties.setProperty(ClientConfigProperties.INPUT_OUTPUT_FORMAT.getKey(), "JSONEachRow");
+// Jackson reads a Decimal number as Double: get Decimal values as strings
+properties.setProperty(ClientConfigProperties.serverSetting("output_format_json_quote_decimals"), "1");
+
+try (Connection conn = DriverManager.getConnection("jdbc:ch:http://localhost:8123/", properties);
+     Statement stmt = conn.createStatement();
+     ResultSet rs = stmt.executeQuery("SELECT id, price, payload FROM orders")) {
+    while (rs.next()) {
+        long id = rs.getLong("id");
+        BigDecimal price = rs.getBigDecimal("price");
+        Object payload = rs.getObject("payload"); // Map of the parser
+    }
+}
+```
+
+The parser decides the Java class of each value, as in the client (see [Numbers](/integrations/language-clients/java/client#jsoneachrow-numbers)):
+
+- With `JacksonJsonParserFactory`, a `Decimal` value with a fraction is a `Double` and can lose precision with no error, also with the default server settings. For exact values, set `clickhouse_setting_output_format_json_quote_decimals=1` as in the example, use `GsonJsonParserFactory`, or use a factory that enables `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS`. With `output_format_json_quote_decimals=1`, a `Decimal` value is a string: `getBigDecimal(...)` returns the exact value, `getObject(...)` returns a `String`, and `getDouble(...)` fails. Do not also set `json_disable_number_quoting`, because it sets `output_format_json_quote_decimals` back to `0`.
+- ClickHouse versions before 25.8 write 64-bit integers as strings. To get numbers, set `clickhouse_setting_output_format_json_quote_64bit_integers=0`.
+- `getObject(...)` converts each value to the Java class of the type that the driver takes from the first row. `ResultSetMetaData` gives that type, not the server column type. A later row can then fail with `SQLException`: with Jackson, a `UInt64` column with `1` in the first row and `3000000000` in a later row fails. When the first value is `null`, later values are strings. Read numbers with `getBigDecimal(...)` or `getString(...)`. `getLong(...)` and `getInt(...)` do not check the range: `getLong(...)` on the `UInt64` value `18446744073709551615` returns `-1`.
+- By default, the server writes `nan` and `inf` as JSON `null`. Then `getObject(...)` returns `null`, and `getDouble(...)` returns `0.0` with `wasNull()` `true` (see [Limitations](/integrations/language-clients/java/client#jsoneachrow-limitations)).
+- A JSON array is a `List`: `getArray(...)` fails, so read it with `getObject(...)`.
+- Date and time values are strings: `getTimestamp(...)` fails, so read them with `getString(...)`.
+
+The example [jdbc-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/jdbc-v2-json-processors) reads a table with the Jackson and Gson factories, and with a custom factory of each library.
 
 ## Observability & Monitoring {#jdbc-v2-o11y}
 

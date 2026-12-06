@@ -1021,6 +1021,80 @@ can be used with any other custom reader implementation. `QueryResponse` also pr
 
 **Note:** streaming approach requires fast read otherwise it may cause server write timeout because data is read directly from the network stream.
 
+### Reading JSONEachRow {#reading-jsoneachrow}
+
+<Note>
+The `JSONEachRow` reader is in beta. Its API and its behavior can change in a later release.
+</Note>
+
+`JSONEachRowFormatReader` reads a [`JSONEachRow`](/reference/formats/JSON/JSONEachRow) response one row at a time. It has the same accessors as `ClickHouseBinaryFormatReader`, because both implement `ClickHouseFormatReader`. Use it, for example, to get a `JSON` column as nested maps of Jackson or Gson.
+
+The reader does not parse JSON. The work is divided as follows:
+
+- **The JSON library parses the stream.** A `JsonParserFactory` creates one parser for each response. The client has two factories: `JacksonJsonParserFactory` (Jackson) and `GsonJsonParserFactory` (Gson). You can also write your own. The client does not include Jackson or Gson (their Maven scope is `provided`), so add the library of your factory to the application.
+- **The parser decides the Java class of each value**, for example `Integer`, `Double` or `BigDecimal`. The reader does not change it. To change it, extend the factory and override `createMapper()` (Jackson) or `customize(GsonBuilder)` (Gson).
+- **The server settings decide if a number is a JSON number or a string** (see [Numbers](#jsoneachrow-numbers)).
+- **The reader gives the rows and the accessors.** It reads only `JSONEachRow`. It takes the column names from the keys of the first row, and a minimal schema from the Java classes of the values of the first row. The schema does not have the server column types. A column whose first value is `null` gets the type `String`.
+
+```java
+JsonParserFactory parserFactory = new GsonJsonParserFactory();
+QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.JSONEachRow);
+
+try (QueryResponse response = client.query("SELECT id, price, payload FROM orders", settings).get();
+     JSONEachRowFormatReader reader = new JSONEachRowFormatReader(
+             parserFactory.createJsonParser(response.getInputStream()))) {
+    while (reader.next() != null) {
+        long id = reader.getLong("id");
+        BigDecimal price = reader.getBigDecimal("price");
+        Map<String, Object> payload = reader.readValue("payload"); // JSON column
+    }
+}
+```
+
+Set the format in the settings: `QuerySettings#setFormat(ClickHouseFormat.JSONEachRow)` or the client option `format`. On ClickHouse 26.8+, the format header of the client wins over a `FORMAT` clause in the SQL. Then a `FORMAT JSONEachRow` clause alone gives a `RowBinaryWithNamesAndTypes` response, and the reader fails. `client.newBinaryFormatReader(response)` does not accept a `JSONEachRow` response and throws `IllegalArgumentException`.
+
+The examples [client-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/client-v2-json-processors) and [jdbc-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/jdbc-v2-json-processors) each read a table with the Jackson and Gson factories, and with a custom factory of each library. The design of the reader is in [client-v2-json-support.md](https://github.com/ClickHouse/clickhouse-java/blob/main/docs/client-v2-json-support.md).
+
+#### Numbers {#jsoneachrow-numbers}
+
+The Java class of a number depends on the parser factory and on the JSON value, not on the column type:
+
+| JSON value | `JacksonJsonParserFactory` | `GsonJsonParserFactory` |
+|------------|----------------------------|-------------------------|
+| Integer, for example `5` or `18446744073709551615` | `Integer`, `Long` or `BigInteger`: the smallest class that holds the value | `BigDecimal` |
+| Number with a fraction or an exponent, for example `0.1` | `Double` | `BigDecimal` |
+| String, for example `"18446744073709551615"` | `String` | `String` |
+
+The server removes the trailing zeros of a `Decimal` value ([`output_format_decimal_trailing_zeros`](/reference/settings/formats/output-format#output_format_decimal_trailing_zeros) is `0`), so `1.00` is the JSON integer `1`.
+
+**`Decimal` values with Jackson.** By default, the server writes `Decimal` values as JSON numbers ([`output_format_json_quote_decimals`](/reference/settings/formats/output-format#output_format_json_quote_decimals) is `0`). `JacksonJsonParserFactory` makes a `Double` of each value that has a fraction. A value with more than 15 significant digits can lose precision, and no error occurs: `toDecimal128('12345678901234567890.12', 2)` becomes `1.2345678901234567E19`. `getBigDecimal(...)` cannot restore the lost digits. To get exact values, do one of these steps:
+
+- Use `GsonJsonParserFactory`. It reads all numbers as `BigDecimal`.
+- Set the server setting `output_format_json_quote_decimals=1`. The server then writes `Decimal` values as strings, and `getBigDecimal(...)` returns the exact value. `getDouble(...)` on such a column fails with `ClassCastException`. Do not also set `json_disable_number_quoting`, because it sets `output_format_json_quote_decimals=0`.
+- Extend `JacksonJsonParserFactory` and enable `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS`. Then each number with a fraction is a `BigDecimal`, also in a `Float32` or `Float64` column.
+
+```java
+public class BigDecimalJacksonParserFactory extends JacksonJsonParserFactory {
+    @Override
+    protected ObjectMapper createMapper() {
+        return new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+    }
+}
+```
+
+**64-bit integers.** ClickHouse 25.8 and later write `Int64`, `UInt64` and larger integers as JSON numbers by default ([`output_format_json_quote_64bit_integers`](/reference/settings/formats/output-format#output_format_json_quote_64bit_integers) is `0`). Earlier versions write them as strings, and `getLong(...)` then fails with `ClassCastException`. For these versions, set the server setting `output_format_json_quote_64bit_integers=0`. The client option `json_disable_number_quoting` (a `Boolean`: `settings.setOption(ClientConfigProperties.JSON_DISABLE_NUMBER_QUOTING.getKey(), true)`) also sets it. For a `JSONEachRow` request, the option sends `output_format_json_quote_64bit_integers=0`, `output_format_json_quote_64bit_floats=0` and `output_format_json_quote_decimals=0`. It has an effect only when the settings give the format (`setFormat` or the option `format`), not when only a `FORMAT` clause in the SQL gives it.
+
+**Custom Gson factory.** `GsonJsonParserFactory` sets `ToNumberPolicy.BIG_DECIMAL` in `customize(GsonBuilder)`. An override of `customize` replaces this policy: call `super.customize(builder)` first to keep it. An override that sets no number policy makes Gson use its default policy, which makes a `Double` of each number: the `Int64` value `9007199254740993` becomes `9.007199254740992E15`.
+
+#### Limitations {#jsoneachrow-limitations}
+
+- Date and time values are JSON strings. `getLocalDate(...)` parses a `Date` value. `getLocalDateTime(...)` cannot parse the text of a `DateTime` or `DateTime64` value (`2026-12-06 01:02:03` by default), and `getOffsetDateTime(...)` can parse it only with `date_time_output_format=iso`. Read these values with `getString(...)` and parse them in the application.
+- `getByte(...)`, `getShort(...)`, `getInteger(...)` and `getLong(...)` do not check the range: `getLong(...)` on the `UInt64` value `18446744073709551615` returns `-1`, and on the `Decimal` value `1.5` returns `1`. Read `UInt64` values with `getBigInteger(...)` and `Decimal` values with `getBigDecimal(...)`, or use `getString(...)`.
+- These accessors throw `UnsupportedOperationException`: `getInstant`, `getZonedDateTime`, `getDuration`, `getTemporalAmount`, `getInet4Address`, `getInet6Address`, `getGeoPoint`, `getGeoRing`, `getGeoPolygon`, `getGeoMultiPolygon` and `getClickHouseBitmap`.
+- A JSON array is a `List` of the parser. `getList(...)` returns it, `getTuple(...)` returns it as `Object[]`, and the typed array accessors (`getIntArray(...)`, `getStringArray(...)`, ...) convert its elements. A JSON object is a `Map`: read it with `readValue(...)`. A named `Tuple` is a JSON object by default, so `getTuple(...)` fails for it.
+- An `Enum` value is its name (a `String`), so `getEnum8(...)` and `getEnum16(...)` fail. Use `getString(...)`.
+- By default, the server writes `nan`, `inf` and `-inf` as JSON `null` ([`output_format_json_quote_denormals`](/reference/settings/formats/output-format#output_format_json_quote_denormals) is `0`), so the reader cannot tell them from `NULL`. With `output_format_json_quote_denormals=1`, they are the strings `nan`, `inf` and `-inf`.
+
 ### Reading Arrays {#reading-arrays}
 
 **`ClickHouseBinaryFormatReader` Methods**
