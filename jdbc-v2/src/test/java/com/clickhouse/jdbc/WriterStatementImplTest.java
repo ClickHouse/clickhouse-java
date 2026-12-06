@@ -9,6 +9,8 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -518,6 +520,123 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     }
                 }
                 Assert.assertEquals(actual, values, setter);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    /**
+     * Stream that returns 0 from every second {@code read(byte[], int, int)}, and gives {@code value} in parts of at
+     * most 1000 bytes from the others.
+     */
+    private static InputStream stallingStream(String value) {
+        ByteArrayInputStream in = new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+        return new InputStream() {
+            private boolean stall = true;
+
+            @Override
+            public int read() {
+                return in.read();
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                stall = !stall;
+                return stall ? 0 : in.read(buffer, offset, Math.min(length, 1000));
+            }
+        };
+    }
+
+    /**
+     * Reader that returns 0 from every second {@code read(char[], int, int)}, and gives {@code value} in parts of at
+     * most 1000 characters from the others.
+     */
+    private static Reader stallingReader(String value) {
+        StringReader in = new StringReader(value);
+        return new Reader() {
+            private boolean stall = true;
+
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                stall = !stall;
+                return stall ? 0 : in.read(buffer, offset, Math.min(length, 1000));
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    /**
+     * Audio stream of 4-byte frames over a stream that gives one byte for each read, so that the audio stream returns
+     * 0 until it has a full frame.
+     */
+    private static InputStream audioStreamOfOneByteReads(String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        InputStream oneByteReads = new ByteArrayInputStream(bytes) {
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                return super.read(buffer, offset, Math.min(length, 1));
+            }
+        };
+        return new AudioInputStream(oneByteReads, new AudioFormat(8000, 16, 2, true, false), bytes.length / 4);
+    }
+
+    @DataProvider(name = "streamsThatReturnZeroBeforeData")
+    public static Object[][] streamsThatReturnZeroBeforeData() {
+        return new Object[][] {
+                {"setBinaryStream audio", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, audioStreamOfOneByteReads(v))},
+                {"setBinaryStream(long) audio", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, audioStreamOfOneByteReads(v), (long) utf8Length(v))},
+                {"setBinaryStream", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, stallingStream(v))},
+                {"setBinaryStream(long)", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, stallingStream(v), (long) utf8Length(v))},
+                {"setCharacterStream", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, stallingReader(v))},
+                {"setCharacterStream(long)", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, stallingReader(v), (long) charLength(v))},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "streamsThatReturnZeroBeforeData", timeOut = 60000)
+    public void testWriterReadsStreamThatReturnsZeroBeforeData(String setter, ParameterSetter bind) throws Exception {
+        String table = "writer_stmt_zero_before_data_" + UUID.randomUUID().toString().replace('-', '_');
+        char[] chunk = new char[9000];
+        Arrays.fill(chunk, 'a');
+        // lengths are whole 4-byte frames of the audio stream
+        List<String> values = Arrays.asList("abcd", "abcdefgh", new String(chunk));
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, s String, tail Int32) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    for (int r = 0; r < values.size(); r++) {
+                        ps.setInt(1, r);
+                        bind.set(ps, 2, values.get(r));
+                        ps.setInt(3, -r);
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+
+                List<String> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT s, tail FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(rs.getString(1) + "|" + rs.getInt(2));
+                    }
+                }
+                List<String> expected = new ArrayList<>();
+                for (int r = 0; r < values.size(); r++) {
+                    expected.add(values.get(r) + "|" + (-r));
+                }
+                Assert.assertEquals(actual, expected, setter);
             } finally {
                 try (Statement stmt = connection.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);

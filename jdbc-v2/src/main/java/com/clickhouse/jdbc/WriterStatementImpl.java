@@ -66,6 +66,12 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      */
     private static final int MAX_STREAM_VALUE_LENGTH = Integer.MAX_VALUE - 8;
 
+    /**
+     * Number of reads in a row that return 0, after which a stream setter takes the stream as ended. A stream can
+     * return 0 before its end, for example {@code AudioInputStream} while it has only a part of a frame.
+     */
+    private static final int MAX_ZERO_READS_IN_A_ROW = 1000;
+
     private ByteArrayOutputStream out;
     private ClickHouseBinaryFormatWriter writer;
     private final TableSchema tableSchema;
@@ -401,11 +407,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * Reads a stream parameter into one destination array, in reads of at most the stream buffer size. The writer
      * keeps only the value, so the stream is read when the parameter is set. A length that is not larger than the
      * buffer size gives a destination of that length at the first step. Else the destination starts at the buffer
-     * size and doubles, up to the length, each time it is full. A stream with no length that ends exactly when the
-     * destination is full makes it grow once more before the end is seen. A read with room for the buffer size (or
-     * for the rest of the length) that returns 0 or less ends the stream. A read with less room that returns 0 grows
-     * the destination, because a stream of whole frames (for example {@code AudioInputStream}) returns 0 when the
-     * room is less than one frame.
+     * size and doubles, up to the length, each time it is full. A stream that ends exactly when the destination is
+     * full, with no length or before its length, makes it grow once more before the end is seen. A read that returns
+     * -1 ends the stream. A read that returns 0 is repeated, because a stream can return 0 before its end (for
+     * example {@code AudioInputStream}, while it has only a part of a frame or when the room is less than one frame).
+     * When the room is less than the buffer size (or the rest of the length), the destination grows first.
+     * {@link #MAX_ZERO_READS_IN_A_ROW} reads in a row that return 0 end the stream, so that a stream that returns 0
+     * at its end cannot make the loop spin.
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
@@ -423,6 +431,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             int capacity = (int) Math.min(length, streamBufferSize);
             T destination = newArray.apply(capacity);
             int filled = 0;
+            int zeroReads = 0;
             while (filled < length) {
                 int maxReadSize = (int) Math.min(streamBufferSize, length - filled);
                 int readSize = Math.min(maxReadSize, capacity - filled);
@@ -432,12 +441,15 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
                 }
                 if (readCount > 0) {
                     filled += readCount;
-                } else if (readCount < 0 || readSize == maxReadSize) {
+                    zeroReads = 0;
+                } else if (readCount < 0) {
                     break; // end of the stream
-                } else {
-                    // the destination is full, or has less room than one frame of the stream
+                } else if (readSize < maxReadSize) {
+                    // the destination is full, or can have less room than one frame of the stream
                     capacity = grownCapacity(capacity, length, (long) filled + maxReadSize);
                     destination = copyOf.apply(destination, capacity);
+                } else if (++zeroReads == MAX_ZERO_READS_IN_A_ROW) {
+                    break; // a stream that returns 0 at its end
                 }
             }
             if (length != Long.MAX_VALUE) {
