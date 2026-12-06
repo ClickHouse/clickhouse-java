@@ -165,61 +165,61 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBoolean(int parameterIndex, boolean x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setByte(int parameterIndex, byte x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setShort(int parameterIndex, short x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setInt(int parameterIndex, int x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setLong(int parameterIndex, long x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setFloat(int parameterIndex, float x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setDouble(int parameterIndex, double x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setBigDecimal(int parameterIndex, BigDecimal x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
@@ -246,7 +246,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, (long) length);
+        setEncodedValue(parameterIndex, encodeObject(x, (long) length));
     }
 
     @Override
@@ -265,41 +265,54 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         return argCount;
     }
 
+    protected void checkParameterIndex(int parameterIndex) throws SQLException {
+        if (parameterIndex < 1 || parameterIndex > argCount) {
+            throw new SQLException("Parameter index out of range. "
+                    + (argCount == 0 ? "There are no parameters" : "[1," + argCount + "]"));
+        }
+    }
+
+    private void setEncodedValue(int parameterIndex, String encoded) throws SQLException {
+        checkParameterIndex(parameterIndex);
+        values[parameterIndex - 1] = encoded;
+    }
+
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType) throws SQLException {
         ensureOpen();
-
+        checkParameterIndex(parameterIndex);
         isValidForTargetType(x, targetSqlType);
-        values[parameterIndex-1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
-
+        checkParameterIndex(parameterIndex);
         isValidForTargetType(x, targetSqlType);
-        values[parameterIndex-1] = encodeObject(x, (long) scaleOrLength);
+        setEncodedValue(parameterIndex, encodeObject(x, (long) scaleOrLength));
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType) throws SQLException {
         ensureOpen();
-
+        checkParameterIndex(parameterIndex);
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        values[parameterIndex-1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        values[parameterIndex-1] = encodeObject(x, (long) scaleOrLength);
+        setEncodedValue(parameterIndex, encodeObject(x, (long) scaleOrLength));
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
@@ -399,19 +412,19 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBlob(int parameterIndex, Blob x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setClob(int parameterIndex, Clob x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setArray(int parameterIndex, Array x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
@@ -484,33 +497,33 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        values[parameterIndex - 1] = encodeObject(DataTypeUtils.toLocalDate(x, tz));
+        setEncodedValue(parameterIndex, encodeObject(DataTypeUtils.toLocalDate(x, tz)));
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        values[parameterIndex - 1] = encodeObject(DataTypeUtils.toLocalTime(x, tz));
+        setEncodedValue(parameterIndex, encodeObject(DataTypeUtils.toLocalTime(x, tz)));
     }
 
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        values[parameterIndex - 1] = encodeObject(DataTypeUtils.toZonedDateTime(x, tz));
+        setEncodedValue(parameterIndex, encodeObject(DataTypeUtils.toZonedDateTime(x, tz)));
     }
 
     @Override
     public void setNull(int parameterIndex, int sqlType, String typeName) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(null);
+        setEncodedValue(parameterIndex, encodeObject(null));
     }
 
     @Override
     public void setURL(int parameterIndex, URL x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     /**
@@ -537,103 +550,103 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setNString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setEncodedValue(parameterIndex, encodeObject(x, length));
     }
 
     @Override
     public void setNClob(int parameterIndex, NClob x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setSQLXML(int parameterIndex, SQLXML x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setEncodedValue(parameterIndex, encodeObject(x, length));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setEncodedValue(parameterIndex, encodeObject(x, length));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setEncodedValue(parameterIndex, encodeObject(x, length));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setEncodedValue(parameterIndex, encodeObject(x));
     }
 
     @Override
