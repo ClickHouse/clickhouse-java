@@ -56,6 +56,7 @@ public abstract class JdbcIntegrationTest extends BaseIntegrationTest {
         }
 
         info.putIfAbsent(ClientConfigProperties.DATABASE.getKey(), getDatabase());
+        readYourWritesSettings().forEach((name, value) -> info.putIfAbsent(DriverProperties.serverSetting(name), value));
 
         return new ConnectionImpl(getEndpointString(), info);
     }

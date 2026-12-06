@@ -20,7 +20,8 @@ jobs:
       matrix:
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
-    timeout-minutes: 20
+    # client-v2 runs about 18-20 minutes against Cloud
+    timeout-minutes: 30
     name: ${{ matrix.project }} + ClickHouse Cloud
     env:
       TEST_CLICKHOUSE_CONTAINER: none
