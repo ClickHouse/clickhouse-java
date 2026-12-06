@@ -1075,7 +1075,7 @@ try (QueryResponse response = client.query("SELECT * FROM my_table").get()) {
 
 ### Reading Totals of `WITH TOTALS` Queries {#reading-totals}
 
-The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in some formats (see [WITH TOTALS modifier](/reference/statements/select/group-by#with-totals-modifier)). The `RowBinary` formats, `Native` and `JSONEachRow` do not have it. When the format has no totals row, the result has only the group rows, and the client does not raise an error.
+The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in some formats (see [WITH TOTALS modifier](/reference/statements/select/group-by#with-totals-modifier)). Many formats do not have it, for example the `RowBinary` formats, `Native`, `JSONEachRow` and the other `JSON*EachRow` formats. Of the `JSON*EachRow` formats, only the `*WithProgress` formats have it (ClickHouse 25.1+). When the format has no totals row, the result has only the group rows, and the client does not raise an error.
 
 | Read path | Totals row |
 |-----------|------------|
@@ -1084,9 +1084,9 @@ The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in s
 | `JSONEachRowFormatReader` with the `JSONEachRowWithProgress` format | Not supported. The reader returns each line as a row (`progress`, `meta`, `row`, `totals`) and takes the schema from the first line. |
 | `QueryResponse#getInputStream()` with `JSON`, `JSONCompact`, `JSONEachRowWithProgress` (ClickHouse 25.1+), `TabSeparated*` or `CSV*` | Available. The application parses the stream. |
 
-Set the format with `QuerySettings#setFormat()`. ClickHouse 26.8+ uses the format request header before a `FORMAT` clause in the SQL (see [Query API](#query-api)).
+Set the format with `QuerySettings#setFormat()`. ClickHouse 26.8+ uses the format request header instead of a `FORMAT` clause in the SQL (see [Query API](#query-api)).
 
-This example reads the `totals` field of a `JSON` response with Jackson:
+This example reads the `totals` field of a `JSON` response with Jackson (the application adds the `jackson-databind` dependency):
 
 ```java
 QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.JSON);
@@ -1099,17 +1099,21 @@ try (QueryResponse response = client.query(sql, settings).get()) {
 }
 ```
 
-A `JSON` response is one JSON document, so this example keeps all rows in memory. To stream a large result, use `JSONEachRowWithProgress`: the server writes one JSON object on each line, and the `{"totals": {...}}` line comes after the `{"row": {...}}` lines.
+A `JSON` response is one JSON document, so this example keeps all rows in memory. To stream a large result from ClickHouse 25.1+, use `JSONEachRowWithProgress` and parse each line in the application: the server writes one JSON object on each line, and the `{"totals": {...}}` line comes after the `{"row": {...}}` lines.
 
-To read the totals as a usual row with each reader, replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The value of `grouping(...)` is not `0` in the total row:
+To read the totals as a usual row with each reader, replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. With the default settings, the value of `grouping(...)` is not `0` in the total row:
 
 ```sql
 SELECT greater, sum(number) AS s, grouping(greater) AS is_total
 FROM (SELECT number, number > 5 AS greater FROM numbers(10))
 GROUP BY greater WITH ROLLUP
+ORDER BY is_total, greater
 ```
 
-With a `HAVING` clause, the two totals can be different. With the default [`totals_mode`](/reference/settings/session-settings/totals#totals_mode), the totals row of `WITH TOTALS` includes only the groups that pass `HAVING`. The total row of `ROLLUP` includes all groups, and `HAVING` also applies to it.
+The total row behaves differently from the totals row:
+
+- `ORDER BY` sorts the total row with the group rows, and `LIMIT` can remove it. Sort by `grouping(...)` first to put it last.
+- `HAVING` applies to the total row, and the total row includes all groups. With the default [`totals_mode`](/reference/settings/session-settings/totals#totals_mode), the totals row includes only the groups that pass `HAVING`.
 
 ## Observability & Monitoring {#v2-o11y}
 
