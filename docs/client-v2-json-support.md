@@ -132,8 +132,9 @@ the result is in a text format.
 - **Totals and other special lines.** A `WITH TOTALS` query has no
   totals row in `JSONEachRow`: the server does not write it. The reader
   does not support `JSONEachRowWithProgress`, whose lines wrap each row
-  (`{"row": {...}}`) and add `progress`, `meta` and `totals` lines: the
-  reader returns each line as a row, with the schema of the first line.
+  (`{"row": {...}}`) and add other lines (for example `progress`, and
+  from ClickHouse 25.1 `meta` and `totals`): the reader returns each line
+  as a row, with the schema of the first line.
   See [Reading Totals](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-totals).
 
 ## Summary of changes

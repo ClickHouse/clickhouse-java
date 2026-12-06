@@ -825,14 +825,14 @@ try (Connection conn = dataSource.getConnection(...);
 
 A `ResultSet` does not have the totals row of a `GROUP BY ... WITH TOTALS` query. A `ResultSet` reads only a binary format (`RowBinaryWithNamesAndTypes` by default) or `JSONEachRow` (`format=JSONEachRow` with `jdbc_json_parser_factory`), and the server does not write the totals row in these formats. The `ResultSet` has only the group rows, the driver does not raise an error, and `getMoreResults()` returns `false`.
 
-A `FORMAT` clause in the SQL does not give the totals row. ClickHouse 26.8+ uses the format of the driver instead of the clause. On older servers, and with `format=` (empty), the clause sets the format of the response, and each text format other than `JSONEachRow` (for example `JSON` or `TabSeparated`) makes `executeQuery()` fail with an `SQLException`.
+A `FORMAT` clause in the SQL does not give the totals row. ClickHouse 26.8+ uses the format of the driver instead of the clause. On older servers, and with `format=` (empty), the clause sets the format of the response, and a format that a `ResultSet` cannot read (for example `JSON` or `TabSeparated`) makes `executeQuery()` fail with an `SQLException`.
 
 To get the totals:
 
-- Replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The total row is then a row of the `ResultSet`. With the default settings, the value of `grouping(...)` is not `0` in it.
+- Replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The total is then a usual row of the `ResultSet`, the grand total row. With the default settings, the value of `grouping(...)` is not `0` in it.
 - Or get the client with `conn.unwrap(ConnectionImpl.class).getClient()` and read the response in a format that has the totals row.
 
-[Reading Totals](/integrations/language-clients/java/client#reading-totals) has an example of each, and the differences between the total row of `ROLLUP` and the totals row (`ORDER BY`, `LIMIT`, `HAVING`).
+[Reading Totals](/integrations/language-clients/java/client#reading-totals) has an example of each, and the differences between the grand total row and the totals row (`ORDER BY`, `LIMIT`, `HAVING`).
 
 ## Insert {#insert}
 
