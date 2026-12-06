@@ -412,8 +412,8 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * -1 ends the stream. A read that returns 0 is repeated, because a stream can return 0 before its end (for
      * example {@code AudioInputStream}, while it has only a part of a frame or when the room is less than one frame).
      * When the room is less than the buffer size (or the rest of the length), the destination grows first.
-     * {@link #MAX_ZERO_READS_IN_A_ROW} reads in a row that return 0 end the stream, so that a stream that returns 0
-     * at its end cannot make the loop spin.
+     * {@link #MAX_ZERO_READS_IN_A_ROW} reads in a row that return 0 with that full room end the stream, so that a
+     * stream that returns 0 at its end cannot make the loop spin.
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
