@@ -41,6 +41,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 /**
  * Writes every storable dataset from the catalog via {@link Client#insert(String, List)} using an on-the-fly
  * generated POJO registered on a fresh {@link Client} instance, then reads the rows back with a binary format
@@ -134,6 +136,7 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
             dropTable(client, table);
             client.execute(dataSet.getCreateTableSql(table, null, isCluster()), commandSettings(settings))
                     .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
+            waitForTableOnAllReplicas(client, table);
             try {
                 TableSchema schema = client.getTableSchema(table);
                 client.register(pojo.getPojoClass(), schema);

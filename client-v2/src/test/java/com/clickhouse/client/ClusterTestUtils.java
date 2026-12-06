@@ -12,10 +12,8 @@ public final class ClusterTestUtils {
 
     /**
      * Waits until each replica of the test cluster has started {@code table} in the default database of
-     * {@code client}. In the {@code Replicated} test database, {@code CREATE TABLE} can return before another
-     * replica has started the new table. An insert before that start can stay below the insert quorum of the
-     * cluster until it times out. A replica is read-only until it has started the table. Does nothing when the
-     * tests do not run on a cluster.
+     * {@code client}: a replica is read-only until it has started the table. Call it after {@code CREATE TABLE}
+     * and before the first insert. Does nothing when the tests do not run on a cluster.
      *
      * @param client client that created the table
      * @param table  name of a replicated table, without the database
