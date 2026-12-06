@@ -99,6 +99,17 @@ public abstract class SqlParserFacade {
             stmt.setInsertWithSelect(parsedStmt.containsKeyword("SELECT") && (parsedStmt.getStatementType() == StatementType.INSERT));
             stmt.setAssignValuesGroups(parsedStmt.getValueGroups());
 
+            // Extract the INSERT column list from the ColumnsStart/ColumnsEnd positions recorded by the
+            // grammar, so the RowBinary writer knows which columns the statement addresses and in what
+            // order. Without this, the writer falls back to the full table schema and values end up in
+            // the wrong columns when the INSERT lists columns in a different order or omits some.
+            if (parsedStmt.getStatementType() == StatementType.INSERT) {
+                String[] insertColumns = extractInsertColumns(parsedStmt);
+                if (insertColumns != null) {
+                    stmt.setInsertColumns(insertColumns);
+                }
+            }
+
             Integer startIndex = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_VALUES_START);
             Integer endIndexValue = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_VALUES_END);
             if (startIndex != null && endIndexValue != null) {
@@ -228,6 +239,150 @@ public abstract class SqlParserFacade {
             return null; // no roles present
         }
 
+
+        /**
+         * Extracts the column names from the INSERT column list recorded by the grammar between
+         * {@code ColumnsStart} and {@code ColumnsEnd}. Each identifier is unescaped so that
+         * backtick-quoted or double-quoted names match the plain names in the table schema.
+         * Nested identifiers ({@code `directory`.`id`}) are rejoined with {@code '.'}, mirroring
+         * the ANTLR4 parser behavior.
+         *
+         * @return the column names in statement order, or {@code null} when there is no column list
+         */
+        private static String[] extractInsertColumns(ClickHouseSqlStatement parsedStmt) {
+            Integer colStart = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_START);
+            Integer colEnd = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_END);
+            if (colStart == null || colEnd == null) {
+                return null;
+            }
+
+            // The content between the parentheses, e.g. "a, `b c`, `dir`.`id`"
+            String content = parsedStmt.getContentBetweenKeywords(
+                    ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_START,
+                    ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_END, 1);
+            if (content.isEmpty()) {
+                return null;
+            }
+
+            // Tokenize by commas, respecting quoted identifiers. The rebuilt SQL may contain
+            // comments (-- ... or /* ... */) because the JavaCC token manager appends them to the
+            // builder, so the loop must skip them. Dollar signs are part of identifiers in
+            // ClickHouse (the server accepts e.g. col$1), matching skipIdentifier() in this class.
+            List<String> columns = new ArrayList<>();
+            int len = content.length();
+            int[] pos = {0};
+            while (pos[0] < len) {
+                char ch = content.charAt(pos[0]);
+
+                // Skip whitespace and commas between identifiers
+                if (ch == ',' || Character.isWhitespace(ch)) {
+                    pos[0]++;
+                    continue;
+                }
+
+                // Skip comments: --, //, #, /* ... */
+                if (isCommentStart(content, pos[0], len)) {
+                    pos[0] = skipComment(content, pos[0], len);
+                    continue;
+                }
+
+                // Collect one possibly-nested identifier (components separated by '.')
+                String column = readIdentifier(content, pos, len);
+                if (!column.isEmpty()) {
+                    columns.add(column);
+                }
+            }
+
+            return columns.isEmpty() ? null : columns.toArray(new String[0]);
+        }
+
+        private static boolean isCommentStart(String content, int i, int len) {
+            if (i >= len) {
+                return false;
+            }
+            char ch = content.charAt(i);
+            if (ch == '#') {
+                return true;
+            }
+            if (i + 1 < len) {
+                char next = content.charAt(i + 1);
+                return (ch == '-' && next == '-') || (ch == '/' && next == '/') || (ch == '/' && next == '*');
+            }
+            return false;
+        }
+
+        private static int skipComment(String content, int i, int len) {
+            char ch = content.charAt(i);
+            if (ch == '#' || (ch == '-') || (ch == '/' && i + 1 < len && content.charAt(i + 1) == '/')) {
+                return skipLineComment(content, ch == '#' ? i : i + 1, len);
+            }
+            // block comment: /* ... */
+            return ClickHouseUtils.skipMultiLineComment(content, i + 2, len);
+        }
+
+        /**
+         * Reads one possibly-nested identifier (components separated by '.') from {@code content}
+         * starting at {@code pos[0]}, advances {@code pos[0]} past the identifier, and returns the
+         * unescaped column name. Returns an empty string when no identifier can be read.
+         */
+        private static String readIdentifier(String content, int[] pos, int len) {
+            StringBuilder column = new StringBuilder();
+            boolean first = true;
+            while (pos[0] < len) {
+                if (!first) {
+                    column.append('.');
+                }
+                first = false;
+
+                char ch = content.charAt(pos[0]);
+                if (ClickHouseSqlUtils.isQuote(ch)) {
+                    // Quoted identifier: find matching closing quote (with escape handling)
+                    int start = pos[0];
+                    pos[0]++;
+                    while (pos[0] < len) {
+                        char c = content.charAt(pos[0]);
+                        if (c == '\\') {
+                            pos[0] += 2;
+                        } else if (c == ch) {
+                            if (pos[0] + 1 < len && content.charAt(pos[0] + 1) == ch) {
+                                pos[0] += 2; // doubled quote escape
+                            } else {
+                                pos[0]++; // closing quote
+                                break;
+                            }
+                        } else {
+                            pos[0]++;
+                        }
+                    }
+                    column.append(ClickHouseSqlUtils.unescape(content.substring(start, pos[0])));
+                } else if (isIdentifierChar(ch)) {
+                    // Unquoted identifier: word characters and dollar signs
+                    int start = pos[0];
+                    while (pos[0] < len && isIdentifierChar(content.charAt(pos[0]))) {
+                        pos[0]++;
+                    }
+                    column.append(content.substring(start, pos[0]));
+                } else {
+                    // Unexpected character — skip it to guarantee forward progress
+                    pos[0]++;
+                    first = true; // undo the dot we didn't actually add
+                    continue;
+                }
+
+                // Check if followed by '.' (nested identifier continues)
+                if (pos[0] < len && content.charAt(pos[0]) == '.') {
+                    pos[0]++; // skip the dot, loop continues to read next component
+                } else {
+                    break; // end of this identifier
+                }
+            }
+            return column.toString();
+        }
+
+        private static boolean isIdentifierChar(char ch) {
+            return ch == '_' || ch == '$' || (ch >= '0' && ch <= '9')
+                    || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+        }
 
         public ClickHouseSqlStatement parse(String sql) {
             JdbcParseHandler handler = JdbcParseHandler.getInstance();
