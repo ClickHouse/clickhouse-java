@@ -398,60 +398,50 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * Reads a stream parameter straight into one array, in reads of at most the stream buffer size. The writer keeps
-     * only the value, so the stream is read when the parameter is set. The array starts at the length, or at the
-     * buffer size when that is smaller, and doubles up to the length. A full array reads the next part into a
-     * scratch buffer first, so that it grows only when more data comes. With a length, the array ends at that length,
-     * so the value is returned with no copy. A full read (the buffer size, or the rest of the length) that returns 0
-     * or less ends the data, so a stream that returns 0 cannot make the loop spin. A read with less room that returns
-     * 0 grows the array and reads again, because a stream of whole frames (for example {@code AudioInputStream})
-     * returns 0 when the room is less than one frame.
+     * Reads a stream parameter into one destination array, in reads of at most the stream buffer size. The writer
+     * keeps only the value, so the stream is read when the parameter is set. A length that is not larger than the
+     * buffer size gives a destination of that length at the first step. Else the destination starts at the buffer
+     * size and doubles, up to the length, each time it is full. A read with room for the buffer size (or for the
+     * rest of the length) that returns 0 or less ends the stream. A read with less room that returns 0 grows the
+     * destination, because a stream of whole frames (for example {@code AudioInputStream}) returns 0 when the room is
+     * less than one frame.
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
      *                       the stream
-     * @param read           reads a part of the stream into the array
+     * @param source         reads a part of the stream into the destination
      * @param newArray       makes an array of a given length
      * @param copyOf         copies an array to a given length
      * @return the bytes or characters
      * @throws SQLException when the stream ends before {@code length}, a read returns more than requested, the
      *                      stream is longer than the largest array, or the stream cannot be read
      */
-    private <T> T readStream(int parameterIndex, long length, StreamRead<T> read, IntFunction<T> newArray,
+    private <T> T readStream(int parameterIndex, long length, StreamRead<T> source, IntFunction<T> newArray,
                              BiFunction<T, Integer, T> copyOf) throws SQLException {
         try {
             int capacity = (int) Math.min(length, streamBufferSize);
-            T value = newArray.apply(capacity);
-            T scratch = null;
-            int count = 0;
-            while (count < length) {
-                int max = (int) Math.min(streamBufferSize, length - count);
-                boolean full = count == capacity;
-                if (full && scratch == null) {
-                    scratch = newArray.apply(streamBufferSize);
+            T destination = newArray.apply(capacity);
+            int filled = 0;
+            while (filled < length) {
+                int fullReadSize = (int) Math.min(streamBufferSize, length - filled);
+                int readSize = Math.min(fullReadSize, capacity - filled);
+                int readCount = readSize == 0 ? 0 : source.read(destination, filled, readSize);
+                if (readCount > readSize) {
+                    throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
                 }
-                int request = full ? max : Math.min(max, capacity - count);
-                int part = full ? read.read(scratch, 0, request) : read.read(value, count, request);
-                if (part > request) {
-                    throw new IOException("The stream returned " + part + " for a read of at most " + request);
-                }
-                if (part < 0 || (part == 0 && request == max)) {
+                if (readCount > 0) {
+                    filled += readCount;
+                } else if (readCount < 0 || readSize == fullReadSize) {
                     break;
+                } else {
+                    capacity = grownCapacity(capacity, length, (long) filled + fullReadSize);
+                    destination = copyOf.apply(destination, capacity);
                 }
-                if (full || part == 0) {
-                    // room for the part read into the scratch buffer, or for a full read after a read with less room
-                    capacity = grow(capacity, length, (long) count + (full ? part : max));
-                    value = copyOf.apply(value, capacity);
-                }
-                if (full) {
-                    System.arraycopy(scratch, 0, value, count, part);
-                }
-                count += part;
             }
             if (length != Long.MAX_VALUE) {
-                checkStreamEnd(parameterIndex, length, count);
+                checkStreamEnd(parameterIndex, length, filled);
             }
-            return count == capacity ? value : copyOf.apply(value, count);
+            return filled == capacity ? destination : copyOf.apply(destination, filled);
         } catch (IOException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
@@ -459,11 +449,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * @return the next length of the value array: double, at least {@code needed}, up to {@code length} and the
-     *         largest array
+     * @return the next capacity of the destination array: double, at least {@code needed}, up to {@code length} and
+     *         the largest array
      * @throws IOException when the largest array cannot hold {@code needed}
      */
-    private static int grow(int capacity, long length, long needed) throws IOException {
+    private int grownCapacity(int capacity, long length, long needed) throws IOException {
         long next = Math.min(Math.min(length, Math.max(2L * capacity, needed)), MAX_STREAM_VALUE_LENGTH);
         if (next < needed) {
             throw new IOException("The stream is longer than " + MAX_STREAM_VALUE_LENGTH);
