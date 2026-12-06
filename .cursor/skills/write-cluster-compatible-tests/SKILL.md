@@ -45,6 +45,8 @@ waitForTableOnAllReplicas(client, table); // import static com.clickhouse.client
 client.execute("INSERT INTO " + table + " VALUES (1, 'a')").get();
 ```
 
+The table must be in the client's default database, with the default (replicated) engine, and not `ON CLUSTER`. Pass its name as in `CREATE TABLE`, without the database. Otherwise the wait fails the test after about 10 s.
+
 ## Users, Roles, Profiles, and Grants
 
 The cluster uses a Keeper-backed `<replicated>` user directory that propagates asynchronously across replicas.

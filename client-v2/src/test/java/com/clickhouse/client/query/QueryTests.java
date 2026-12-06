@@ -2206,6 +2206,7 @@ public class QueryTests extends BaseIntegrationTest {
         final String createTableSQL = QuerySamplePOJO.generateTableCreateSQL(tableName);
         client.execute("DROP TABLE IF EXISTS test_query_all_with_pojo").get();
         client.execute(createTableSQL).get();
+        waitForTableOnAllReplicas(client, tableName);
 
         QuerySamplePOJO pojo = new QuerySamplePOJO();
         TableSchema schema = client.getTableSchema(tableName);
@@ -2242,6 +2243,7 @@ public class QueryTests extends BaseIntegrationTest {
         try {
             client.execute("DROP TABLE IF EXISTS " + tableName).get();
             client.execute(createSQL).get();
+            waitForTableOnAllReplicas(client, tableName);
         } catch (Exception e) {
             throw e;
         }

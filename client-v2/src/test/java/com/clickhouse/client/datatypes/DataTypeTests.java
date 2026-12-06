@@ -765,6 +765,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         try (Client binClient = newClient().binaryStringSupport(true).build()) {
             binClient.execute("DROP TABLE IF EXISTS " + table).get();
             binClient.execute(DTOForBinaryStringTests.tblCreateSQL(table, fixedLength)).get();
+            waitForTableOnAllReplicas(binClient, table);
 
             final TableSchema tableSchema = binClient.getTableSchema(table);
             binClient.register(DTOForBinaryStringTests.class, tableSchema);
@@ -3554,6 +3555,7 @@ public class DataTypeTests extends BaseIntegrationTest {
             };
             client.execute("DROP TABLE IF EXISTS " + geoTable).get().close();
             client.execute(tableDefinition(geoTable, "rowId Int32", "geom Geometry"), geoSettings).get().close();
+            waitForTableOnAllReplicas(client, geoTable);
             client.register(DTOForGeometryTests.class, client.getTableSchema(geoTable));
 
             List<DTOForGeometryTests> data = new ArrayList<>();
@@ -3606,6 +3608,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 "dt64Ts DateTime64(3, 'UTC')",
                 "dt64Instant DateTime64(3, 'UTC')",
                 "trailing Int64")).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.register(DTOForJavaEnumAndTemporalTypes.class, client.getTableSchema(table));
 
         Instant inst = Instant.parse("2025-07-15T12:34:56.789Z");
