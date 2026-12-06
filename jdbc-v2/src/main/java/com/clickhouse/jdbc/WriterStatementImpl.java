@@ -401,10 +401,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * Reads a stream parameter into one destination array, in reads of at most the stream buffer size. The writer
      * keeps only the value, so the stream is read when the parameter is set. A length that is not larger than the
      * buffer size gives a destination of that length at the first step. Else the destination starts at the buffer
-     * size and doubles, up to the length, each time it is full. A read with room for the buffer size (or for the
-     * rest of the length) that returns 0 or less ends the stream. A read with less room that returns 0 grows the
-     * destination, because a stream of whole frames (for example {@code AudioInputStream}) returns 0 when the room is
-     * less than one frame.
+     * size and doubles, up to the length, each time it is full. A stream with no length that ends exactly when the
+     * destination is full makes it grow once more before the end is seen. A read with room for the buffer size (or
+     * for the rest of the length) that returns 0 or less ends the stream. A read with less room that returns 0 grows
+     * the destination, because a stream of whole frames (for example {@code AudioInputStream}) returns 0 when the
+     * room is less than one frame.
      *
      * @param parameterIndex index of the parameter, for the error message
      * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
@@ -414,7 +415,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
      * @param copyOf         copies an array to a given length
      * @return the bytes or characters
      * @throws SQLException when the stream ends before {@code length}, a read returns more than requested, the
-     *                      stream is longer than the largest array, or the stream cannot be read
+     *                      destination must grow above the largest array, or the stream cannot be read
      */
     private <T> T readStream(int parameterIndex, long length, StreamRead<T> source, IntFunction<T> newArray,
                              BiFunction<T, Integer, T> copyOf) throws SQLException {
@@ -423,18 +424,19 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             T destination = newArray.apply(capacity);
             int filled = 0;
             while (filled < length) {
-                int fullReadSize = (int) Math.min(streamBufferSize, length - filled);
-                int readSize = Math.min(fullReadSize, capacity - filled);
+                int maxReadSize = (int) Math.min(streamBufferSize, length - filled);
+                int readSize = Math.min(maxReadSize, capacity - filled);
                 int readCount = readSize == 0 ? 0 : source.read(destination, filled, readSize);
                 if (readCount > readSize) {
                     throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
                 }
                 if (readCount > 0) {
                     filled += readCount;
-                } else if (readCount < 0 || readSize == fullReadSize) {
-                    break;
+                } else if (readCount < 0 || readSize == maxReadSize) {
+                    break; // end of the stream
                 } else {
-                    capacity = grownCapacity(capacity, length, (long) filled + fullReadSize);
+                    // the destination is full, or has less room than one frame of the stream
+                    capacity = grownCapacity(capacity, length, (long) filled + maxReadSize);
                     destination = copyOf.apply(destination, capacity);
                 }
             }
@@ -456,7 +458,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     private int grownCapacity(int capacity, long length, long needed) throws IOException {
         long next = Math.min(Math.min(length, Math.max(2L * capacity, needed)), MAX_STREAM_VALUE_LENGTH);
         if (next < needed) {
-            throw new IOException("The stream is longer than " + MAX_STREAM_VALUE_LENGTH);
+            throw new IOException("Cannot read more than " + MAX_STREAM_VALUE_LENGTH + " from the stream");
         }
         return (int) next;
     }
