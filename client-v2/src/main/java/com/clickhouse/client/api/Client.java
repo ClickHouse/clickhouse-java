@@ -89,6 +89,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -2008,13 +2009,6 @@ public class Client implements AutoCloseable {
         }
         final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
 
-        applyFormatSpecificSettings(requestSettings);
-        ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
-        // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
-        // the duration reported for a successful operation, so that both outcomes measure the same work.
-        final long operationStartNanos = System.nanoTime();
-        clientStats.start(ClientMetrics.OP_DURATION);
-
         if (queryParams != null) {
             // Format parameter values here so the transport layer receives ready-to-send text:
             // Array/Map values are quoted the way the server's param_<name> parser expects
@@ -2027,6 +2021,58 @@ public class Client implements AutoCloseable {
             requestSettings.setOption(HttpAPIClientHelper.KEY_STATEMENT_PARAMS, formattedParams);
         }
 
+        return queryInternal(sqlQuery, requestSettings,
+                endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
+                null);
+    }
+
+    /**
+     * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
+     * Use this when the SQL request body is large (for example a batched {@code INSERT ... VALUES} statement) to avoid
+     * building the full SQL text as one {@link String} in memory.
+     *
+     * @param sqlWriter writer that emits the UTF-8 SQL request body
+     * @param settings  query operation settings (optional)
+     * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
+     */
+    public CompletableFuture<QueryResponse> queryStream(DataStreamWriter sqlWriter, QuerySettings settings) {
+        return queryStream(null, sqlWriter, settings);
+    }
+
+    /**
+     * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
+     *
+     * @param queryDescription optional short SQL template or description for diagnostics and spans
+     * @param sqlWriter        writer that emits the UTF-8 SQL request body
+     * @param settings         query operation settings (optional)
+     * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
+     */
+    public CompletableFuture<QueryResponse> queryStream(String queryDescription, DataStreamWriter sqlWriter, QuerySettings settings) {
+        Objects.requireNonNull(sqlWriter, "sqlWriter cannot be null");
+        if (settings == null) {
+            settings = new QuerySettings();
+        }
+        final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
+
+        return queryInternal(queryDescription, requestSettings,
+                endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
+                    sqlWriter.onOutput(out);
+                    out.close();
+                }),
+                sqlWriter);
+    }
+
+    private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
+                                                           QuerySettings requestSettings,
+                                                           Function<Endpoint, TransportRequest> requestFactory,
+                                                           DataStreamWriter retryCallback) {
+        applyFormatSpecificSettings(requestSettings);
+        ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
+        // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
+        // the duration reported for a successful operation, so that both outcomes measure the same work.
+        final long operationStartNanos = System.nanoTime();
+        clientStats.start(ClientMetrics.OP_DURATION);
+
         if (requestSettings.getQueryId() == null && queryIdGenerator != null) {
             requestSettings.setQueryId(queryIdGenerator.get());
         }
@@ -2035,7 +2081,7 @@ public class Client implements AutoCloseable {
         final int maxAttempts = Math.max(maxRetries, endpoints.size() - 1);
         // Started on the calling thread so that the span joins the caller's ambient trace even when
         // the operation itself runs on the shared operation executor.
-        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, sqlQuery, endpoints.get(0)));
+        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, sqlForSpan, endpoints.get(0)));
         Supplier<QueryResponse> responseSupplier = () -> {
                 long startTime = System.nanoTime();
                 // Selecting some node
@@ -2045,7 +2091,7 @@ public class Client implements AutoCloseable {
                 try {
                     for (int i = 0; i <= maxAttempts; i++) {
                         failIfCancelled(queryId, i, lastException);
-                        TransportRequest request = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(), sqlQuery);
+                        TransportRequest request = requestFactory.apply(selectedEndpoint);
                         registerTransportReq(queryId, request);
                         TransportResponse transportResp = null;
                         try {
@@ -2074,6 +2120,14 @@ public class Client implements AutoCloseable {
                                 }
                             } else {
                                 throw lastException;
+                            }
+                        }
+
+                        if (retryCallback != null && i < maxAttempts) {
+                            try {
+                                retryCallback.onRetry();
+                            } catch (IOException ioe) {
+                                throw new ClientException("Failed to reset stream before next attempt", ioe);
                             }
                         }
                     }
