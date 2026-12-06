@@ -490,6 +490,29 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = {"integration"})
+    public void testGetJavaTimeFromNestedArrayResultSet() throws SQLException {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 1, [[toDate32('2020-01-02')], "
+                     + "[toDate32('2020-01-03')]] AS dates, 2::Int32")) {
+            assertTrue(rs.next());
+            assertEquals(rs.getInt(1), 1);
+            assertEquals(rs.getInt(3), 2);
+            Array dates = rs.getArray("dates");
+            Assert.expectThrows(SQLException.class, () -> dates.getResultSet(-1, 1));
+            Assert.expectThrows(SQLException.class, () -> dates.getResultSet(0, -1));
+            Assert.expectThrows(SQLException.class, () -> dates.getResultSet(1L << 32, 1));
+
+            try (ResultSet outer = dates.getResultSet(1, 1)) {
+                assertTrue(outer.next());
+                try (ResultSet inner = outer.getArray(2).getResultSet()) {
+                    assertTrue(inner.next());
+                    assertEquals(inner.getObject(2, LocalDate.class), LocalDate.of(2020, 1, 3));
+                }
+            }
+        }
+    }
+
     @Test(groups = {"integration"}, dataProvider = "multiDimensionalArrays")
     public void testMultiDimensionalArrayElementType(String elementTypeFlag, String sql, String[] elementTypeNames,
                                                      int leafType, String leafValue) throws Exception {
