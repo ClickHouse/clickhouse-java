@@ -653,43 +653,41 @@ public class SerializerUtils {
 
         //Serialize the value to the stream based on the type
         switch (column.getDataType()) {
-            // For integer types, the conversion checks the range of the column type,
-            // so the value is written with a writer that does not check it again.
             case Int8:
-                BinaryStreamUtils.writeInt8(stream, (byte) convertToLong(value, column));
+                BinaryStreamUtils.writeInt8(stream, convertToInteger(value));
                 break;
             case Int16:
-                BinaryStreamUtils.writeInt16(stream, (short) convertToLong(value, column));
+                BinaryStreamUtils.writeInt16(stream, convertToInteger(value));
                 break;
             case Int32:
-                BinaryStreamUtils.writeInt32(stream, (int) convertToLong(value, column));
+                BinaryStreamUtils.writeInt32(stream, convertToInteger(value));
                 break;
             case Int64:
-                BinaryStreamUtils.writeInt64(stream, convertToLong(value, column));
+                BinaryStreamUtils.writeInt64(stream, convertToLong(value));
                 break;
             case Int128:
-                BinaryStreamUtils.writeInt128(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeInt128(stream, NumberConverter.toBigInteger(value));
                 break;
             case Int256:
-                BinaryStreamUtils.writeInt256(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeInt256(stream, NumberConverter.toBigInteger(value));
                 break;
             case UInt8:
-                BinaryStreamUtils.writeInt8(stream, (byte) convertToLong(value, column));
+                BinaryStreamUtils.writeUnsignedInt8(stream, convertToInteger(value));
                 break;
             case UInt16:
-                BinaryStreamUtils.writeInt16(stream, (short) convertToLong(value, column));
+                BinaryStreamUtils.writeUnsignedInt16(stream, convertToInteger(value));
                 break;
             case UInt32:
-                BinaryStreamUtils.writeInt32(stream, (int) convertToLong(value, column));
+                BinaryStreamUtils.writeUnsignedInt32(stream, convertToLong(value));
                 break;
             case UInt64:
-                BinaryStreamUtils.writeInt64(stream, convertToBigInteger(value, column).longValue());
+                BinaryStreamUtils.writeUnsignedInt64(stream, NumberConverter.toBigInteger(value));
                 break;
             case UInt128:
-                BinaryStreamUtils.writeInt128(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeUnsignedInt128(stream, NumberConverter.toBigInteger(value));
                 break;
             case UInt256:
-                BinaryStreamUtils.writeInt256(stream, convertToBigInteger(value, column));
+                BinaryStreamUtils.writeUnsignedInt256(stream, NumberConverter.toBigInteger(value));
                 break;
             case BFloat16:
                 BinaryStreamUtils.writeBFloat16(stream, (float) value);
@@ -1081,119 +1079,6 @@ public class SerializerUtils {
         } else {
             throw new IllegalArgumentException("Cannot convert " + value + " to Long");
         }
-    }
-
-    /**
-     * Converts a value for an integer column of at most 64 bits ({@code Int8} to {@code Int64}, {@code UInt8} to
-     * {@code UInt32}) to the column type.
-     *
-     * @throws IllegalArgumentException if the value cannot be converted or does not fit the column type
-     */
-    private static long convertToLong(Object value, ClickHouseColumn column) {
-        long v;
-        if (value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte) {
-            v = ((Number) value).longValue();
-        } else if ((value instanceof Double || value instanceof Float)
-                && ((Number) value).doubleValue() >= -0x1p63 && ((Number) value).doubleValue() < 0x1p63) {
-            v = (long) ((Number) value).doubleValue();
-        } else if (value instanceof String) {
-            v = Long.parseLong((String) value);
-        } else {
-            return convertToBigInteger(value, column).longValue();
-        }
-        int bitLength = Long.SIZE - Long.numberOfLeadingZeros(v < 0 ? ~v : v);
-        if (!fitsIntegerType(Long.signum(v), bitLength, column.getDataType())) {
-            throw integerOutOfRange(value, column.getDataType());
-        }
-        return v;
-    }
-
-    /**
-     * Converts a value for an integer column to the column type.
-     *
-     * @throws IllegalArgumentException if the value cannot be converted or does not fit the column type
-     */
-    private static BigInteger convertToBigInteger(Object value, ClickHouseColumn column) {
-        BigInteger v = convertToBigInteger(value);
-        if (!fitsIntegerType(v.signum(), v.bitLength(), column.getDataType())) {
-            throw integerOutOfRange(value, column.getDataType());
-        }
-        return v;
-    }
-
-    /**
-     * Checks the range of an integer type with N bits: a signed type holds -2^(N-1) to 2^(N-1)-1, so the value
-     * needs fewer than N bits; an unsigned type holds 0 to 2^N-1. The bit length does not include the sign bit,
-     * as in {@link BigInteger#bitLength()}.
-     */
-    private static boolean fitsIntegerType(int signum, int bitLength, ClickHouseDataType type) {
-        int bits = type.getByteLength() * Byte.SIZE;
-        return type.isSigned() ? bitLength < bits : signum >= 0 && bitLength <= bits;
-    }
-
-    private static IllegalArgumentException integerOutOfRange(Object value, ClickHouseDataType type) {
-        int bits = type.getByteLength() * Byte.SIZE;
-        BigInteger min = type.isSigned() ? BigInteger.ONE.shiftLeft(bits - 1).negate() : BigInteger.ZERO;
-        BigInteger max = BigInteger.ONE.shiftLeft(type.isSigned() ? bits - 1 : bits).subtract(BigInteger.ONE);
-        return new IllegalArgumentException("Cannot convert " + value + " to " + type.name()
-                + ": the value is out of range [" + min + ", " + max + "]");
-    }
-
-    /**
-     * Converts a value for an integer column to {@link BigInteger}. A fractional part is dropped, but the
-     * integer part is kept exactly, so a range check of the column type sees the real value.
-     */
-    private static BigInteger convertToBigInteger(Object value) {
-        if (value instanceof BigInteger) {
-            return (BigInteger) value;
-        } else if (value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte) {
-            return BigInteger.valueOf(((Number) value).longValue());
-        } else if (value instanceof Double || value instanceof Float) {
-            double d = ((Number) value).doubleValue();
-            if (d >= -0x1p63 && d < 0x1p63) {
-                return BigInteger.valueOf((long) d);
-            } else if (Double.isNaN(d) || Double.isInfinite(d)) {
-                throw new IllegalArgumentException("Cannot convert " + value + " to BigInteger");
-            }
-            return new BigDecimal(d).toBigInteger();
-        } else if (value instanceof BigDecimal) {
-            return toIntegerPart((BigDecimal) value);
-        } else if (value instanceof Number) {
-            // In the long range, longValue() is exact for an integer and drops the fraction of another number.
-            // Out of it, only the text keeps all digits, for example of UnsignedLong or a BigDecimal-based number.
-            Number number = (Number) value;
-            double d = number.doubleValue();
-            if (d > -0x1p63 && d < 0x1p63) {
-                return BigInteger.valueOf(number.longValue());
-            }
-            try {
-                return toIntegerPart(new BigDecimal(number.toString()));
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Cannot convert " + value + " to BigInteger", e);
-            }
-        } else {
-            return NumberConverter.toBigInteger(value);
-        }
-    }
-
-    /** 2^256 has 78 decimal digits, so a value with more integer digits fits no integer column. */
-    private static final int MAX_INTEGER_DIGITS = 78;
-
-    /**
-     * Returns the integer part of the value. The number of integer digits is checked first, because
-     * {@link BigDecimal#toBigInteger()} on a short value such as {@code 1E+500000000} or {@code 1E-500000000}
-     * computes a power of ten with hundreds of millions of digits.
-     */
-    private static BigInteger toIntegerPart(BigDecimal value) {
-        long integerDigits = (long) value.precision() - value.scale();
-        if (value.signum() == 0 || integerDigits <= 0) {
-            return BigInteger.ZERO;
-        }
-        if (integerDigits > MAX_INTEGER_DIGITS) {
-            throw new IllegalArgumentException("Cannot convert " + value + " to BigInteger: " + integerDigits
-                    + " integer digits do not fit any integer type");
-        }
-        return value.toBigInteger();
     }
 
     public static String convertToString(Object value) {

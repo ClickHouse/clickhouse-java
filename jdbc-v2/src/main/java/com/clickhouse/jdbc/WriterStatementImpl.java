@@ -7,6 +7,7 @@ import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.ParsedPreparedStatement;
@@ -34,7 +35,9 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
@@ -48,6 +51,11 @@ import org.slf4j.LoggerFactory;
 public class WriterStatementImpl extends PreparedStatementImpl implements PreparedStatement {
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
+
+    private static final Set<ClickHouseDataType> INTEGER_TYPES = EnumSet.of(
+            ClickHouseDataType.Int8, ClickHouseDataType.Int16, ClickHouseDataType.Int32, ClickHouseDataType.Int64,
+            ClickHouseDataType.Int128, ClickHouseDataType.Int256, ClickHouseDataType.UInt8, ClickHouseDataType.UInt16,
+            ClickHouseDataType.UInt32, ClickHouseDataType.UInt64, ClickHouseDataType.UInt128, ClickHouseDataType.UInt256);
 
     private ByteArrayOutputStream out;
     private ClickHouseBinaryFormatWriter writer;
@@ -83,6 +91,23 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         out = new ByteArrayOutputStream();
         writer = new RowBinaryFormatWriter(out, tableSchema, tableSchema.hasDefaults() ?
                 ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary);
+    }
+
+    /**
+     * The writer knows the column types, so it does not cast a value to a very different type: a {@code String}
+     * for an integer column is rejected. Values of a matching type are the responsibility of the application.
+     */
+    private void checkValueType(int parameterIndex, Object value) throws SQLException {
+        List<ClickHouseColumn> columns = tableSchema.getColumns();
+        if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
+            ClickHouseColumn column = columns.get(parameterIndex - 1);
+            if (INTEGER_TYPES.contains(column.getDataType())) {
+                throw new SQLException("Cannot write a String value to column '" + column.getColumnName()
+                        + "' of type " + column.getOriginalTypeName() + " (parameter " + parameterIndex
+                        + "). Bind an integer value, for example with setLong() or setObject() with a BigInteger",
+                        ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+            }
+        }
     }
 
     @Override
@@ -198,6 +223,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setString(parameterIndex, x);
     }
 
@@ -417,6 +443,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, value);
         writer.setString(parameterIndex, value);
     }
 
@@ -435,6 +462,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setValue(parameterIndex, x);
     }
 

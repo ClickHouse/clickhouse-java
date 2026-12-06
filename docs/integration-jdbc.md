@@ -733,7 +733,10 @@ public void insertEventsBatch(Connection conn, List<Event> events) throws SQLExc
 
 **RowBinary streaming insert (beta):** enable `beta.row_binary_for_simple_insert=true` so simple `INSERT INTO t VALUES (?, ?, ?)` statements serialize as RowBinary via [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) instead of SQL text.
 
-With the RowBinary writer, the driver does not send SQL text, so the server does not convert the values. Bind each value with a Java type that matches the column type, for example `setLong` for `Int64`, or `setObject` with a `BigInteger` for `UInt64`, `Int128` and wider types. For an integer column, the writer converts other values to the column type: it accepts a `String` that holds an integer (for example `"18446744073709551615"`), and it drops the fractional part of a `float`, `double` or `BigDecimal`. If a value is out of the range of the column type, the insert fails with `SQLException` (from `addBatch()`, `execute()`, `executeUpdate()` or `executeBatch()`).
+Bind each value with a Java type that matches the column type, for example `setLong` for `Int64`, or `setObject` with a `BigInteger` for `UInt64` and wider types. Casts between very different types are the responsibility of the application. The two insert paths are different here:
+
+- With the RowBinary writer, the driver knows the column types of the table, so it checks each bound value against its column. A `String` for an integer column (`Int8` to `Int256`, `UInt8` to `UInt256`, also in `Nullable`) is rejected: `setString`, `setNString` and `setObject` throw `SQLException`. A `null` value is not rejected.
+- With SQL text, the driver does not know the column types. It sends a `String` as a quoted literal, and the server converts it to the column type. Thus a `String` such as `"18446744073709551615"` is accepted for a `UInt64` column, and a `String` that the server cannot parse fails on the server.
 
 ```java
 public Connection createRowBinaryInsertConnection() throws SQLException {
