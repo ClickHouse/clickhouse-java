@@ -687,6 +687,31 @@ public class BinaryStreamReader {
     }
 
     /**
+     * Returns the stride of a {@code QBit(element_type, dimension[, stride])} column: its third parameter, or the
+     * dimension when the type has no stride. Reads no bytes, so the Native reader can check a QBit column before it
+     * reads the payload of the column.
+     *
+     * @param column     QBit column information
+     * @param columnName name of the result column for the error message (the element of an {@code Array} column has
+     *                   no name of its own)
+     * @return the stride
+     * @throws ClientException when ClickHouse does not allow the stride: it must divide the dimension, and it must be
+     *         a multiple of 8 when it is smaller than the dimension
+     */
+    public static int qbitStride(ClickHouseColumn column, String columnName) {
+        final int dimension = column.getPrecision();
+        final List<String> parameters = column.getParameters();
+        final int stride = parameters.size() > 2 ? Integer.parseInt(parameters.get(2).trim()) : dimension;
+        if (stride <= 0 || dimension % stride != 0 || (stride < dimension && stride % 8 != 0)) {
+            throw new ClientException("Failed to read QBit column '" + columnName
+                    + "' from the Native format: ClickHouse requires a QBit stride that divides the dimension "
+                    + dimension + " and, when it is smaller than the dimension, is a multiple of 8. Got stride "
+                    + stride);
+        }
+        return stride;
+    }
+
+    /**
      * Reads a {@code QBit(element_type, dimension[, stride])} column from the Native format, reversing the
      * server's bit-plane transpose into one vector per row. The element type is {@code Int8}, {@code BFloat16},
      * {@code Float32} or {@code Float64}. Values match the RowBinary path ({@link #readQBit}), so a {@code QBit}
@@ -714,11 +739,10 @@ public class BinaryStreamReader {
 
         final int elementBits = elementType.getByteLength() * 8; // 8, 16, 32 or 64 bit planes per stride group
         final int dimension = column.getPrecision();
-        final List<String> parameters = column.getParameters();
-        final int stride = parameters.size() > 2 ? Integer.parseInt(parameters.get(2).trim()) : dimension;
-        if (stride <= 0 || dimension % stride != 0) {
-            throw new ClientException("QBit stride " + stride + " is not a positive divisor of the dimension "
-                    + dimension + " in column '" + column.getColumnName() + "'");
+        final int stride = qbitStride(column, column.getColumnName());
+        if (nRows == 0) {
+            // No values: read no bytes, and allocate no bit planes (a strided type can have thousands).
+            return new ArrayList<>();
         }
         final int groups = dimension / stride;
         final int bytesPerPlane = (stride + 7) / 8;

@@ -318,6 +318,8 @@ public class NativeFormatReader extends AbstractBinaryFormatReader {
      * column starts with a null map of {@code count} bytes; a null row still has a placeholder vector after it.
      */
     private List<Object> readQBitColumn(ClickHouseColumn column, int count) throws IOException {
+        // Reject a stride that ClickHouse does not allow before the null map and the bit planes are read.
+        BinaryStreamReader.qbitStride(column, column.getColumnName());
         boolean[] nulls = null;
         if (column.isNullable()) {
             nulls = new boolean[count];
@@ -342,22 +344,28 @@ public class NativeFormatReader extends AbstractBinaryFormatReader {
      * {@link BinaryStreamReader#readArray} gives for the same column over RowBinary.
      */
     private List<Object> readQBitArrayColumn(ClickHouseColumn column, int nRows) throws IOException {
+        ClickHouseColumn elementColumn = column.getNestedColumns().get(0);
+        // Reject a stride that ClickHouse does not allow before any byte of the column is read.
+        BinaryStreamReader.qbitStride(elementColumn, column.getColumnName());
+        // Check each offset when it is read: the last offset is the element count of the QBit column that follows,
+        // so an offset that decreases must fail before the elements are read and indexed.
         long[] offsets = new long[nRows];
+        long previous = 0;
         for (int j = 0; j < nRows; j++) {
             offsets[j] = binaryStreamReader.readLongLE();
+            if (offsets[j] < previous) {
+                throw new ClientException("Failed to read column '" + column.getColumnName()
+                        + "': its array offsets decrease at row " + j);
+            }
+            previous = offsets[j];
         }
-        ClickHouseColumn elementColumn = column.getNestedColumns().get(0);
         List<Object> elements = readQBitColumn(elementColumn, nRows == 0 ? 0 : Math.toIntExact(offsets[nRows - 1]));
 
         List<Object> values = new ArrayList<>(nRows);
         int start = 0;
         for (int j = 0; j < nRows; j++) {
-            int end = Math.toIntExact(offsets[j]);
+            int end = (int) offsets[j];
             int len = end - start;
-            if (len < 0) {
-                throw new ClientException("Failed to read column '" + column.getColumnName()
-                        + "': its array offsets decrease at row " + j);
-            }
             BinaryStreamReader.ArrayValue array;
             if (len == 0) {
                 // Reads no bytes; gives the same empty array as the RowBinary read.

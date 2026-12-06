@@ -404,13 +404,25 @@ public class BinaryStreamReaderTests {
         }
     }
 
-    @Test
-    public void testReadQBitNativeRejectsStrideThatDoesNotDivideDimension() {
-        ClickHouseColumn column = ClickHouseColumn.of("vec", "QBit(Float32, 12, 8)");
+    // Strides that the server does not allow: one that does not divide the dimension, and ones that are smaller
+    // than the dimension and not a multiple of 8.
+    @DataProvider(name = "qbitStridesNotAllowed")
+    public static Object[][] qbitStridesNotAllowed() {
+        return new Object[][] {
+                {"QBit(Float32, 12, 8)"},
+                {"QBit(Float32, 4, 2)"},
+                {"QBit(Int8, 16, 4)"},
+                {"QBit(Float64, 24, 12)"},
+        };
+    }
+
+    @Test(dataProvider = "qbitStridesNotAllowed")
+    public void testReadQBitNativeRejectsStrideThatServerDoesNotAllow(String columnType) {
+        ClickHouseColumn column = ClickHouseColumn.of("vec", columnType);
+        // The stream has enough zero bytes for every plane, so only the stride check can fail the read.
         ClientException ex = Assert.expectThrows(ClientException.class,
-                () -> qbitReader(new byte[0]).readQBitNative(column, 1));
-        Assert.assertTrue(ex.getMessage().contains("stride"),
-                "Expected a stride rejection message, got: " + ex.getMessage());
+                () -> qbitReader(new byte[4096]).readQBitNative(column, 1));
+        Assert.assertTrue(ex.getMessage().contains("stride"), columnType + ": " + ex.getMessage());
     }
 
     @Test

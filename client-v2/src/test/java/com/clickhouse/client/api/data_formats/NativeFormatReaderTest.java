@@ -294,12 +294,18 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
     }
 
     // QBit shapes the Native reader cannot decode: inside a Tuple, Map or multi-level Array, in LowCardinality,
-    // or with an element type other than Int8, BFloat16, Float32 and Float64. Each must be rejected up front
-    // instead of misreading the block.
+    // with an element type other than Int8, BFloat16, Float32 and Float64, or with a stride that ClickHouse does
+    // not allow (it must divide the dimension, and be a multiple of 8 when it is smaller than the dimension). Each
+    // must be rejected up front instead of misreading the block.
     @DataProvider(name = "undecodableQBitTypes")
     public static Object[][] undecodableQBitTypes() {
         return new Object[][] {
                 {"m", "Map(String, QBit(Float32, 3))"},
+                {"vec", "QBit(Float32, 4, 2)"},
+                {"vec", "QBit(Float32, 8, 16)"},
+                {"vec", "Nullable(QBit(Float32, 12, 4))"},
+                {"a", "Array(QBit(Int8, 16, 4))"},
+                {"a", "Array(Nullable(QBit(Float32, 12, 4)))"},
                 {"t", "Tuple(Int32, QBit(Float32, 3))"},
                 {"a", "Array(Array(QBit(Float32, 3)))"},
                 {"vec", "LowCardinality(QBit(Float32, 3))"},
@@ -314,8 +320,25 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
         // any payload.
         byte[] block = nativeBlockHeader(colName, colType);
         ClientException ex = Assert.expectThrows(ClientException.class, () -> nativeReader(block));
-        Assert.assertTrue(ex.getMessage().contains("QBit") && ex.getMessage().contains("Native"),
-                colType + ": " + ex.getMessage());
+        Assert.assertTrue(ex.getMessage().contains("QBit") && ex.getMessage().contains("Native")
+                        && ex.getMessage().contains("'" + colName + "'"), colType + ": " + ex.getMessage());
+    }
+
+    @Test
+    public void testRejectsDecreasingQBitArrayOffsets() throws IOException {
+        // Two rows of Array(QBit(Int8, 3)) with the offsets 2 and 1, and no element bytes after them. The offsets must
+        // be rejected before the elements are read: a read of the elements would end the stream first.
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(out, 1); // one column
+        BinaryStreamUtils.writeVarInt(out, 2); // two rows
+        BinaryStreamUtils.writeString(out, "vec");
+        BinaryStreamUtils.writeString(out, "Array(QBit(Int8, 3))");
+        out.write(new byte[] {2, 0, 0, 0, 0, 0, 0, 0}); // UInt64 offset of row 0
+        out.write(new byte[] {1, 0, 0, 0, 0, 0, 0, 0}); // UInt64 offset of row 1
+        byte[] block = out.toByteArray();
+
+        ClientException ex = Assert.expectThrows(ClientException.class, () -> nativeReader(block));
+        Assert.assertTrue(ex.getMessage().contains("'vec'") && ex.getMessage().contains("row 1"), ex.getMessage());
     }
 
     private static NativeFormatReader nativeReader(byte[] block) {
