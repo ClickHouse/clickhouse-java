@@ -1081,10 +1081,10 @@ The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in s
 |-----------|------------|
 | `ClickHouseBinaryFormatReader` (`RowBinary` formats, `Native`), `queryAll()` and `queryRecords()` | Not available |
 | `JSONEachRowFormatReader` with the `JSONEachRow` format | Not available |
-| `JSONEachRowFormatReader` with the `JSONEachRowWithProgress` format | Not supported. The reader returns each line as a row, also the lines that are not rows (for example `progress` and `totals`), and takes the schema from the first line. |
+| `JSONEachRowFormatReader` with the `JSONEachRowWithProgress` format | Not supported. The reader returns each line as a row, also the lines that are not rows (for example `progress`, and from ClickHouse 25.1 `totals`), and takes the schema from the first line. |
 | `QueryResponse#getInputStream()` with `JSON`, `JSONCompact`, `JSONEachRowWithProgress` (ClickHouse 25.1+), `TabSeparated*` or `CSV*` | Available. The application parses the stream. |
 
-Set the format with `QuerySettings#setFormat()`. ClickHouse 26.8+ uses the format request header instead of a `FORMAT` clause in the SQL (see [Query API](#query-api)).
+Set the format with `QuerySettings#setFormat()`. On ClickHouse 26.8+, a `FORMAT` clause in the SQL has no effect when the client sends a format request header (see [Query API](#query-api)).
 
 This example reads the `totals` field of a `JSON` response with Jackson (the application adds the `jackson-databind` dependency):
 
@@ -1099,9 +1099,9 @@ try (QueryResponse response = client.query(sql, settings).get()) {
 }
 ```
 
-A `JSON` response is one JSON document, so this example keeps all rows in memory. To stream a large result from ClickHouse 25.1+, use `JSONEachRowWithProgress` and parse each line in the application: the server writes one JSON object on each line, and the `{"totals": {...}}` line comes after the `{"row": {...}}` lines.
+`readTree()` keeps the whole response in memory. To stream a large result, parse the stream line by line in the application. In `TabSeparated*` and `CSV*`, the totals row comes after an empty line. In `JSONEachRowWithProgress` (ClickHouse 25.1+), the `{"totals": {...}}` line comes after the `{"row": {...}}` lines.
 
-To read the totals with each reader, replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The result then has the totals in a usual row, the grand total row. With the default settings, the value of `grouping(...)` is not `0` in it:
+To read the totals with each reader, replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The result then has the totals in a usual row, the grand total row. Its key columns have the default value of their type (for example `0`), which can also be a real key value. Select `grouping(...)` to find the row: with the default settings, its value is `0` in the group rows and not `0` in the grand total row.
 
 ```sql
 SELECT greater, sum(number) AS s, grouping(greater) AS is_total
