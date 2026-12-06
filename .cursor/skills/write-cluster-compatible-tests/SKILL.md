@@ -45,7 +45,7 @@ waitForTableOnAllReplicas(client, table); // import static com.clickhouse.client
 client.execute("INSERT INTO " + table + " VALUES (1, 'a')").get();
 ```
 
-The table must be in the client's default database, with the default (replicated) engine, and not `ON CLUSTER`. Pass its name as in `CREATE TABLE`, without the database. Otherwise the wait fails the test after about 10 s.
+The table must be in the client's default database, with a replicated engine (the default engine, or an explicit `Replicated*MergeTree`), and not `ON CLUSTER`. Pass the bare table name, without the database and without double quotes (one pair of backquotes is accepted). Otherwise the wait fails the test after about 10 s.
 
 ## Users, Roles, Profiles, and Grants
 

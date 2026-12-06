@@ -14,9 +14,9 @@ public final class ClusterTestUtils {
      * Waits until each replica of the test cluster has started {@code table} in the default database of
      * {@code client}: a replica is read-only until it has started the table. Call it after {@code CREATE TABLE}
      * and before the first insert. Does nothing when the tests do not run on a cluster. In cluster mode, the test
-     * fails after about 10 s if the table does not show in {@code system.replicas} of each replica.
+     * fails after about 10 s if a replica does not show the table as started in {@code system.replicas}.
      *
-     * @param client client that created the table in its default database, with the default (replicated) engine
+     * @param client client that created the table in its default database, with a replicated engine
      * @param table  table name as in {@code CREATE TABLE}, without the database; one pair of surrounding
      *               backquotes is removed
      */
