@@ -821,6 +821,19 @@ try (Connection conn = dataSource.getConnection(...);
 }
 ```
 
+### Queries with `WITH TOTALS` {#with-totals}
+
+A `ResultSet` does not have the totals row of a `GROUP BY ... WITH TOTALS` query. A `ResultSet` reads only a binary format (`RowBinaryWithNamesAndTypes` by default) or `JSONEachRow` (`format=JSONEachRow` with `jdbc_json_parser_factory`), and the server does not write the totals row in these formats. The `ResultSet` has only the group rows, the driver does not raise an error, and `getMoreResults()` returns `false`.
+
+A `FORMAT` clause in the SQL does not give the totals row. ClickHouse 26.8+ uses the format of the driver instead of the clause. The clause sets the format of the response only on older servers, or with `format=` (empty). Then a format that a `ResultSet` cannot read (for example `JSON` or `TabSeparated`) makes `executeQuery()` fail with an `SQLException`.
+
+To get the totals:
+
+- Replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The result then has the totals in a usual row of the `ResultSet`, the grand total row. Its key columns have the default value of their type (for example `0`), so select `grouping(...)` to find the row: with the default settings, its value is `0` in the group rows and not `0` in the grand total row.
+- Or get the client with `conn.unwrap(ConnectionImpl.class).getClient()` and read the response in a format that has the totals row.
+
+[Reading Totals](/integrations/language-clients/java/client#reading-totals) has an example of each, and the differences between the grand total row and the totals row (`ORDER BY`, `LIMIT`, `HAVING`).
+
 ## Insert {#insert}
 
 ```java showLineNumbers
