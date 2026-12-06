@@ -722,7 +722,7 @@ Avoid using this option until absolutely needed. This setting puts pressure on i
 - **Complex types** (`Array`, `Tuple`, `Map`, `Nested`, `Variant`, `Dynamic`, geometry) require `getObject()`/`getArray()`, not primitive getters.
 - **Scrollable/updatable result sets are unsupported** — forward-only, read-only.
 - **No server-side cursors** — the server streams the full result set.
-- **Some frameworks materialize all rows** even though the driver streams — watch memory.
+- **Some frameworks materialize all rows** even though the driver streams — watch memory and see [JVM Memory and Garbage Collection Strategies](https://clickhouse.com/docs/integrations/language-clients/java/client#gc-strategies) for GC selection and heap tuning.
 
 </common-pitfalls>
 
@@ -1170,4 +1170,5 @@ For a complete sample demonstrating JDBC driver setup and telemetry in a Spring 
 - [authentication.md](authentication.md) — full authentication and TLS reference
 - [features.md](features.md) — compatibility contract
 - [JDBC Type Mapping](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#jdbc-type-mapping) — JDBC type mapping reference
+- [JVM Memory and Garbage Collection Strategies](https://clickhouse.com/docs/integrations/language-clients/java/client#gc-strategies) — GC selection, heap sizing, and allocation tuning
 - [integration-testing.md](integration-testing.md) — integration testing recommendations and practices
