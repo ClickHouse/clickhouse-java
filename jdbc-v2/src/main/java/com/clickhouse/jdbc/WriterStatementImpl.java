@@ -101,12 +101,31 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         List<ClickHouseColumn> columns = tableSchema.getColumns();
         if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
             ClickHouseColumn column = columns.get(parameterIndex - 1);
-            if (INTEGER_TYPES.contains(column.getDataType())) {
+            // A SimpleAggregateFunction value is written with the type of its argument.
+            ClickHouseDataType type = column.getDataType() == ClickHouseDataType.SimpleAggregateFunction
+                    ? column.getNestedColumns().get(0).getDataType() : column.getDataType();
+            if (INTEGER_TYPES.contains(type)) {
                 throw new SQLException("Cannot write a String value to column '" + column.getColumnName()
                         + "' of type " + column.getOriginalTypeName() + " (parameter " + parameterIndex
-                        + "). Bind an integer value, for example with setLong() or setObject() with a BigInteger",
+                        + "). Bind a value of the column type, for example with " + integerSetter(type),
                         ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
             }
+        }
+    }
+
+    private String integerSetter(ClickHouseDataType type) {
+        switch (type) {
+            case Int8:
+            case Int16:
+            case Int32:
+            case UInt8:
+            case UInt16:
+                return "setInt()";
+            case Int64:
+            case UInt32:
+                return "setLong()";
+            default:
+                return "setObject() with a BigInteger";
         }
     }
 

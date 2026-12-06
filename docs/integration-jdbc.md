@@ -733,10 +733,10 @@ public void insertEventsBatch(Connection conn, List<Event> events) throws SQLExc
 
 **RowBinary streaming insert (beta):** enable `beta.row_binary_for_simple_insert=true` so simple `INSERT INTO t VALUES (?, ?, ?)` statements serialize as RowBinary via [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) instead of SQL text.
 
-Bind each value with a Java type that matches the column type, for example `setLong` for `Int64`, or `setObject` with a `BigInteger` for `UInt64` and wider types. Casts between very different types are the responsibility of the application. The two insert paths are different here:
+Bind each value with a Java type that holds all values of the column type, for example `setInt` for `Int32`, `setLong` for `Int64` and `UInt32`, or `setObject` with a `BigInteger` for `UInt64` and wider types. Casts between very different types are the responsibility of the application. The two insert paths are different here:
 
-- With the RowBinary writer, the driver knows the column types of the table, so it checks each bound value against its column. A `String` for an integer column (`Int8` to `Int256`, `UInt8` to `UInt256`, also in `Nullable`) is rejected: `setString`, `setNString` and `setObject` throw `SQLException`. A `null` value is not rejected.
-- With SQL text, the driver does not know the column types. It sends a `String` as a quoted literal, and the server converts it to the column type. Thus a `String` such as `"18446744073709551615"` is accepted for a `UInt64` column, and a `String` that the server cannot parse fails on the server.
+- With the RowBinary writer, the driver knows the column types of the table. It does not convert a `String` to an integer column (`Int8` to `Int256`, `UInt8` to `UInt256`, also in `Nullable`, `LowCardinality` and `SimpleAggregateFunction`): `setString`, `setNString` and `setObject(int, Object)` with a non-`null` `String` throw `SQLException`. This check is only for the value of the column itself, not for the elements of an `Array`, `Tuple` or `Map`. The writer does not check the range of a number: a value that is out of the range of the column type is not rejected.
+- With SQL text, the driver does not know the column types. It sends a `String` as a quoted literal, and the server converts it to the column type with its own rules. Thus a `String` such as `"18446744073709551615"` is accepted for a `UInt64` column, a number that is out of the range of the column type is wrapped (`"300"` for a `UInt8` column is stored as `44`), and a `String` that the server cannot parse fails on the server.
 
 ```java
 public Connection createRowBinaryInsertConnection() throws SQLException {

@@ -431,46 +431,62 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "integerColumnTypes")
     public static Object[][] integerColumnTypes() {
+        String bigInteger = "setObject() with a BigInteger";
         return new Object[][] {
-                {"Int8"}, {"UInt8"}, {"Int16"}, {"UInt16"}, {"Int32"}, {"UInt32"}, {"Int64"}, {"UInt64"},
-                {"Int128"}, {"UInt128"}, {"Int256"}, {"UInt256"}, {"Nullable(UInt64)"},
+                {"Int8", "setInt()"}, {"UInt8", "setInt()"}, {"Int16", "setInt()"}, {"UInt16", "setInt()"},
+                {"Int32", "setInt()"}, {"UInt32", "setLong()"}, {"Int64", "setLong()"}, {"UInt64", bigInteger},
+                {"Int128", bigInteger}, {"UInt128", bigInteger}, {"Int256", bigInteger}, {"UInt256", bigInteger},
+                {"Nullable(UInt64)", bigInteger},
+                {"LowCardinality(Int32)", "setInt()"},
+                {"SimpleAggregateFunction(max, Nullable(Int64))", "setLong()"},
         };
     }
 
     @Test(groups = {"integration"}, dataProvider = "integerColumnTypes")
-    public void testWriterRejectsStringForIntegerColumn(String type) throws Exception {
+    public void testWriterRejectsStringForIntegerColumn(String type, String setter) throws Exception {
         String table = "writer_stmt_int_string_" + UUID.randomUUID().toString().replace('-', '_');
-        runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+        Properties createProperties = new Properties();
+        createProperties.setProperty(DriverProperties.serverSetting("allow_suspicious_low_cardinality_types"), "1");
+        runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id", createProperties);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        try (Connection connection = getJdbcConnection(properties);
-             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
-            Assert.assertTrue(stmt instanceof WriterStatementImpl);
-            stmt.setInt(1, 1);
-            stmt.setInt(2, 5);
-            List<Assert.ThrowingRunnable> stringSetters = Arrays.asList(
-                    () -> stmt.setString(2, "18"),
-                    () -> stmt.setNString(2, "18"),
-                    () -> stmt.setObject(2, "18"));
-            for (Assert.ThrowingRunnable setter : stringSetters) {
-                SQLException thrown = Assert.expectThrows(SQLException.class, setter);
-                Assert.assertEquals(thrown.getSQLState(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
-                Assert.assertTrue(thrown.getMessage().startsWith(
-                        "Cannot write a String value to column 'v' of type " + type + " (parameter 2)"),
-                        thrown.getMessage());
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                Assert.assertTrue(stmt instanceof WriterStatementImpl);
+                for (int id = 1; id <= 2; id++) {
+                    stmt.setInt(1, id);
+                    stmt.setInt(2, id + 4);
+                    List<Assert.ThrowingRunnable> stringSetters = Arrays.asList(
+                            () -> stmt.setString(2, "18"),
+                            () -> stmt.setNString(2, "18"),
+                            () -> stmt.setObject(2, "18"));
+                    for (Assert.ThrowingRunnable stringSetter : stringSetters) {
+                        SQLException thrown = Assert.expectThrows(SQLException.class, stringSetter);
+                        Assert.assertEquals(thrown.getSQLState(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+                        Assert.assertEquals(thrown.getMessage(), "Cannot write a String value to column 'v' of type "
+                                + type + " (parameter 2). Bind a value of the column type, for example with " + setter);
+                    }
+                    stmt.setInt(3, 7);
+                    stmt.addBatch();
+                }
+                stmt.executeBatch();
             }
-            stmt.setInt(3, 7);
-            stmt.execute();
-        }
 
-        try (Connection connection = getJdbcConnection();
-             Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT toString(v), tail FROM " + table + " ORDER BY id")) {
-            Assert.assertTrue(rs.next());
-            Assert.assertEquals(rs.getString(1), "5");
-            Assert.assertEquals(rs.getInt(2), 7);
-            Assert.assertFalse(rs.next());
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT toString(v), tail FROM " + table + " ORDER BY id")) {
+                for (String expected : new String[] {"5", "6"}) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getString(1), expected);
+                    Assert.assertEquals(rs.getInt(2), 7);
+                }
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
         }
     }
 
@@ -481,34 +497,39 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        try (Connection connection = getJdbcConnection(properties);
-             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
-            Assert.assertTrue(stmt instanceof WriterStatementImpl);
-            stmt.setInt(1, 1);
-            stmt.setString(2, null);
-            stmt.setString(3, "18");
-            stmt.setInt(4, 7);
-            stmt.addBatch();
-            stmt.setInt(1, 2);
-            stmt.setObject(2, new BigInteger("18446744073709551615"));
-            stmt.setObject(3, "19");
-            stmt.setInt(4, 8);
-            stmt.addBatch();
-            stmt.executeBatch();
-        }
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
+                Assert.assertTrue(stmt instanceof WriterStatementImpl);
+                stmt.setInt(1, 1);
+                stmt.setString(2, null);
+                stmt.setString(3, "18");
+                stmt.setInt(4, 7);
+                stmt.addBatch();
+                stmt.setInt(1, 2);
+                stmt.setObject(2, new BigInteger("18446744073709551615"));
+                stmt.setObject(3, "19");
+                stmt.setInt(4, 8);
+                stmt.addBatch();
+                stmt.executeBatch();
+            }
 
-        try (Connection connection = getJdbcConnection();
-             Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT toString(v), s, tail FROM " + table + " ORDER BY id")) {
-            Assert.assertTrue(rs.next());
-            Assert.assertNull(rs.getString(1));
-            Assert.assertEquals(rs.getString(2), "18");
-            Assert.assertEquals(rs.getInt(3), 7);
-            Assert.assertTrue(rs.next());
-            Assert.assertEquals(rs.getString(1), "18446744073709551615");
-            Assert.assertEquals(rs.getString(2), "19");
-            Assert.assertEquals(rs.getInt(3), 8);
-            Assert.assertFalse(rs.next());
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT toString(v), s, tail FROM " + table + " ORDER BY id")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertNull(rs.getString(1));
+                Assert.assertEquals(rs.getString(2), "18");
+                Assert.assertEquals(rs.getInt(3), 7);
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "18446744073709551615");
+                Assert.assertEquals(rs.getString(2), "19");
+                Assert.assertEquals(rs.getInt(3), 8);
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
         }
     }
 
@@ -517,22 +538,28 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_int_string_sql_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("CREATE TABLE " + table + " (id Int32, v UInt64, tail Int32) ORDER BY id");
 
-        try (Connection connection = getJdbcConnection();
-             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
-            Assert.assertFalse(stmt instanceof WriterStatementImpl);
-            stmt.setInt(1, 1);
-            stmt.setString(2, "18446744073709551615");
-            stmt.setInt(3, 7);
-            stmt.execute();
-        }
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                Assert.assertFalse(stmt instanceof WriterStatementImpl);
+                stmt.setInt(1, 1);
+                stmt.setString(2, "18446744073709551615");
+                stmt.setInt(3, 7);
+                stmt.execute();
+            }
 
-        try (Connection connection = getJdbcConnection();
-             Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT toString(v), tail FROM " + table + " ORDER BY id")) {
-            Assert.assertTrue(rs.next());
-            Assert.assertEquals(rs.getString(1), "18446744073709551615");
-            Assert.assertEquals(rs.getInt(2), 7);
-            Assert.assertFalse(rs.next());
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT toString(v), tail FROM " + table + " ORDER BY id")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "18446744073709551615");
+                Assert.assertEquals(rs.getInt(2), 7);
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
         }
     }
 
