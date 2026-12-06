@@ -29,7 +29,9 @@ import java.util.Map;
 /**
  * Class designed to convert different data types to Java objects.
  * First use-case is to convert ClickHouse data types to String representation.
- * Note: class is not thread-safe to avoid extra object creation.
+ * Note: this class is thread-safe. It keeps no conversion state in fields: each array conversion uses
+ * a new writer, so one instance (for example, {@link #INSTANCE}) can be used by many threads at the same time.
+ * A subclass that is shared in the same way must not keep per-call state in fields.
  */
 public class DataTypeConverter {
 
@@ -42,10 +44,6 @@ public class DataTypeConverter {
     private static final String NULL_SCALAR_PARAM = "\\N";
 
     public static final DataTypeConverter INSTANCE = new DataTypeConverter();
-
-    private final ListAsStringWriter listAsStringWriter = new ListAsStringWriter();
-
-    private final ArrayAsStringWriter arrayAsStringWriter = new ArrayAsStringWriter();
 
     public String convertToString(Object value, ClickHouseColumn column) {
         if (value == null) {
@@ -106,23 +104,23 @@ public class DataTypeConverter {
     }
 
     public String stringToString(Object bytesOrString, ClickHouseColumn column) {
-        StringBuilder sb = new StringBuilder();
-        if (column.isArray()) {
-            sb.append(QUOTE);
-        }
-        if (bytesOrString instanceof StringValue) {
-            sb.append(((StringValue) bytesOrString).asString());
+        boolean quoted = column.isArray();
+        String str;
+        if (bytesOrString instanceof String) {
+            str = (String) bytesOrString;
+        } else if (bytesOrString instanceof StringValue) {
+            str = ((StringValue) bytesOrString).asString();
         } else if (bytesOrString instanceof CharSequence) {
-            sb.append(((CharSequence) bytesOrString));
+            str = bytesOrString.toString();
         } else if (bytesOrString instanceof byte[]) {
-            sb.append(new String((byte[]) bytesOrString));
+            str = new String((byte[]) bytesOrString);
         } else {
-            sb.append(bytesOrString);
+            str = String.valueOf(bytesOrString);
         }
-        if (column.isArray()) {
-            sb.append(QUOTE);
+        if (quoted) {
+            return new StringBuilder(str.length() + 2).append(QUOTE).append(str).append(QUOTE).toString();
         }
-        return sb.toString();
+        return str;
     }
 
     public static ZoneId UTC_ZONE_ID = ZoneId.of("UTC");
@@ -234,11 +232,11 @@ public class DataTypeConverter {
 
     public String arrayToString(Object value, ClickHouseColumn column) {
         if (value instanceof BinaryStreamReader.ArrayValue) {
-            return listAsStringWriter.convertAndReset(((BinaryStreamReader.ArrayValue) value).asList(), new StringBuilder(), column);
+            return new ListAsStringWriter(column).convert(((BinaryStreamReader.ArrayValue) value).asList(), new StringBuilder());
         } else if (value.getClass().isArray()) {
-            return arrayAsStringWriter.convertAndReset(value, new StringBuilder(), column);
+            return new ArrayAsStringWriter(column).convert(value, new StringBuilder());
         } else if (value instanceof List<?>) {
-            return listAsStringWriter.convertAndReset((List<?>) value, new StringBuilder(), column);
+            return new ListAsStringWriter(column).convert((List<?>) value, new StringBuilder());
         }
         return value.toString();
     }
@@ -575,17 +573,14 @@ public class DataTypeConverter {
         }
     }
 
+    /** Keeps the state of one conversion: create a new writer for each value. */
     private final class ArrayAsStringWriter extends BaseCollectionConverter.BaseArrayWriter {
-        private ClickHouseColumn column;
+        private final ClickHouseColumn column;
 
-        ArrayAsStringWriter() {
+        ArrayAsStringWriter(ClickHouseColumn column) {
             super();
-        }
-
-        public void setColumn(ClickHouseColumn column) {
             this.column = column;
         }
-
 
         @Override
         protected void onItem(Object item, ListConversionState<Object> state) {
@@ -597,27 +592,13 @@ public class DataTypeConverter {
             String str = DataTypeConverter.this.convertToString(item, elementColumn);
             appendEnquotedArrayElement(str, elementColumn, appendable);
         }
-
-        public String convertAndReset(Object list, Appendable acc, ClickHouseColumn column) {
-            // Save current state to handle re-entrancy (nested array conversion)
-            ClickHouseColumn prevColumn = this.column;
-            Appendable prevAppendable = this.appendable;
-            try {
-                setColumn(column);
-                return super.convert(list, acc);
-            } finally {
-                // Restore previous state for re-entrant calls
-                this.column = prevColumn;
-                setAccumulator(prevAppendable);
-            }
-        }
     }
 
+    /** Keeps the state of one conversion: create a new writer for each value. */
     private final class ListAsStringWriter extends BaseCollectionConverter.BaseListWriter {
+        private final ClickHouseColumn column;
 
-        private ClickHouseColumn column;
-
-        public void setColumn(ClickHouseColumn column) {
+        ListAsStringWriter(ClickHouseColumn column) {
             this.column = column;
         }
 
@@ -631,20 +612,6 @@ public class DataTypeConverter {
             String str = DataTypeConverter.this.convertToString(item, elementColumn);
             appendEnquotedArrayElement(str, elementColumn, appendable);
 
-        }
-
-        public String convertAndReset(List<?> list, Appendable acc, ClickHouseColumn column) {
-            // Save current state to handle re-entrancy (nested array conversion)
-            ClickHouseColumn prevColumn = this.column;
-            Appendable prevAppendable = this.appendable;
-            try {
-                setColumn(column);
-                return super.convert(list, acc);
-            } finally {
-                // Restore previous state for re-entrant calls
-                this.column = prevColumn;
-                setAccumulator(prevAppendable);
-            }
         }
     }
 }
