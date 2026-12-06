@@ -1073,6 +1073,44 @@ try (QueryResponse response = client.query("SELECT * FROM my_table").get()) {
 }
 ```
 
+### Reading Totals of `WITH TOTALS` Queries {#reading-totals}
+
+The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in some formats (see [WITH TOTALS modifier](/reference/statements/select/group-by#with-totals-modifier)). The `RowBinary` formats, `Native` and `JSONEachRow` do not have it. When the format has no totals row, the result has only the group rows, and the client does not raise an error.
+
+| Read path | Totals row |
+|-----------|------------|
+| `ClickHouseBinaryFormatReader`, `queryAll()` and `queryRecords()` (`RowBinaryWithNamesAndTypes`, `Native`) | Not available |
+| `JSONEachRowFormatReader` with the `JSONEachRow` format | Not available |
+| `JSONEachRowFormatReader` with the `JSONEachRowWithProgress` format | Not supported. The reader returns each line as a row (`progress`, `meta`, `row`, `totals`) and takes the schema from the first line. |
+| `QueryResponse#getInputStream()` with `JSON`, `JSONCompact`, `JSONEachRowWithProgress` (ClickHouse 25.1+), `TabSeparated*` or `CSV*` | Available. The application parses the stream. |
+
+Set the format with `QuerySettings#setFormat()`. ClickHouse 26.8+ uses the format request header before a `FORMAT` clause in the SQL (see [Query API](#query-api)).
+
+This example reads the `totals` field of a `JSON` response with Jackson:
+
+```java
+QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.JSON);
+String sql = "SELECT greater, sum(number) AS s FROM (SELECT number, number > 5 AS greater FROM numbers(10)) " +
+        "GROUP BY greater WITH TOTALS ORDER BY greater";
+try (QueryResponse response = client.query(sql, settings).get()) {
+    JsonNode result = new ObjectMapper().readTree(response.getInputStream());
+    JsonNode rows = result.get("data");     // the group rows
+    JsonNode totals = result.get("totals"); // the totals row
+}
+```
+
+A `JSON` response is one JSON document, so this example keeps all rows in memory. To stream a large result, use `JSONEachRowWithProgress`: the server writes one JSON object on each line, and the `{"totals": {...}}` line comes after the `{"row": {...}}` lines.
+
+To read the totals as a usual row with each reader, replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The value of `grouping(...)` is not `0` in the total row:
+
+```sql
+SELECT greater, sum(number) AS s, grouping(greater) AS is_total
+FROM (SELECT number, number > 5 AS greater FROM numbers(10))
+GROUP BY greater WITH ROLLUP
+```
+
+With a `HAVING` clause, the two totals can be different. With the default [`totals_mode`](/reference/settings/session-settings/totals#totals_mode), the totals row of `WITH TOTALS` includes only the groups that pass `HAVING`. The total row of `ROLLUP` includes all groups, and `HAVING` also applies to it.
+
 ## Observability & Monitoring {#v2-o11y}
 
 The ClickHouse Java Client (V2) provides built-in observability features designed around OpenTelemetry semantic conventions and Micrometer metrics. The client enables monitoring operational durations, throughput, retries, server execution statistics, connection pool status, and distributed tracing spans.
