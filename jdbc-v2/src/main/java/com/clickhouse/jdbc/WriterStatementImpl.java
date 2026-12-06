@@ -94,8 +94,8 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * The writer knows the column types, so it does not cast a value to a very different type: a {@code String}
-     * for an integer column is rejected. Values of a matching type are the responsibility of the application.
+     * The writer knows the column types, so it does not cast a {@code String} to an integer: a {@code String} for an
+     * integer column is rejected. Values of a matching type are the responsibility of the application.
      */
     private void checkValueType(int parameterIndex, Object value) throws SQLException {
         List<ClickHouseColumn> columns = tableSchema.getColumns();
@@ -107,7 +107,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             if (INTEGER_TYPES.contains(type)) {
                 throw new SQLException("Cannot write a String value to column '" + column.getColumnName()
                         + "' of type " + column.getOriginalTypeName() + " (parameter " + parameterIndex
-                        + "). Bind a value of the column type, for example with " + integerSetter(type),
+                        + "). Bind a value of the column type, for example: " + integerSetter(type),
                         ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
             }
         }
