@@ -1,10 +1,12 @@
 package com.clickhouse.client.api.internal;
 
+import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.data.ClickHouseColumn;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -13,9 +15,16 @@ import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 @Test(groups = {"unit"})
 public class DataTypeConverterTest {
@@ -61,6 +70,26 @@ public class DataTypeConverterTest {
         assertEquals(converter.convertToString(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)), column), "[[1, 2], [3, 4]]");
         assertEquals(converter.convertToString(Arrays.asList(Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)), Arrays.asList(Arrays.asList(5, 6))), column), "[[[1, 2], [3, 4]], [[5, 6]]]");
         assertEquals(converter.convertToString(Arrays.asList(null, null, null), column), "[NULL, NULL, NULL]");
+    }
+
+    @DataProvider(name = "stringValues")
+    public static Object[][] stringValues() {
+        return new Object[][] {
+                {"abc", "String", "abc"},
+                {"", "String", ""},
+                {new StringBuilder("abc"), "String", "abc"},
+                {"abc".getBytes(StandardCharsets.UTF_8), "String", "abc"},
+                {42, "String", "42"},
+                {"abc", "Array(String)", "'abc'"},
+                {new StringBuilder("abc"), "Array(String)", "'abc'"},
+                {"abc".getBytes(StandardCharsets.UTF_8), "Array(String)", "'abc'"},
+                {42, "Array(String)", "'42'"},
+        };
+    }
+
+    @Test(dataProvider = "stringValues")
+    public void testStringToString(Object value, String columnType, String expected) {
+        assertEquals(new DataTypeConverter().stringToString(value, ClickHouseColumn.of("v", columnType)), expected);
     }
 
     @Test
@@ -193,6 +222,77 @@ public class DataTypeConverterTest {
         // no variant matches the two dimensional shape, thus the value keeps the plain array form
         assertEquals(converter.convertToString(value, ClickHouseColumn.of("field", "Variant(String, Polygon)")),
                 "[[1.0, 2.0], [3.0, 4.0]]");
+    }
+
+    @DataProvider(name = "arrayContainers")
+    public static Object[][] arrayContainers() {
+        return new Object[][] {
+                {(Function<Object[], Object>) Arrays::asList},
+                {(Function<Object[], Object>) items -> items},
+                {(Function<Object[], Object>) items -> {
+                    BinaryStreamReader.ArrayValue array = new BinaryStreamReader.ArrayValue(Object.class, items.length);
+                    for (int i = 0; i < items.length; i++) {
+                        array.set(i, items[i]);
+                    }
+                    return array;
+                }},
+        };
+    }
+
+    @Test(dataProvider = "arrayContainers")
+    public void testArrayToStringWithSharedInstanceInParallel(Function<Object[], Object> container) throws Exception {
+        DataTypeConverter converter = DataTypeConverter.INSTANCE;
+        BlockingValue first = new BlockingValue("1");
+        BlockingValue second = new BlockingValue("b");
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> intArray = executor.submit(() -> converter.convertToString(
+                    container.apply(new Object[] {first, 2}), ClickHouseColumn.of("v", "Array(Int32)")));
+            first.awaitEntered();
+            Future<String> strArray = executor.submit(() -> converter.convertToString(
+                    container.apply(new Object[] {second, "c"}), ClickHouseColumn.of("v", "Array(String)")));
+            second.awaitEntered();
+
+            first.release();
+            assertEquals(intArray.get(10, TimeUnit.SECONDS), "[1, 2]");
+            second.release();
+            assertEquals(strArray.get(10, TimeUnit.SECONDS), "['b', 'c']");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /** Array element whose conversion waits until the test releases it, to interleave two conversions. */
+    private static final class BlockingValue {
+        private final String text;
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+
+        BlockingValue(String text) {
+            this.text = text;
+        }
+
+        void awaitEntered() throws InterruptedException {
+            assertTrue(entered.await(10, TimeUnit.SECONDS), "conversion did not start");
+        }
+
+        void release() {
+            released.countDown();
+        }
+
+        @Override
+        public String toString() {
+            entered.countDown();
+            try {
+                if (!released.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("value was not released");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return text;
+        }
     }
 
     @DataProvider(name = "queryParameters")
