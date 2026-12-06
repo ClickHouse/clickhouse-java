@@ -1958,7 +1958,12 @@ public class StatementTest extends JdbcIntegrationTest {
 
 
     private void assertQueryTimeout(Statement stmt, int expectedTimeoutSec) {
-        final String slowQuery = "SELECT count(), sum(sipHash64(number)) FROM numbers(5000000000) SETTINGS max_threads = 1;";
+        assertQueryTimeout(stmt, expectedTimeoutSec, "");
+    }
+
+    private void assertQueryTimeout(Statement stmt, int expectedTimeoutSec, String extraSettings) {
+        final String slowQuery = "SELECT count(), sum(sipHash64(number)) FROM numbers(5000000000) " +
+                "SETTINGS max_threads = 1" + extraSettings + ";";
         long start = System.currentTimeMillis();
         expectThrows(SQLTimeoutException.class, () -> {
             try (ResultSet rs = stmt.executeQuery(slowQuery)) {
@@ -2018,9 +2023,7 @@ public class StatementTest extends JdbcIntegrationTest {
             stmt.setQueryTimeout(stmtExecTimeout);
             assertEquals(stmt.getQueryTimeout(), stmtExecTimeout);
             assertNull(stmt.getLocalSettings().getMaxExecutionTime());
-            assertQueryTimeout(stmt, stmtExecTimeout);
-            // only the client timed out: stop the query on the server
-            stmt.cancel();
+            assertQueryTimeout(stmt, stmtExecTimeout, ", max_execution_time = 10");
 
             stmt.setQueryTimeout(0);
             assertEquals(stmt.getQueryTimeout(), 0);
