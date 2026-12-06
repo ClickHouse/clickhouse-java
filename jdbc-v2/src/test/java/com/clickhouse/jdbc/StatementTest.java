@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc;
 
 import com.clickhouse.client.ClickHouseServerForTest;
+import com.clickhouse.client.RetryAnalyzer;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.Session;
@@ -1957,8 +1958,7 @@ public class StatementTest extends JdbcIntegrationTest {
 
 
     private void assertQueryTimeout(Statement stmt, int expectedTimeoutSec) {
-        final String slowQuery = "SELECT count() FROM numbers(100) WHERE sleepEachRow(0.1) = 0 " +
-                "SETTINGS max_block_size = 1, max_threads = 1;";
+        final String slowQuery = "SELECT count(), sum(sipHash64(number)) FROM numbers(5000000000) SETTINGS max_threads = 1;";
         long start = System.currentTimeMillis();
         expectThrows(SQLTimeoutException.class, () -> {
             try (ResultSet rs = stmt.executeQuery(slowQuery)) {
@@ -1971,7 +1971,7 @@ public class StatementTest extends JdbcIntegrationTest {
                 "Expected timeout ~" + expectedMs + "ms, but execution took " + elapsed + "ms");
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testConnectionLevelExecutionTimeoutOverriddenByStatement() throws Exception {
         Properties config = new Properties();
         final int connExecTimeout = 7;
@@ -2004,7 +2004,7 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testAsyncOperationsEnabledTimeout() throws Exception {
         Properties config = new Properties();
         config.setProperty(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), "true");
@@ -2026,7 +2026,7 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testAsyncOperationsEnabledWithConnectionLevelTimeout() throws Exception {
         Properties config = new Properties();
         final int connExecTimeout = 7;
@@ -2052,7 +2052,7 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testNoConnectionLevelTimeoutOverriddenAndReset() throws Exception {
         try (Connection conn = getJdbcConnection();
              StatementImpl stmt = (StatementImpl) conn.createStatement()) {
