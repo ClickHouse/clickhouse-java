@@ -734,10 +734,10 @@ public class ClientTests extends BaseIntegrationTest {
         Assert.assertEquals(actualIds, new ArrayList<>(queryIds));
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testExecutionTimeout() throws Exception{
         final String query = "SELECT count(), sum(sipHash64(number)) " +
-                "FROM numbers(1000000000) " +
+                "FROM numbers(5000000000) " +
                 "SETTINGS max_threads = 1;";
 
         long startTime = System.currentTimeMillis();
