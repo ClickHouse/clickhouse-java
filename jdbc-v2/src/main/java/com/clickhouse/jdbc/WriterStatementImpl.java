@@ -102,8 +102,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
             ClickHouseColumn column = columns.get(parameterIndex - 1);
             // A SimpleAggregateFunction value is written with the type of its argument.
-            ClickHouseDataType type = column.getDataType() == ClickHouseDataType.SimpleAggregateFunction
-                    ? column.getNestedColumns().get(0).getDataType() : column.getDataType();
+            ClickHouseColumn valueColumn = column;
+            while (valueColumn.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+                valueColumn = valueColumn.getNestedColumns().get(0);
+            }
+            ClickHouseDataType type = valueColumn.getDataType();
             if (INTEGER_TYPES.contains(type)) {
                 throw new SQLException("Cannot write a String value to column '" + column.getColumnName()
                         + "' of type " + column.getOriginalTypeName() + " (parameter " + parameterIndex

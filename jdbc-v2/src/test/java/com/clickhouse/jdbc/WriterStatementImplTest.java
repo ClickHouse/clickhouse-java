@@ -506,6 +506,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"Nullable(UInt64)", bigInteger},
                 {"LowCardinality(Int32)", "setInt()"},
                 {"SimpleAggregateFunction(max, Nullable(Int64))", "setLong()"},
+                {"SimpleAggregateFunction(anyLast, SimpleAggregateFunction(max, UInt32))", "setLong()"},
         };
     }
 
