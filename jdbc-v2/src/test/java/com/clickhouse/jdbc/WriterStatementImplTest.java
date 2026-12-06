@@ -529,7 +529,9 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     List<Assert.ThrowingRunnable> stringSetters = Arrays.asList(
                             () -> stmt.setString(2, "18"),
                             () -> stmt.setNString(2, "18"),
-                            () -> stmt.setObject(2, "18"));
+                            () -> stmt.setObject(2, "18"),
+                            () -> stmt.setObject(2, "18", Types.VARCHAR),
+                            () -> stmt.setObject(2, "18", JDBCType.VARCHAR));
                     for (Assert.ThrowingRunnable stringSetter : stringSetters) {
                         SQLException thrown = Assert.expectThrows(SQLException.class, stringSetter);
                         Assert.assertEquals(thrown.getSQLState(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
