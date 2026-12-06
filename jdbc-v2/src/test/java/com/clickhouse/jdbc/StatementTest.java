@@ -2019,6 +2019,8 @@ public class StatementTest extends JdbcIntegrationTest {
             assertEquals(stmt.getQueryTimeout(), stmtExecTimeout);
             assertNull(stmt.getLocalSettings().getMaxExecutionTime());
             assertQueryTimeout(stmt, stmtExecTimeout);
+            // only the client timed out: stop the query on the server
+            stmt.cancel();
 
             stmt.setQueryTimeout(0);
             assertEquals(stmt.getQueryTimeout(), 0);
