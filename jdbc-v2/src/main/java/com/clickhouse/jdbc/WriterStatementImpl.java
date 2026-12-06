@@ -38,7 +38,9 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.IntFunction;
@@ -54,6 +56,11 @@ import org.slf4j.LoggerFactory;
 public class WriterStatementImpl extends PreparedStatementImpl implements PreparedStatement {
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
+
+    private static final Set<ClickHouseDataType> INTEGER_TYPES = EnumSet.of(
+            ClickHouseDataType.Int8, ClickHouseDataType.Int16, ClickHouseDataType.Int32, ClickHouseDataType.Int64,
+            ClickHouseDataType.Int128, ClickHouseDataType.Int256, ClickHouseDataType.UInt8, ClickHouseDataType.UInt16,
+            ClickHouseDataType.UInt32, ClickHouseDataType.UInt64, ClickHouseDataType.UInt128, ClickHouseDataType.UInt256);
 
     /**
      * Default maximum size of the read buffer of the stream setters, in bytes or characters.
@@ -123,6 +130,45 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         out = new ByteArrayOutputStream();
         writer = new RowBinaryFormatWriter(out, tableSchema, tableSchema.hasDefaults() ?
                 ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary);
+    }
+
+    /**
+     * The writer knows the column types, so it does not cast a {@code String} to an integer: a {@code String} for an
+     * integer column is rejected. Values of a matching type are the responsibility of the application.
+     */
+    private void checkValueType(int parameterIndex, Object value) throws SQLException {
+        List<ClickHouseColumn> columns = tableSchema.getColumns();
+        if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
+            ClickHouseColumn column = columns.get(parameterIndex - 1);
+            // A SimpleAggregateFunction value is written with the type of its argument.
+            ClickHouseColumn valueColumn = column;
+            while (valueColumn.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+                valueColumn = valueColumn.getNestedColumns().get(0);
+            }
+            ClickHouseDataType type = valueColumn.getDataType();
+            if (INTEGER_TYPES.contains(type)) {
+                throw new SQLException("Cannot write a String value to column '" + column.getColumnName()
+                        + "' of type " + column.getOriginalTypeName() + " (parameter " + parameterIndex
+                        + "). Bind a value of the column type, for example: " + integerSetter(type),
+                        ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+            }
+        }
+    }
+
+    private String integerSetter(ClickHouseDataType type) {
+        switch (type) {
+            case Int8:
+            case Int16:
+            case Int32:
+            case UInt8:
+            case UInt16:
+                return "setInt()";
+            case Int64:
+            case UInt32:
+                return "setLong()";
+            default:
+                return "setObject() with a BigInteger";
+        }
     }
 
     @Override
@@ -238,6 +284,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setString(parameterIndex, x);
     }
 
@@ -630,6 +677,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, value);
         writer.setString(parameterIndex, value);
     }
 
@@ -650,6 +698,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setValue(parameterIndex, x);
     }
 
