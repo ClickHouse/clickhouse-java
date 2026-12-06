@@ -95,6 +95,8 @@ import java.util.stream.BaseStream;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 @Test(groups = {"integration"})
 public class QueryTests extends BaseIntegrationTest {
 
@@ -1494,6 +1496,7 @@ public class QueryTests extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), commandSettings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
 
             // Insert data
@@ -1689,6 +1692,7 @@ public class QueryTests extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), settings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
             // Insert data
             StringBuilder insertStmtBuilder = new StringBuilder();
