@@ -5,6 +5,7 @@ import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatWriter;
 import com.clickhouse.client.api.data_formats.RowBinaryFormatWriter;
 import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
+import com.clickhouse.client.api.metadata.NoSuchColumnException;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.data.ClickHouseColumn;
@@ -105,7 +106,15 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             List<ClickHouseColumn> insertColumns = new ArrayList<>();
             List<String> colNames = new ArrayList<>();
             for (String column : parsedStatement.getInsertColumns()) {
-                insertColumns.add(tableSchema.getColumnByName(column));
+                ClickHouseColumn col;
+                try {
+                    col = tableSchema.getColumnByName(column);
+                } catch (NoSuchColumnException e) {
+                    throw new SQLException(
+                            "Column '" + column + "' does not exist in table '" + tableSchema.getTableName() + "'",
+                            "42703");
+                }
+                insertColumns.add(col);
                 colNames.add(SQLUtils.enquoteIdentifier(column, false));
             }
             this.tableSchema = new TableSchema(tableSchema.getTableName(), tableSchema.getQuery(),

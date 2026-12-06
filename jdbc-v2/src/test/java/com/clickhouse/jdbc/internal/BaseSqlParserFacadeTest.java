@@ -752,6 +752,18 @@ public abstract class BaseSqlParserFacadeTest {
 
         // Column list with trailing single-line comment
         assertInsertColumns("INSERT INTO t (a, b -- columns\n) VALUES (?, ?)", "a", "b");
+
+        // Double-slash single-line comment
+        assertInsertColumns("INSERT INTO t (a, b // columns\n) VALUES (?, ?)", "a", "b");
+
+        // Hash single-line comment
+        assertInsertColumns("INSERT INTO t (a, b # columns\n) VALUES (?, ?)", "a", "b");
+
+        // Multiple comment styles in the same column list
+        assertInsertColumns("INSERT INTO t (a -- first\n, b /* second */, c // third\n) VALUES (?, ?, ?)", "a", "b", "c");
+
+        // Multi-line block comment spanning whitespace
+        assertInsertColumns("INSERT INTO t (a /*\n  block\n  comment\n*/, b) VALUES (?, ?)", "a", "b");
     }
 
     private void assertInsertColumns(String sql, String... expectedColumns) {

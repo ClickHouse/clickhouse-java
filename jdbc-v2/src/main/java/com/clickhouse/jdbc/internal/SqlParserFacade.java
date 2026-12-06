@@ -270,86 +270,113 @@ public abstract class SqlParserFacade {
             // ClickHouse (the server accepts e.g. col$1), matching skipIdentifier() in this class.
             List<String> columns = new ArrayList<>();
             int len = content.length();
-            int i = 0;
-            while (i < len) {
-                char ch = content.charAt(i);
+            int[] pos = {0};
+            while (pos[0] < len) {
+                char ch = content.charAt(pos[0]);
 
                 // Skip whitespace and commas between identifiers
                 if (ch == ',' || Character.isWhitespace(ch)) {
-                    i++;
+                    pos[0]++;
                     continue;
                 }
 
-                // Skip single-line comments: --, //, #
-                if (ch == '#' || (i + 1 < len && content.charAt(i + 1) == ch && (ch == '-' || ch == '/'))) {
-                    i = skipLineComment(content, ch == '#' ? i : i + 1, len);
-                    continue;
-                }
-
-                // Skip block comments: /* ... */
-                if (ch == '/' && i + 1 < len && content.charAt(i + 1) == '*') {
-                    i = ClickHouseUtils.skipMultiLineComment(content, i + 2, len);
+                // Skip comments: --, //, #, /* ... */
+                if (isCommentStart(content, pos[0], len)) {
+                    pos[0] = skipComment(content, pos[0], len);
                     continue;
                 }
 
                 // Collect one possibly-nested identifier (components separated by '.')
-                StringBuilder column = new StringBuilder();
-                boolean first = true;
-                while (i < len) {
-                    if (!first) {
-                        column.append('.');
-                    }
-                    first = false;
-
-                    ch = content.charAt(i);
-                    if (ClickHouseSqlUtils.isQuote(ch)) {
-                        // Quoted identifier: find matching closing quote (with escape handling)
-                        int start = i;
-                        i++;
-                        while (i < len) {
-                            char c = content.charAt(i);
-                            if (c == '\\') {
-                                i += 2; // skip escaped character
-                            } else if (c == ch) {
-                                if (i + 1 < len && content.charAt(i + 1) == ch) {
-                                    i += 2; // doubled quote escape
-                                } else {
-                                    i++; // closing quote
-                                    break;
-                                }
-                            } else {
-                                i++;
-                            }
-                        }
-                        column.append(ClickHouseSqlUtils.unescape(content.substring(start, i)));
-                    } else if (isIdentifierChar(ch)) {
-                        // Unquoted identifier: word characters and dollar signs
-                        int start = i;
-                        while (i < len && isIdentifierChar(content.charAt(i))) {
-                            i++;
-                        }
-                        column.append(content.substring(start, i));
-                    } else {
-                        // Unexpected character — skip it to guarantee forward progress
-                        i++;
-                        first = true; // undo the dot we didn't actually add
-                        continue;
-                    }
-
-                    // Check if followed by '.' (nested identifier continues)
-                    if (i < len && content.charAt(i) == '.') {
-                        i++; // skip the dot, loop continues to read next component
-                    } else {
-                        break; // end of this identifier
-                    }
-                }
-
-                if (column.length() > 0) {
-                    columns.add(column.toString());
+                String column = readIdentifier(content, pos, len);
+                if (!column.isEmpty()) {
+                    columns.add(column);
                 }
             }
 
             return columns.isEmpty() ? null : columns.toArray(new String[0]);
+        }
+
+        private static boolean isCommentStart(String content, int i, int len) {
+            if (i >= len) {
+                return false;
+            }
+            char ch = content.charAt(i);
+            if (ch == '#') {
+                return true;
+            }
+            if (i + 1 < len) {
+                char next = content.charAt(i + 1);
+                return (ch == '-' && next == '-') || (ch == '/' && next == '/') || (ch == '/' && next == '*');
+            }
+            return false;
+        }
+
+        private static int skipComment(String content, int i, int len) {
+            char ch = content.charAt(i);
+            if (ch == '#' || (ch == '-') || (ch == '/' && i + 1 < len && content.charAt(i + 1) == '/')) {
+                return skipLineComment(content, ch == '#' ? i : i + 1, len);
+            }
+            // block comment: /* ... */
+            return ClickHouseUtils.skipMultiLineComment(content, i + 2, len);
+        }
+
+        /**
+         * Reads one possibly-nested identifier (components separated by '.') from {@code content}
+         * starting at {@code pos[0]}, advances {@code pos[0]} past the identifier, and returns the
+         * unescaped column name. Returns an empty string when no identifier can be read.
+         */
+        private static String readIdentifier(String content, int[] pos, int len) {
+            StringBuilder column = new StringBuilder();
+            boolean first = true;
+            while (pos[0] < len) {
+                if (!first) {
+                    column.append('.');
+                }
+                first = false;
+
+                char ch = content.charAt(pos[0]);
+                if (ClickHouseSqlUtils.isQuote(ch)) {
+                    // Quoted identifier: find matching closing quote (with escape handling)
+                    int start = pos[0];
+                    pos[0]++;
+                    while (pos[0] < len) {
+                        char c = content.charAt(pos[0]);
+                        if (c == '\\') {
+                            pos[0] += 2;
+                        } else if (c == ch) {
+                            if (pos[0] + 1 < len && content.charAt(pos[0] + 1) == ch) {
+                                pos[0] += 2; // doubled quote escape
+                            } else {
+                                pos[0]++; // closing quote
+                                break;
+                            }
+                        } else {
+                            pos[0]++;
+                        }
+                    }
+                    column.append(ClickHouseSqlUtils.unescape(content.substring(start, pos[0])));
+                } else if (isIdentifierChar(ch)) {
+                    // Unquoted identifier: word characters and dollar signs
+                    int start = pos[0];
+                    while (pos[0] < len && isIdentifierChar(content.charAt(pos[0]))) {
+                        pos[0]++;
+                    }
+                    column.append(content.substring(start, pos[0]));
+                } else {
+                    // Unexpected character — skip it to guarantee forward progress
+                    pos[0]++;
+                    first = true; // undo the dot we didn't actually add
+                    continue;
+                }
+
+                // Check if followed by '.' (nested identifier continues)
+                if (pos[0] < len && content.charAt(pos[0]) == '.') {
+                    pos[0]++; // skip the dot, loop continues to read next component
+                } else {
+                    break; // end of this identifier
+                }
+            }
+            return column.toString();
         }
 
         private static boolean isIdentifierChar(char ch) {

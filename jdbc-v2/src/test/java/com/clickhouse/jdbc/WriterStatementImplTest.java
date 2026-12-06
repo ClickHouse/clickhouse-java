@@ -1559,4 +1559,83 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             runQuery("DROP TABLE IF EXISTS " + table);
         }
     }
+
+    /**
+     * Preparing a statement with a column name that does not exist in the table schema must throw
+     * a {@link SQLException} with SQL state {@code 42703} (UNDEFINED_COLUMN) rather than an NPE.
+     */
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testInvalidColumnNameThrowsSqlException(String parser) throws SQLException {
+        String table = "bt_writer_invalid_col_" + parser.toLowerCase();
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("DROP TABLE IF EXISTS " + table);
+                stmt.execute("CREATE TABLE " + table + " (a Int32) ORDER BY ()");
+            }
+
+            try {
+                SQLException thrown = Assert.expectThrows(SQLException.class,
+                        () -> connection.prepareStatement(
+                                "INSERT INTO " + table + " (nonexistent) VALUES (?)"));
+                Assert.assertEquals(thrown.getSQLState(), "42703",
+                        "Expected UNDEFINED_COLUMN SQL state for parser " + parser);
+            } finally {
+                runQuery("DROP TABLE IF EXISTS " + table);
+            }
+        }
+    }
+
+    /**
+     * Calling {@code executeUpdate()} multiple times on the same statement must insert each row
+     * independently — no row data from a previous call must bleed into the next.
+     */
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testStatementReuseIsolatesRows(String parser) throws SQLException {
+        String table = "bt_writer_reuse_" + parser.toLowerCase();
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("DROP TABLE IF EXISTS " + table);
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v String) ORDER BY id");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO " + table + " VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl,
+                            "Expected WriterStatementImpl for parser " + parser);
+
+                    ps.setInt(1, 1);
+                    ps.setString(2, "first");
+                    Assert.assertEquals(ps.executeUpdate(), 1, "first executeUpdate");
+
+                    ps.setInt(1, 2);
+                    ps.setString(2, "second");
+                    Assert.assertEquals(ps.executeUpdate(), 1, "second executeUpdate");
+
+                    ps.setInt(1, 3);
+                    ps.setString(2, "third");
+                    Assert.assertEquals(ps.executeUpdate(), 1, "third executeUpdate");
+                }
+
+                List<String> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, v FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(rs.getInt(1) + "=" + rs.getString(2));
+                    }
+                }
+                Assert.assertEquals(actual, Arrays.asList("1=first", "2=second", "3=third"),
+                        "Row isolation failed for parser " + parser);
+            } finally {
+                runQuery("DROP TABLE IF EXISTS " + table);
+            }
+        }
+    }
 }
