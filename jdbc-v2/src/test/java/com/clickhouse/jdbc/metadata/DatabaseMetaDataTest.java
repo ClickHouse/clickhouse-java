@@ -520,7 +520,7 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
                     Types.VARCHAR,
                     Types.VARCHAR);
 
-            ResultSet rs = dbmd.getTables("system", null, "numbers", null);
+            ResultSet rs = dbmd.getTables(null, "system", "numbers", null);
             assertProcedureColumns(rs.getMetaData(), expectedColumnNames, expectedTableTypes);
             assertTrue(rs.next());
             assertEquals(rs.getString("TABLE_NAME"), "numbers");
@@ -528,14 +528,14 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
             assertFalse(rs.next());
             rs.close();
 
-            rs = dbmd.getTables("system", null, "numbers", new String[] { "SYSTEM TABLE" });
+            rs = dbmd.getTables(null, "system", "numbers", new String[] { "SYSTEM TABLE" });
             assertTrue(rs.next());
             assertEquals(rs.getString("TABLE_NAME"), "numbers");
             assertEquals(rs.getString("TABLE_TYPE"), "SYSTEM TABLE");
             assertFalse(rs.next());
             rs.close();
 
-            rs = dbmd.getTables("system", null, "numbers", new String[] { "TABLE" });
+            rs = dbmd.getTables(null, "system", "numbers", new String[] { "TABLE" });
             assertFalse(rs.next());
             rs.close();
         }

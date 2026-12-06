@@ -45,7 +45,7 @@ Historically, there are two versions of both components. The previous version of
 | Connection Pool                              |✔       |✔      | Apache HTTP Client only |
 | Named Parameters                             |✔       |✔      | |
 | Retry on failure                             |✔       |✔      | |
-| Failover                                     |✗       |✔      | |
+| Failover                                     |✗       |✔      | Client V2 quarantines a failing endpoint for 30 s |
 | Load-balancing                               |✗       |✔      | |
 | Server auto-discovery                        |✗       |✔      | |
 | Log Comment                                  |✔       |✔      | |
