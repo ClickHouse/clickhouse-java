@@ -23,6 +23,9 @@ env:
 jobs:
   test-java-client:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     strategy:
       matrix:
         project: ["clickhouse-http-client", "client-v2", "clickhouse-jdbc", "jdbc-v2"]
@@ -45,9 +48,17 @@ jobs:
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ env.CH_VERSION }}
         run: |
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true clean install
+      - name: Publish test report
+        if: always()
+        uses: ./.github/actions/publish-test-report
+        with:
+          check_name: "Test report: ${{ matrix.project }} + CH HEAD"
 
   test-r2dbc-driver:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     strategy:
       matrix:
         protocol: ["http"]
@@ -72,3 +83,8 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress --projects clickhouse-r2dbc \
             -D'r2dbc-spi.version=${{ matrix.r2dbc }}' -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true clean install
+      - name: Publish test report
+        if: always()
+        uses: ./.github/actions/publish-test-report
+        with:
+          check_name: "Test report: R2DBC ${{ matrix.r2dbc }} + CH HEAD"
