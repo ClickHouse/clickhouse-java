@@ -49,7 +49,7 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true clean install
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: ${{ matrix.project }} + CH HEAD"
@@ -84,7 +84,7 @@ jobs:
           mvn --batch-mode --no-transfer-progress --projects clickhouse-r2dbc \
             -D'r2dbc-spi.version=${{ matrix.r2dbc }}' -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true clean install
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: R2DBC ${{ matrix.r2dbc }} + CH HEAD"

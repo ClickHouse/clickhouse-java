@@ -115,7 +115,7 @@ jobs:
             -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: ${{ matrix.project }} + ClickHouse Cloud"

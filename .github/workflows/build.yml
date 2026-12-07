@@ -221,7 +221,7 @@ jobs:
         run: |
           mvn --also-make --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true verify
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: ${{ matrix.project }} + CH ${{ matrix.clickhouse }}"
@@ -289,7 +289,7 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true verify
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}"
@@ -358,7 +358,7 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress --projects clickhouse-jdbc,jdbc-v2 -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true verify
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: JDBC + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})"
@@ -428,7 +428,7 @@ jobs:
           mvn --batch-mode --no-transfer-progress --projects clickhouse-r2dbc \
             -D'r2dbc-spi.version=${{ matrix.r2dbc }}' -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true verify
       - name: Publish test report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }}"
