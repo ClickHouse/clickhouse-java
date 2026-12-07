@@ -16,6 +16,9 @@ concurrency:
 jobs:
   test-with-cloud:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     strategy:
       matrix:
         project: ["client-v2", "jdbc-v2"]
@@ -111,3 +114,8 @@ jobs:
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true \
             -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          check_name: "Test report: ${{ matrix.project }} + ClickHouse Cloud"
