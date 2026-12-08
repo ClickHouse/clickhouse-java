@@ -4,8 +4,34 @@ import org.testng.Assert;
 import org.testng.annotations.Test;
 import com.clickhouse.data.BaseClickHouseValueTest;
 import com.clickhouse.data.ClickHouseDataType;
+import com.clickhouse.data.ClickHouseEnum;
 
 public class ClickHouseEnumValueTest extends BaseClickHouseValueTest {
+    enum WithConstantBody {
+        PLAIN,
+        WITH_BODY {
+            @Override
+            public String toString() {
+                return "with body";
+            }
+        },
+        LAST
+    }
+
+    @Test(groups = { "unit" })
+    public void testConstantWithClassBody() {
+        // the class of WITH_BODY is an anonymous subclass of the enum class
+        Assert.assertNotEquals(WithConstantBody.WITH_BODY.getClass(), WithConstantBody.class);
+        ClickHouseEnum type = ClickHouseEnum.of(WithConstantBody.WITH_BODY.getClass());
+        Assert.assertEquals(type.name(1), "WITH_BODY");
+        Assert.assertEquals(type.name(2), "LAST");
+        Assert.assertEquals(type.value("PLAIN"), 0);
+
+        ClickHouseEnumValue v = ClickHouseEnumValue.of(WithConstantBody.WITH_BODY);
+        Assert.assertEquals(v.getValue(), 1);
+        Assert.assertEquals(v.asString(), "WITH_BODY");
+    }
+
     @Test(groups = { "unit" })
     public void testCopy() {
         sameValue(ClickHouseEnumValue.ofNull(ClickHouseDataType.class),
