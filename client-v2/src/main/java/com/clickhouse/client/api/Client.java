@@ -1413,6 +1413,21 @@ public class Client implements AutoCloseable {
             } else if (configuration.containsKey(ClientConfigProperties.SSL_TRUST_STORE.getKey()) &&
                     configuration.containsKey(ClientConfigProperties.SSL_CERTIFICATE.getKey())) {
                 throw new ClientMisconfigurationException("Trust store and certificates cannot be used together");
+            } else {
+                // A client certificate is only sent when both the certificate and its private key are set.
+                // With one of them missing the connection would silently go without a client certificate.
+                boolean hasClientCert = ClientUtils.isNotBlank(configuration.get(ClientConfigProperties.SSL_CERTIFICATE.getKey()));
+                boolean hasClientKey = ClientUtils.isNotBlank(configuration.get(ClientConfigProperties.SSL_KEY.getKey()));
+                if (hasClientKey && !hasClientCert) {
+                    throw new ClientMisconfigurationException("'" + ClientConfigProperties.SSL_KEY.getKey()
+                            + "' requires a client certificate ('" + ClientConfigProperties.SSL_CERTIFICATE.getKey()
+                            + "'); the key alone is not used");
+                }
+                if (hasClientCert && !hasClientKey) {
+                    throw new ClientMisconfigurationException("'" + ClientConfigProperties.SSL_CERTIFICATE.getKey()
+                            + "' requires a client key ('" + ClientConfigProperties.SSL_KEY.getKey()
+                            + "'); without it no client certificate is sent");
+                }
             }
 
             // Resolve ssl_mode case-insensitively and normalize it to the canonical enum name so that
