@@ -92,6 +92,11 @@ public class LiveTest {
             "toFloat32(0.1), toFloat32(3.4028235e38), toFloat32(-1e-7), toBFloat16(1.5)",
             "toDecimal32(1.50, 2), toDecimal64(-0.001, 5), toDecimal128(100, 3), toDecimal256('1.5', 10), toDecimal32(0, 3)",
             "'a\\tb\\\\c\\nd''e\\0\\b\\f\\v\\x01\\r', toFixedString('ab', 4), 'ünïcödé'",
+            "toNullable(toFixedString('y', 2)), toLowCardinality(toFixedString('z', 2)), toLowCardinality(toNullable(toFixedString('v', 2))), toFixedString('', 3), toFixedString('é', 3), toFixedString('abcd', 4)",
+            "CAST(toFixedString('w', 3) AS SimpleAggregateFunction(any, FixedString(3))), CAST(NULL AS Nullable(FixedString(2))), [toFixedString('x', 3)], (toFixedString('t', 2), 1), map(toFixedString('k', 2), toFixedString('v', 3))",
+            // A Variant with a FixedString and a String member: the String member gets no zero bytes.
+            "CAST(CAST('ab', 'Variant(String, UInt8)') AS Variant(String, FixedString(4), UInt8)), CAST(toFixedString('cd', 4) AS Variant(String, FixedString(4))) SETTINGS allow_suspicious_variant_types = 1",
+            "toFixedString('a\\tb', 4), toNullable(toFixedString('c', 2)), 'd\\te' FORMAT TSVRaw",
             "true, false, NULL, CAST(NULL AS Nullable(String)), toNullable(1)",
             "toDate('2020-01-02'), toDate32('1900-01-01'), toDate32('2299-12-31'), toDateTime('2020-01-01 10:00:00', 'UTC')",
             "toDateTime('2020-01-01 10:00:00', 'Asia/Tokyo'), toDateTime64('2020-01-01 00:00:00.120', 3), toDateTime64('2020-01-01 00:00:00', 9, 'Asia/Tokyo')",
@@ -119,6 +124,14 @@ public class LiveTest {
             "1 AS format FROM numbers(1)",
             "1 FORMAT TSVWithNamesAndTypes",
             "'a\\tb' AS `x y` FORMAT TSVRawWithNames",
+            // A Raw format writes a top-level string without escapes, also in a wrapper type.
+            "CAST('a\\tb' AS SimpleAggregateFunction(any, String)), CAST('c\\\\d' AS SimpleAggregateFunction(anyLast, Nullable(String))), CAST('e\\nf' AS SimpleAggregateFunction(max, LowCardinality(String))), CAST('g\\th' AS SimpleAggregateFunction(any, FixedString(3))) FORMAT TSVRaw",
+            "CAST('a\\'b' AS Nullable(Enum8('a\\'b' = 1))), CAST('c\\'d' AS Nullable(Enum16('c\\'d' = 300))), CAST('a\\'b' AS SimpleAggregateFunction(any, Enum8('a\\'b' = 1))) FORMAT TabSeparatedRaw",
+            "CAST('a\\tb' AS Variant(String, UInt8)), CAST(toFixedString('c\\\\d', 3) AS Variant(FixedString(3), UInt8)), CAST(1 AS Variant(String, UInt8)) FORMAT TSVRawWithNames",
+            "CAST(NULL AS SimpleAggregateFunction(any, Nullable(String))), CAST(NULL AS Nullable(Enum8('a' = 1))), CAST(NULL AS Variant(String, UInt8)) FORMAT TabSeparatedRawWithNamesAndTypes",
+            // Contrast: values in a container stay escaped and quoted, and TSV escapes the same values.
+            "[CAST('a\\tb' AS SimpleAggregateFunction(any, String))], tuple(CAST('a\\'b' AS Nullable(Enum8('a\\'b' = 1)))), [CAST('a\\tb' AS Variant(String, UInt8))] FORMAT TSVRaw",
+            "CAST('a\\tb' AS SimpleAggregateFunction(any, String)), CAST('a\\'b' AS Nullable(Enum8('a\\'b' = 1))), CAST('a\\tb' AS Variant(String, UInt8))",
     };
 
     /**

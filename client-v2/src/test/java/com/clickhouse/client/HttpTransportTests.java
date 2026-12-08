@@ -115,6 +115,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotEquals;
@@ -1230,6 +1231,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
             try (CommandResponse resp = client.execute("CREATE TABLE test_omm_table ( val String) ORDER BY () ").get()) {
             }
+            waitForTableOnAllReplicas(client, "test_omm_table");
 
             QuerySettings settings = new QuerySettings()
                     .serverSetting("send_progress_in_http_headers", "1")
@@ -2922,6 +2924,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testStickyReplica() {
+        if (isCloud()) {
+            // https://clickhouse.com/docs/products/cloud/features/infrastructure/replica-aware-routing
+            throw new SkipException("Replica-aware routing is not enabled on the Cloud test service");
+        }
         final String replicaKey = UUID.randomUUID().toString();
         QuerySettings stickyReplica = new QuerySettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaKey);
 

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -79,6 +80,7 @@ public class ProxyTests extends BaseIntegrationTest{
 
         client.get().execute("DROP TABLE IF EXISTS " + tableName).get();
         client.get().execute(createSQL).get();
+        waitForTableOnAllReplicas(client.get(), tableName);
         client.get().register(SamplePOJO.class, client.get().getTableSchema(tableName));
         List<Object> simplePOJOs = new ArrayList<>();
 

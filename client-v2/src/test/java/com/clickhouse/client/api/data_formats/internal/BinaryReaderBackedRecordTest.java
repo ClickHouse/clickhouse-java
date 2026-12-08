@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 @Test(groups = {"integration"})
 public class BinaryReaderBackedRecordTest extends BaseIntegrationTest {
 
@@ -59,6 +61,7 @@ public class BinaryReaderBackedRecordTest extends BaseIntegrationTest {
                 "arr2d Array(Array(Int64)), " +
                 "arr3d Array(Array(Array(Int32)))" +
                 ") ORDER BY rowId").get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES " +
                 "(1, " +
@@ -151,6 +154,7 @@ public class BinaryReaderBackedRecordTest extends BaseIntegrationTest {
                 "single_arr Array(String), " +
                 "arr2d_empty Array(Array(Int64))" +
                 ") ORDER BY rowId").get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, [], ['single'], [[]])").get();
 

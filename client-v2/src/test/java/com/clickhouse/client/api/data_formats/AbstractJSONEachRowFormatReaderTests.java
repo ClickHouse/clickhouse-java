@@ -38,6 +38,8 @@ import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public abstract class AbstractJSONEachRowFormatReaderTests extends BaseIntegrationTest {
 
     /** Number of rows generated per primitive column. */
@@ -77,6 +79,7 @@ public abstract class AbstractJSONEachRowFormatReaderTests extends BaseIntegrati
             }
             create.append(") ORDER BY id");
             setupClient.execute(create.toString()).get().close();
+            waitForTableOnAllReplicas(setupClient, primitivesTable);
 
             StringBuilder insert = new StringBuilder("INSERT INTO ")
                     .append(primitivesTable).append(" VALUES ");

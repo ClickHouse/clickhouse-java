@@ -16,11 +16,15 @@ concurrency:
 jobs:
   test-with-cloud:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     strategy:
       matrix:
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
-    timeout-minutes: 20
+    # client-v2 runs about 18-20 minutes against Cloud
+    timeout-minutes: 30
     name: ${{ matrix.project }} + ClickHouse Cloud
     env:
       TEST_CLICKHOUSE_CONTAINER: none
@@ -67,7 +71,9 @@ jobs:
         run: mvn --also-make --batch-mode --no-transfer-progress -DskipTests=true -Dmaven.javadoc.skip=true install
       - name: Generate Database Name
         run: |
-          RANDOM_DB="clickhouse_java_test_${GITHUB_RUN_ID}_${RANDOM}"
+          # cloud-cleanup.yml drops this database, and the ones tests derive from its name,
+          # once the epoch-ms timestamp in the name is older than its TTL
+          RANDOM_DB="clickhouse_java_test_${GITHUB_RUN_ID}_${RANDOM}_$(date +%s%3N)"
           echo "TEST_DB_NAME=$RANDOM_DB" >> $GITHUB_ENV
           echo "Generated database name: $RANDOM_DB"
       - name: Create Temporary Database
@@ -103,15 +109,14 @@ jobs:
             "https://$TEST_CLICKHOUSE_HOST:8443/?database=$TEST_DB_NAME&wait_end_of_query=1" \
             --data-binary "SELECT 1"
       - name: Test ${{ matrix.project }}
+        # TestNG verbosity 5 prints each test as it starts and finishes, and the test output goes to the
+        # console instead of target/*-reports, so a slow or hanging run shows where it is.
         run: |
-          mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true verify
-      - name: Cleanup Database Unconditionally
-        if: always()
-        run: |
-          if [ -n "$TEST_DB_NAME" ]; then
-            DROP_STMT="DROP DATABASE IF EXISTS \`$TEST_DB_NAME\`"
-            echo "Cleaning up database: \`$TEST_DB_NAME\` with statement '$DROP_STMT'";
-            curl --fail-with-body -s -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" "https://$TEST_CLICKHOUSE_HOST:8443/?wait_end_of_query=1" --data-binary "$DROP_STMT";
-          else
-            echo "No database name was generated; skipping cleanup.";
-          fi;
+          mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true \
+            -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
+            verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          check_name: "Test report: ${{ matrix.project }} + ClickHouse Cloud"
