@@ -52,7 +52,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -76,7 +75,6 @@ public final class ClickHouseColumn implements Serializable {
     private static final String KEYWORD_MAP = ClickHouseDataType.Map.name();
     private static final String KEYWORD_NESTED = ClickHouseDataType.Nested.name();
     private static final String KEYWORD_VARIANT = ClickHouseDataType.Variant.name();
-    private static final Pattern VARIANT_SORT_KEY_SEPARATOR = Pattern.compile("\\s*,\\s*");
     private static final String KEYWORD_JSON = ClickHouseDataType.JSON.name();
     private static final String KEYWORD_QBIT = ClickHouseDataType.QBit.name();
 
@@ -1136,16 +1134,150 @@ public final class ClickHouseColumn implements Serializable {
 
     /**
      * Returns the name by which the server orders this column among the members of a {@code Variant}:
-     * the full type name, such as {@code Array(Int64)} or {@code LowCardinality(String)}, with the
-     * arguments separated by {@code ", "}. A type without arguments uses its data type name, so an
-     * alias sorts as the type it stands for.
+     * the canonical type name, such as {@code Array(Int64)}, {@code Decimal(9, 4)} or {@code Enum8('a' = 1)}.
      */
     private static String variantSortKey(ClickHouseColumn column) {
-        String typeName = column.getOriginalTypeName().trim();
-        if (typeName.indexOf('(') < 0) {
-            return column.getDataType().name();
+        return canonicalTypeName(column.getOriginalTypeName());
+    }
+
+    /**
+     * Writes a type name as the server does: aliases resolved at every level, {@code DecimalN(S)} and
+     * {@code Decimal(P)} as {@code Decimal(P, S)}, a bare {@code Enum} as {@code Enum8} or {@code Enum16},
+     * and arguments separated by {@code ", "}. Quoted text is kept as it is.
+     */
+    static String canonicalTypeName(String typeName) {
+        String type = typeName.trim();
+        int open = indexOfOutsideQuotes(type, '(');
+        String name = (open < 0 ? type : type.substring(0, open)).trim();
+        ClickHouseDataType dataType;
+        try {
+            dataType = ClickHouseDataType.of(name);
+        } catch (IllegalArgumentException e) {
+            return type; // a literal argument, such as a scale or a time zone
         }
-        return VARIANT_SORT_KEY_SEPARATOR.matcher(typeName).replaceAll(", ");
+        if (open < 0) {
+            return dataType == ClickHouseDataType.Decimal ? "Decimal(10, 0)" : dataType.name();
+        }
+
+        List<String> args = splitTypeArguments(type.substring(open + 1, type.lastIndexOf(')')));
+        switch (dataType) {
+            case Decimal:
+                return "Decimal(" + args.get(0) + ", " + (args.size() > 1 ? args.get(1) : "0") + ")";
+            case Decimal32:
+            case Decimal64:
+            case Decimal128:
+            case Decimal256:
+                return "Decimal(" + dataType.getMaxPrecision() + ", " + args.get(0) + ")";
+            case Enum:
+            case Enum8:
+            case Enum16:
+                return enumTypeName(dataType, args);
+            case Tuple:
+            case Nested:
+                List<String> elements = new ArrayList<>(args.size());
+                for (String arg : args) {
+                    int space = arg.indexOf(' ');
+                    boolean named = space > 0 && indexOfOutsideQuotes(arg, '(') > space;
+                    named = named || (space > 0 && arg.indexOf('(') < 0 && !isTypeName(arg));
+                    elements.add(named ? arg.substring(0, space) + " " + canonicalTypeName(arg.substring(space + 1))
+                            : canonicalTypeName(arg));
+                }
+                return dataType.name() + "(" + String.join(", ", elements) + ")";
+            case SimpleAggregateFunction:
+            case AggregateFunction:
+                List<String> params = new ArrayList<>(args.size());
+                for (int i = 0; i < args.size(); i++) {
+                    params.add(i == 0 ? args.get(i) : canonicalTypeName(args.get(i)));
+                }
+                return dataType.name() + "(" + String.join(", ", params) + ")";
+            default:
+                List<String> canonicalArgs = new ArrayList<>(args.size());
+                for (String arg : args) {
+                    canonicalArgs.add(canonicalTypeName(arg));
+                }
+                return dataType.name() + "(" + String.join(", ", canonicalArgs) + ")";
+        }
+    }
+
+    private static boolean isTypeName(String text) {
+        try {
+            ClickHouseDataType.of(text);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static String enumTypeName(ClickHouseDataType dataType, List<String> args) {
+        ClickHouseDataType enumType = dataType;
+        List<String> members = new ArrayList<>(args.size());
+        for (String arg : args) {
+            int eq = arg.lastIndexOf('=');
+            if (eq > arg.lastIndexOf('\'') && eq > 0) {
+                String value = arg.substring(eq + 1).trim();
+                members.add(arg.substring(0, eq).trim() + " = " + value);
+                if (enumType == ClickHouseDataType.Enum) {
+                    try {
+                        int v = Integer.parseInt(value);
+                        if (v < Byte.MIN_VALUE || v > Byte.MAX_VALUE) {
+                            enumType = ClickHouseDataType.Enum16;
+                        }
+                    } catch (NumberFormatException e) {
+                        // keep the type as written
+                    }
+                }
+            } else {
+                members.add(arg);
+            }
+        }
+        if (enumType == ClickHouseDataType.Enum) {
+            enumType = members.size() > Byte.MAX_VALUE - Byte.MIN_VALUE + 1 ? ClickHouseDataType.Enum16
+                    : ClickHouseDataType.Enum8;
+        }
+        return enumType.name() + "(" + String.join(", ", members) + ")";
+    }
+
+    private static int indexOfOutsideQuotes(String text, char ch) {
+        boolean quoted = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\' && quoted) {
+                i++;
+            } else if (c == '\'') {
+                quoted = !quoted;
+            } else if (c == ch && !quoted) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Splits the arguments of a type on the top-level commas, outside quotes and brackets. */
+    private static List<String> splitTypeArguments(String text) {
+        List<String> args = new ArrayList<>();
+        boolean quoted = false;
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\' && quoted) {
+                i++;
+            } else if (c == '\'') {
+                quoted = !quoted;
+            } else if (!quoted && c == '(') {
+                depth++;
+            } else if (!quoted && c == ')') {
+                depth--;
+            } else if (!quoted && depth == 0 && c == ',') {
+                args.add(text.substring(start, i).trim());
+                start = i + 1;
+            }
+        }
+        String last = text.substring(start).trim();
+        if (!last.isEmpty() || !args.isEmpty()) {
+            args.add(last);
+        }
+        return args;
     }
 
     public boolean isFirstColumn() {
