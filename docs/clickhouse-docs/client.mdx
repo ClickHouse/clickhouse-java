@@ -1045,48 +1045,10 @@ When you need the server column types, or an accessor that the `JSONEachRow` rea
 
 Add the JSON library of your factory to the application. `client-v2` declares Jackson and Gson as `provided` dependencies, so your build does not get them through the client. Without the library, the constructor of the factory fails with `NoClassDefFoundError`.
 
-<Tabs>
-<Tab title="Maven">
+Take the dependency lines for Maven or Gradle and the latest version from the official repository of the library:
 
-```xml
-<!-- for JacksonJsonParserFactory -->
-<dependency>
-    <groupId>com.fasterxml.jackson.core</groupId>
-    <artifactId>jackson-databind</artifactId>
-    <version>2.22.4</version>
-</dependency>
-<!-- or for GsonJsonParserFactory -->
-<dependency>
-    <groupId>com.google.code.gson</groupId>
-    <artifactId>gson</artifactId>
-    <version>2.10.1</version>
-</dependency>
-```
-
-</Tab>
-<Tab title="Gradle (Kotlin)">
-
-```kotlin
-// for JacksonJsonParserFactory
-implementation("com.fasterxml.jackson.core:jackson-databind:2.22.4")
-// or for GsonJsonParserFactory
-implementation("com.google.code.gson:gson:2.10.1")
-```
-
-</Tab>
-<Tab title="Gradle">
-
-```groovy
-// for JacksonJsonParserFactory
-implementation 'com.fasterxml.jackson.core:jackson-databind:2.22.4'
-// or for GsonJsonParserFactory
-implementation 'com.google.code.gson:gson:2.10.1'
-```
-
-</Tab>
-</Tabs>
-
-The client is built with Jackson 2.22.4 and Gson 2.10.1. `JacksonJsonParserFactory` needs `jackson-databind` 2.11 or a later 2.x version. It does not work with Jackson 3, because Jackson 3 uses different package names. `GsonJsonParserFactory` needs Gson 2.8.9 or later.
+- `JacksonJsonParserFactory`: [Jackson databind 2.x](https://github.com/FasterXML/jackson-databind/tree/2.x) (`com.fasterxml.jackson.core:jackson-databind`). It needs version 2.11 or a later 2.x version. It does not work with Jackson 3 (`tools.jackson.core`), because Jackson 3 uses different package names.
+- `GsonJsonParserFactory`: [Gson](https://github.com/google/gson) (`com.google.code.gson:gson`). It needs version 2.8.9 or later.
 
 Then set the format `JSONEachRow` in the query settings, and give the reader a parser of the factory for each response. The reader and the factories are in the package `com.clickhouse.client.api.data_formats`, and `ClickHouseFormat` is in `com.clickhouse.data`.
 
