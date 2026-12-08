@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc;
 
 import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.DataStreamWriter;
 import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.data_formats.ClickHouseFormatReader;
 import com.clickhouse.client.api.data_formats.JSONEachRowFormatReader;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -89,6 +91,10 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         if (closed) {
             throw new SQLException("Statement is closed", ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
         }
+    }
+
+    protected boolean isEscapeProcessingEnabled() {
+        return escapeProcessingEnabled;
     }
 
     private String parseJdbcEscapeSyntax(String sql) {
@@ -259,12 +265,11 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
 
     private void closeCurrentResultSet() {
         if (currentResultSet != null) {
-            LOG.debug("Previous result set is open [resultSet = " + currentResultSet + "]");
             // Closing request blindly assuming that user do not care about it anymore (DDL request for example)
             try {
                 currentResultSet.close();
             } catch (Exception e) {
-                LOG.error("Failed to close previous result set", e);
+                LOG.debug("Failed to close previous result set", e);
             } finally {
                 currentResultSet = null; // no need to remember we have closed it already
             }
@@ -282,11 +287,27 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
             queryId = queryIdGenerator == null ? UUID.randomUUID().toString() : queryIdGenerator.get();
         }
         lastQueryId = queryId;
-        LOG.debug("Query ID: {}", lastQueryId);
         return queryId;
     }
 
     protected ResultSetImpl executeQueryImpl(String sql, QuerySettings settings) throws SQLException {
+        ensureOpen();
+        String nativeSql = parseJdbcEscapeSyntax(sql);
+        return executeQueryInternal(nativeSql, settings,
+                mergedSettings -> connection.getClient().query(nativeSql, mergedSettings));
+    }
+
+    protected ResultSetImpl executeQueryStreamImpl(String sqlTemplate, DataStreamWriter writer, QuerySettings settings) throws SQLException {
+        return executeQueryInternal(sqlTemplate, settings,
+                mergedSettings -> connection.getClient().queryStream(sqlTemplate, writer, mergedSettings));
+    }
+
+    private interface QueryFutureSupplier {
+        CompletableFuture<QueryResponse> execute(QuerySettings mergedSettings) throws SQLException;
+    }
+
+    private ResultSetImpl executeQueryInternal(String sqlForState, QuerySettings settings,
+                                               QueryFutureSupplier queryExecutor) throws SQLException {
         ensureOpen();
 
         // Closing before trying to do next request. Otherwise, deadlock because previous connection will not be
@@ -300,16 +321,15 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
             this.closed = false;
         }
 
-        QuerySettings mergedSettings = QuerySettings.merge(settings, new  QuerySettings());
+        QuerySettings mergedSettings = QuerySettings.merge(settings, new QuerySettings());
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         QueryResponse response = null;
         try {
-            lastStatementSql = parseJdbcEscapeSyntax(sql);
-            LOG.trace("SQL Query: {}", lastStatementSql); // this is not secure for create statements because of passwords
+            lastStatementSql = sqlForState;
             if (queryTimeout == 0) {
-                response = connection.getClient().query(lastStatementSql, mergedSettings).get();
+                response = queryExecutor.execute(mergedSettings).get();
             } else {
-                response = connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
+                response = queryExecutor.execute(mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
             }
 
             ClickHouseFormatReader reader;
@@ -336,18 +356,18 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                 try {
                     writtenRows = response.getWrittenRows();
                 } catch (Exception e) {
-                    LOG.debug("Failed to read written-rows count from response; defaulting to 0", e);
+                    // ignore: the written-rows count stays 0
                 }
                 this.currentUpdateCount = (int) Math.min(writtenRows, Integer.MAX_VALUE);
                 try {
                     reader.close();
                 } catch (Exception closeEx) {
-                    LOG.warn("Failed to close reader when schema is null", closeEx);
+                    LOG.debug("Failed to close reader when schema is null", closeEx);
                 } finally {
                     try {
                         response.close();
                     } catch (Exception closeRespEx) {
-                        LOG.warn("Failed to close response when schema is null", closeRespEx);
+                        LOG.debug("Failed to close response when schema is null", closeRespEx);
                     }
                 }
                 onResultSetClosed(null);
@@ -359,7 +379,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                 try {
                     response.close();
                 } catch (Exception ex) {
-                    LOG.warn("Failed to close response after exception", ex);
+                    LOG.debug("Failed to close response after exception", ex);
                 }
             }
             handleSocketTimeoutException(e);
@@ -405,11 +425,35 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         QuerySettings mergedSettings = QuerySettings.merge(connection.getDefaultQuerySettings(), settings);
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = parseJdbcEscapeSyntax(sql);
-        LOG.trace("SQL Query: {}", lastStatementSql);
         int updateCount = 0;
         try (QueryResponse response = queryTimeout == 0 ? connection.getClient().query(lastStatementSql, mergedSettings).get()
                 : connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
             updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
+            lastQueryId = response.getQueryId();
+        } catch (Exception e) {
+            handleSocketTimeoutException(e);
+            throwOnExecutionTimeout(e, mergedSettings.getQueryId());
+            throw ExceptionUtils.toSqlState(e);
+        }
+
+        return updateCount;
+    }
+
+    protected long executeUpdateStreamImpl(String sqlTemplate, DataStreamWriter writer, QuerySettings settings) throws SQLException {
+        ensureOpen();
+
+        if (resultSetAutoClose) {
+            closeCurrentResultSet();
+        }
+
+        QuerySettings mergedSettings = QuerySettings.merge(connection.getDefaultQuerySettings(), settings);
+        mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
+        lastStatementSql = sqlTemplate;
+        long updateCount = 0;
+        try (QueryResponse response = queryTimeout == 0
+                ? connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get()
+                : connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
+            updateCount = Math.max(0L, response.getWrittenRows());
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
             handleSocketTimeoutException(e);
@@ -440,7 +484,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                 try {
                     resultSet.close();
                 } catch (Exception e) {
-                    LOG.error("Failed to close result set", e);
+                    LOG.debug("Failed to close result set", e);
                 }
             }
         }
@@ -498,7 +542,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                         getConnection().getClient().getConfiguration().getOrDefault(ClientConfigProperties.ASYNC_OPERATIONS.getKey(),
                         ClientConfigProperties.ASYNC_OPERATIONS.getDefaultValue()));
             } catch (Exception e) {
-                LOG.error("Failed to read client configuration " + ClientConfigProperties.ASYNC_OPERATIONS.getKey(), e);
+                LOG.warn("Failed to read client configuration " + ClientConfigProperties.ASYNC_OPERATIONS.getKey(), e);
                 isAsyncEnabled = false;
             }
 
@@ -527,13 +571,13 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         try (QueryResponse response = connection.getClient().query(String.format("KILL QUERY%sWHERE query_id = '%s'",
                 connection.onCluster ? " ON CLUSTER " + SQLUtils.enquoteIdentifier(connection.cluster, true) + ' ' : ' ',
                 queryId), cancelSettings).get()){
-            LOG.debug("Query {} was killed by {}", queryId, response.getQueryId());
+            // nothing to read: the query is cancelled
         } catch (Exception e) {
             ServerException se = ClientUtils.findCause(e, ServerException.class);
             if (se != null && se.getCode() == ServerException.NOTHING_TO_KILL) {
                 // The query is not running (it is finished or not started yet). A server with `kill_throw_if_noop`
                 // enabled (the default since 26.11) reports this as an error, but there is nothing to cancel.
-                LOG.debug("Query {} was not killed because it is not running: {}", queryId, se.getMessage());
+                LOG.debug("Query was not killed because it is not running");
                 return;
             }
             throw new SQLException(e);
