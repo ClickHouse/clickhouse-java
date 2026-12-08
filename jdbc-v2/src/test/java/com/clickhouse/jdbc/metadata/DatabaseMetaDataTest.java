@@ -1765,9 +1765,9 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection()) {
             DatabaseMetaData dbmd = conn.getMetaData();
             int majorVersion = dbmd.getDatabaseMajorVersion();
-            String version =  getServerVersion();
-            int majorVersionOfServer = Integer.parseInt(version.split("\\.")[0]);
-            assertEquals(majorVersion, majorVersionOfServer, "Major version");
+            Set<ClickHouseVersion> replicaVersions = getReplicaVersions(conn);
+            assertTrue(replicaVersions.stream().anyMatch(v -> v.getMajorVersion() == majorVersion),
+                    "Major version " + majorVersion + " does not match any replica version " + replicaVersions);
         }
     }
 
@@ -1777,10 +1777,31 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection()) {
             DatabaseMetaData dbmd = conn.getMetaData();
             int minorVersion = dbmd.getDatabaseMinorVersion();
-            String version =  getServerVersion();
-            int minorVersionOfServer = Integer.parseInt(version.split("\\.")[1]);
-            assertEquals(minorVersion, minorVersionOfServer, "Minor version");
+            Set<ClickHouseVersion> replicaVersions = getReplicaVersions(conn);
+            assertTrue(replicaVersions.stream().anyMatch(v -> v.getMinorVersion() == minorVersion),
+                    "Minor version " + minorVersion + " does not match any replica version " + replicaVersions);
         }
+    }
+
+    /**
+     * Returns the versions of all replicas the connection can be routed to. Every HTTP request may land on a
+     * different replica, and during a rolling upgrade replicas run different versions, so the metadata methods
+     * cannot be compared against a single separately queried {@code version()}. Versions are parsed with
+     * {@link ClickHouseVersion} rather than the driver's own parsing so the check is independent of the code under test.
+     */
+    private static Set<ClickHouseVersion> getReplicaVersions(Connection conn) throws SQLException {
+        String sql = ClickHouseServerForTest.isCloud() || ClickHouseServerForTest.isCluster()
+                ? "SELECT DISTINCT version() FROM clusterAllReplicas('default', system.one)"
+                : "SELECT version()";
+        sql += " FORMAT RowBinaryWithNamesAndTypes";
+        Set<ClickHouseVersion> versions = new HashSet<>();
+        try (Statement stmt = conn.createStatement(); ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                versions.add(ClickHouseVersion.of(rs.getString(1)));
+            }
+        }
+        assertFalse(versions.isEmpty(), "No server versions returned by: " + sql);
+        return versions;
     }
 
     @Test(groups = {"integration"})
