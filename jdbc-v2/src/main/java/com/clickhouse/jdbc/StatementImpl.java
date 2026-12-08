@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc;
 
 import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.DataStreamWriter;
 import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.data_formats.ClickHouseFormatReader;
 import com.clickhouse.client.api.data_formats.JSONEachRowFormatReader;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -89,6 +91,10 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         if (closed) {
             throw new SQLException("Statement is closed", ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
         }
+    }
+
+    protected boolean isEscapeProcessingEnabled() {
+        return escapeProcessingEnabled;
     }
 
     private String parseJdbcEscapeSyntax(String sql) {
@@ -286,6 +292,23 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
 
     protected ResultSetImpl executeQueryImpl(String sql, QuerySettings settings) throws SQLException {
         ensureOpen();
+        String nativeSql = parseJdbcEscapeSyntax(sql);
+        return executeQueryInternal(nativeSql, settings,
+                mergedSettings -> connection.getClient().query(nativeSql, mergedSettings));
+    }
+
+    protected ResultSetImpl executeQueryStreamImpl(String sqlTemplate, DataStreamWriter writer, QuerySettings settings) throws SQLException {
+        return executeQueryInternal(sqlTemplate, settings,
+                mergedSettings -> connection.getClient().queryStream(sqlTemplate, writer, mergedSettings));
+    }
+
+    private interface QueryFutureSupplier {
+        CompletableFuture<QueryResponse> execute(QuerySettings mergedSettings) throws SQLException;
+    }
+
+    private ResultSetImpl executeQueryInternal(String sqlForState, QuerySettings settings,
+                                               QueryFutureSupplier queryExecutor) throws SQLException {
+        ensureOpen();
 
         // Closing before trying to do next request. Otherwise, deadlock because previous connection will not be
         // release before this one completes.
@@ -298,15 +321,15 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
             this.closed = false;
         }
 
-        QuerySettings mergedSettings = QuerySettings.merge(settings, new  QuerySettings());
+        QuerySettings mergedSettings = QuerySettings.merge(settings, new QuerySettings());
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         QueryResponse response = null;
         try {
-            lastStatementSql = parseJdbcEscapeSyntax(sql);
+            lastStatementSql = sqlForState;
             if (queryTimeout == 0) {
-                response = connection.getClient().query(lastStatementSql, mergedSettings).get();
+                response = queryExecutor.execute(mergedSettings).get();
             } else {
-                response = connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
+                response = queryExecutor.execute(mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
             }
 
             ClickHouseFormatReader reader;
@@ -406,6 +429,31 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         try (QueryResponse response = queryTimeout == 0 ? connection.getClient().query(lastStatementSql, mergedSettings).get()
                 : connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
             updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
+            lastQueryId = response.getQueryId();
+        } catch (Exception e) {
+            handleSocketTimeoutException(e);
+            throwOnExecutionTimeout(e, mergedSettings.getQueryId());
+            throw ExceptionUtils.toSqlState(e);
+        }
+
+        return updateCount;
+    }
+
+    protected long executeUpdateStreamImpl(String sqlTemplate, DataStreamWriter writer, QuerySettings settings) throws SQLException {
+        ensureOpen();
+
+        if (resultSetAutoClose) {
+            closeCurrentResultSet();
+        }
+
+        QuerySettings mergedSettings = QuerySettings.merge(connection.getDefaultQuerySettings(), settings);
+        mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
+        lastStatementSql = sqlTemplate;
+        long updateCount = 0;
+        try (QueryResponse response = queryTimeout == 0
+                ? connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get()
+                : connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
+            updateCount = Math.max(0L, response.getWrittenRows());
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
             handleSocketTimeoutException(e);

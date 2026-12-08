@@ -607,7 +607,7 @@ public abstract class SqlParserFacade {
         }
     }
 
-    private static void parseParameters(String originalQuery, ParsedPreparedStatement stmt) {
+    public static void parseParameters(String originalQuery, ParsedPreparedStatement stmt) {
         int len = originalQuery.length();
         for (int i = 0; i < len; i++) {
             char ch = originalQuery.charAt(i);
