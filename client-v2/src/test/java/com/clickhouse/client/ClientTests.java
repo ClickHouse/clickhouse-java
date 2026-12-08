@@ -62,6 +62,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static java.time.temporal.ChronoUnit.MILLIS;
 import static java.time.temporal.ChronoUnit.SECONDS;
 import static org.testng.AssertJUnit.fail;
@@ -611,6 +612,7 @@ public class ClientTests extends BaseIntegrationTest {
         try (Client client = newClient().build()) {
             client.execute("DROP TABLE IF EXISTS server_settings_test_table");
             client.execute("CREATE TABLE server_settings_test_table (v Float) ORDER BY ()");
+            waitForTableOnAllReplicas(client, "server_settings_test_table");
 
             final String queryId = UUID.randomUUID().toString();
             InsertSettings insertSettings = new InsertSettings()
