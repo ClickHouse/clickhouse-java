@@ -97,11 +97,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     private final Set<String> matchedCatalogKnownIssues = ConcurrentHashMap.newKeySet();
 
     /**
-     * ClickHouse versions before 26.8 parse decimal float literals in {@code VALUES} inexactly
-     * (subnormal {@code Float64} values underflow to zero and some {@code Float32} values shift by 1 ULP).
+     * ClickHouse versions before 26.7 parse decimal float literals in {@code VALUES} inexactly
+     * (subnormal values can underflow to zero and some values shift by 1 ULP).
      */
     private boolean hasLegacyFloatLiteralParsing() {
-        return ClickHouseVersion.of(getServerVersion()).check("(,26.8)");
+        return ClickHouseVersion.of(getServerVersion()).check("(,26.7)");
     }
 
     protected void configureConnectionProperties(Properties properties) {
@@ -543,6 +543,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 if (!Float.isFinite(ef) || !Float.isFinite(af)) {
                     return false;
                 }
+                if (ef != 0.0f && Math.abs(ef) < Float.MIN_NORMAL && af == 0.0f) {
+                    continue;
+                }
                 int eb = Float.floatToRawIntBits(ef);
                 int ab = Float.floatToRawIntBits(af);
                 if ((eb < 0) != (ab < 0) || Math.abs((long) eb - (long) ab) > 1L) {
@@ -553,6 +556,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 double ad = Double.parseDouble(a);
                 if (!Double.isFinite(ed) || !Double.isFinite(ad)) {
                     return false;
+                }
+                if (ed != 0.0d && Math.abs(ed) < Double.MIN_NORMAL && ad == 0.0d) {
+                    continue;
                 }
                 long eb = Double.doubleToRawLongBits(ed);
                 long ab = Double.doubleToRawLongBits(ad);
