@@ -595,6 +595,7 @@ This hybrid approach allows you to use standard JDBC for simple CRUD and metadat
 <common-pitfalls>
 - **Format selection scope** — format selection can be configured via connection properties (`format=JSONEachRow` or setting `jdbc_json_parser_factory`), but standard JDBC `ResultSet` requires compatible row formats (`RowBinaryWithNamesAndTypes` or `JSONEachRow`). Other wire formats like `Native` or `Parquet` require dropping down to the Java Client.
 - **Row-oriented output only** — no column-oriented or parallel block consumption.
+- **No `WITH TOTALS` row** — a `ResultSet` has no totals row, because the server does not write it in the binary formats or `JSONEachRow`, and the driver raises no error. Use `WITH ROLLUP` (one key) or `GROUPING SETS ((key1, key2), ())` and select `grouping(...)` to find the grand total row, or read a `JSON` response through the Java Client ([Reading Totals](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-totals)).
 - **Type mapping layer** may lose precision or structure for complex types.
 - **Text INSERT overhead** — default SQL-based inserts are slower than binary streaming. Use the [Java Client](integration-client.md) for maximum throughput.
 

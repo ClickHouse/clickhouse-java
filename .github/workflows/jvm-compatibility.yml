@@ -83,6 +83,9 @@ jobs:
     name: ${{ matrix.vendor }} JDK ${{ matrix.java }}
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     timeout-minutes: 45
     env:
       PROJECT_VERSION: ${{ needs.build.outputs.project_version }}
@@ -181,3 +184,8 @@ jobs:
           printf '%s\n' "$OUTPUT"
           [[ "$OUTPUT" == *"Inserted 10 records"* ]]
           [[ "$OUTPUT" == *"Query returned 10 records"* ]]
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          check_name: "Test report: ${{ matrix.vendor }} JDK ${{ matrix.java }}"
