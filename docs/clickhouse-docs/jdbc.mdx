@@ -840,14 +840,24 @@ try (PreparedStatement ps = conn.prepareStatement("INSERT INTO mytable VALUES (?
 `JSONEachRow` result sets are in beta. Their behavior can change in a later release.
 </Note>
 
-By default, the driver reads results in `RowBinaryWithNamesAndTypes`. It can also read them in `JSONEachRow`, with the `JSONEachRowFormatReader` of the client (see [Reading JSONEachRow](/integrations/language-clients/java/client#reading-jsoneachrow)). Use it, for example, to get a `JSON` column from `getObject(...)` as nested maps of Jackson or Gson.
+By default, the driver reads results in `RowBinaryWithNamesAndTypes`. It can also read them in `JSONEachRow`, with the `JSONEachRowFormatReader` of the client (see [Reading JSONEachRow](/integrations/language-clients/java/client#reading-jsoneachrow)). Use it, for example, in these cases:
 
-Set two connection properties:
+- Code that uses only the JDBC API must get a `JSON`, `Map`, `Array` or `Tuple` column from `getObject(...)` as the `Map` and `List` objects of Jackson or Gson.
+- Your application converts these values to its own classes with its `ObjectMapper` or `Gson` (see [Use cases](/integrations/language-clients/java/client#jsoneachrow-use-cases)).
 
-- `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`): the full class name of a `JsonParserFactory`: `com.clickhouse.client.api.data_formats.JacksonJsonParserFactory`, `com.clickhouse.client.api.data_formats.GsonJsonParserFactory`, or a class of your own. A class of your own must be public (a nested class must be `static`) and have a public constructor with no arguments. The driver loads the class when it creates the connection. Add the JSON library of the factory (Jackson or Gson) to the application. Without this property, a `JSONEachRow` result fails with `SQLException`.
+### Setup {#jsoneachrow-setup}
+
+The driver does not include a JSON library. It gives only the interface `JsonParserFactory` and the two factories of the client, `JacksonJsonParserFactory` and `GsonJsonParserFactory`. Add the JSON library of your factory to the application:
+
+- With Maven or Gradle, add `com.fasterxml.jackson.core:jackson-databind` (it brings `jackson-core` and `jackson-annotations`) or `com.google.code.gson:gson`. The client docs give the lines and the versions (see [Setup](/integrations/language-clients/java/client#jsoneachrow-setup)).
+- When you add the driver jar to the classpath yourself, for example in a SQL tool, also add the jars `jackson-databind`, `jackson-core` and `jackson-annotations`.
+
+Without the library, `DriverManager.getConnection(...)` fails. The `all` jar of `clickhouse-jdbc` has no Jackson classes and no Gson classes. It also relocates the `com.google` packages. For this reason, `GsonJsonParserFactory` fails with `NoClassDefFoundError` with that jar, also when Gson is on the classpath. Use `JacksonJsonParserFactory` with the `all` jar.
+
+Then set two connection properties:
+
+- `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`): the full class name of a `JsonParserFactory`: `com.clickhouse.client.api.data_formats.JacksonJsonParserFactory`, `com.clickhouse.client.api.data_formats.GsonJsonParserFactory`, or a class of your own. A class of your own must be public (a nested class must be `static`) and have a public constructor with no arguments. The driver loads the class when it creates the connection. Without this property, a `JSONEachRow` result fails with `SQLException`.
 - `format` (`ClientConfigProperties.INPUT_OUTPUT_FORMAT`): `JSONEachRow`.
-
-The `all` jar of `clickhouse-jdbc` relocates the `com.google` packages and has no Gson classes. For this reason, `GsonJsonParserFactory` fails with `NoClassDefFoundError` with that jar, also when Gson is on the classpath. Use `JacksonJsonParserFactory` with the `all` jar.
 
 ```java
 Properties properties = new Properties();
@@ -869,6 +879,8 @@ try (Connection conn = DriverManager.getConnection("jdbc:ch:http://localhost:812
 }
 ```
 
+### Values {#jsoneachrow-values}
+
 The parser decides the Java class of each value, as in the client (see [Numbers](/integrations/language-clients/java/client#jsoneachrow-numbers)):
 
 - With `JacksonJsonParserFactory`, a `Decimal` value with a fraction is a `Double` and can lose precision with no error, also with the default server settings. For exact values, set `clickhouse_setting_output_format_json_quote_decimals=1` as in the example, use `GsonJsonParserFactory`, or use a factory that enables `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS`. With `output_format_json_quote_decimals=1`, a `Decimal` value is a string: `getBigDecimal(...)` returns the exact value, `getObject(...)` returns a `String`, and `getDouble(...)` fails. Do not also set `json_disable_number_quoting`, because it sets `output_format_json_quote_decimals` back to `0`.
@@ -878,7 +890,9 @@ The parser decides the Java class of each value, as in the client (see [Numbers]
 - A JSON array is a `List`: `getArray(...)` fails, so read it with `getObject(...)`.
 - Date and time values are strings: `getTimestamp(...)` fails, so read them with `getString(...)`.
 
-The example [jdbc-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/jdbc-v2-json-processors) reads a table with the Jackson and Gson factories, and with a custom factory of each library.
+### Example {#jsoneachrow-example}
+
+The example [jdbc-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/jdbc-v2-json-processors) ([`JdbcV2JsonProcessorsExample.java`](https://github.com/ClickHouse/clickhouse-java/blob/main/examples/jdbc-v2-json-processors/src/main/java/com/clickhouse/examples/jdbc_v2/json_processors/JdbcV2JsonProcessorsExample.java)) creates a table with a `JSON` column `payload`, inserts rows, and reads the table four times: with `JacksonJsonParserFactory`, with `GsonJsonParserFactory`, and with a subclass of each factory. The subclasses are `public static` nested classes, so their names in `jdbc_json_parser_factory` have the form `Outer$Inner`. They change the settings of the library and convert `payload` to a `Payload` class.
 
 ## Observability & Monitoring {#jdbc-v2-o11y}
 

@@ -510,6 +510,8 @@ The response format can be configured using the `format` connection property (`C
 
 JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in, is in beta, and requires configuring a `JsonParserFactory`. The parser of the factory decides the Java class of each value.
 
+The driver has only the `JsonParserFactory` interface and the two factories (`JacksonJsonParserFactory`, `GsonJsonParserFactory`), not the JSON libraries: Jackson and Gson are `provided` dependencies. Add `com.fasterxml.jackson.core:jackson-databind` (2.11 or a later 2.x version) or `com.google.code.gson:gson` (2.8.9 or later) to the application. The `clickhouse-jdbc` `all` jar has neither library.
+
 1. **Configure Driver Properties:**
    Set `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`) to the fully-qualified class name of a `JsonParserFactory` implementation (such as `JacksonJsonParserFactory` or `GsonJsonParserFactory`).
    Set `format` (`ClientConfigProperties.INPUT_OUTPUT_FORMAT`) to `"JSONEachRow"`.
