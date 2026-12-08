@@ -325,7 +325,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         QueryResponse response = null;
         try {
-            lastStatementSql = parseJdbcEscapeSyntax(sql);
+            lastStatementSql = sqlForState;
             if (queryTimeout == 0) {
                 response = queryExecutor.execute(mergedSettings).get();
             } else {
