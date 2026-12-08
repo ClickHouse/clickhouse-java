@@ -1149,7 +1149,10 @@ public class QueryTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testFloatDataTypes() {
-        final boolean usesPreciseFloatParsing = isVersionMatch("[26.7,)");
+        // precise_float_parsing is on by default from 26.7, but a server can turn it off (the ClickHouse Cloud
+        // service of cloud.yml has it off)
+        final boolean usesPreciseFloatParsing = client.queryAll(
+                "SELECT toUInt8(getSetting('precise_float_parsing')) AS precise").get(0).getInteger("precise") == 1;
         final float expectedMaxFloat32 = usesPreciseFloatParsing ? Float.MAX_VALUE : 3.4028233E38F;
         final double expectedMinFloat64 = usesPreciseFloatParsing ? Double.MIN_VALUE : 0.0D;
 
@@ -2128,6 +2131,38 @@ public class QueryTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"})
+    public void testGetStringOfArraysInParallelReaders() throws Exception {
+        final int concurrency = 4;
+        final int rows = 10_000;
+        final String sql = "SELECT number, [toString(number), 'x'] AS s, [number, number + 1] AS n FROM numbers(" + rows + ")";
+        ExecutorService executor = Executors.newFixedThreadPool(concurrency);
+        try {
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < concurrency; i++) {
+                futures.add(executor.submit(() -> {
+                    int count = 0;
+                    try (QueryResponse response = client.query(sql).get();
+                         ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response)) {
+                        while (reader.hasNext()) {
+                            reader.next();
+                            long number = reader.getLong("number");
+                            Assert.assertEquals(reader.getString("s"), "['" + number + "', 'x']");
+                            Assert.assertEquals(reader.getString("n"), "[" + number + ", " + (number + 1) + "]");
+                            count++;
+                        }
+                    }
+                    return count;
+                }));
+            }
+            for (Future<Integer> future : futures) {
+                Assert.assertEquals(future.get(30, TimeUnit.SECONDS).intValue(), rows);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testQueryReadToPOJO() {
         int limit = 10;
         final String sql = "SELECT toInt32(rand32()) as id, toInt32(number * 10) as age, concat('name_', toString(number + 1)) as name, true as bool " +
@@ -2273,7 +2308,7 @@ public class QueryTests extends BaseIntegrationTest {
     protected Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         boolean isSecure = isCloud();
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isSecure)
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
@@ -2284,6 +2319,8 @@ public class QueryTests extends BaseIntegrationTest {
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
                 .serverSetting(ServerSettings.ASYNC_INSERT, "0");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 
     @Test(groups = {"integration"})

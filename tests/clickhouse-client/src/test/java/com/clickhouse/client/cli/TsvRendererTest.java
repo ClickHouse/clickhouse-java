@@ -238,11 +238,53 @@ public class TsvRendererTest {
         assertEquals(render(type, value), expected);
     }
 
+    @DataProvider
+    public Object[][] trimmedFixedStrings() {
+        // jdbc-v2 gives the text of a FixedString column without the trailing zero bytes. The server writes all N
+        // bytes.
+        return new Object[][] {
+                {"FixedString(4)", "ab", "ab\\0\\0"},
+                {"Nullable(FixedString(3))", "é", "é\\0"},
+                {"LowCardinality(FixedString(2))", "", "\\0\\0"},
+                {"LowCardinality(Nullable(FixedString(2)))", "z", "z\\0"},
+                {"SimpleAggregateFunction(any, Nullable(FixedString(3)))", "w", "w\\0\\0"},
+                {"Nullable(FixedString(2))", null, "\\N"},
+                {"FixedString(4)", "\0a", "\\0a\\0\\0"},
+                // A value of N bytes gets no more zero bytes.
+                {"FixedString(4)", "ab\0\0", "ab\\0\\0"},
+                // A value of more than N bytes is not cut. (Bytes that are not valid UTF-8 read as U+FFFD, 3 bytes;
+                // the server writes the original bytes: [string-invalid-utf8] in allowlist.txt.)
+                {"FixedString(2)", "\uFFFDa", "\uFFFDa"},
+                // A FixedString value in a container keeps its N bytes in jdbc-v2. A String member of a Variant and
+                // a String column get no zero bytes.
+                {"Array(FixedString(3))", Arrays.asList("x\0\0", null), "['x\\0\\0',NULL]"},
+                {"Variant(FixedString(4), String, UInt8)", "ab", "ab"},
+                {"String", "ab", "ab"},
+        };
+    }
+
+    @Test(dataProvider = "trimmedFixedStrings")
+    public void testRenderTrimmedFixedString(String type, Object value, String expected) {
+        TsvOutput out = new TsvOutput();
+        new TsvRenderer(type, true).render(out, value, false);
+        assertEquals(out.toString(), expected);
+    }
+
+    @Test
+    public void testRenderFixedStringOfClient() {
+        // client-v2 gives all N bytes. A shorter value is written as the client gives it, so that the diff shows it.
+        assertEquals(render("FixedString(4)", "ab\0\0"), "ab\\0\\0");
+        assertEquals(render("FixedString(4)", "ab"), "ab");
+    }
+
     @Test
     public void testRenderRaw() {
         TsvOutput out = new TsvOutput();
         new TsvRenderer("Nullable(String)").render(out, "a\tb", true);
         assertEquals(out.toString(), "a\tb");
+        out = new TsvOutput();
+        new TsvRenderer("Nullable(FixedString(4))", true).render(out, "a\tb", true);
+        assertEquals(out.toString(), "a\tb\0");
     }
 
     @DataProvider

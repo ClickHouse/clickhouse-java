@@ -2922,6 +2922,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testStickyReplica() {
+        if (isCloud()) {
+            // https://clickhouse.com/docs/products/cloud/features/infrastructure/replica-aware-routing
+            throw new SkipException("Replica-aware routing is not enabled on the Cloud test service");
+        }
         final String replicaKey = UUID.randomUUID().toString();
         QuerySettings stickyReplica = new QuerySettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaKey);
 
