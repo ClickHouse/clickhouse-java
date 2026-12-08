@@ -63,10 +63,8 @@ public class ClientNodeSelector {
     public Endpoint getNextAliveNode(Endpoint failedEndpoint) {
         for (EndpointState state : endpointStates) {
             if (state.getEndpoint().equals(failedEndpoint)) {
-                // A failure of an endpoint that is quarantined already only extends the quarantine.
-                if (state.markFailed(DEFAULT_QUARANTINE_MS)) {
-                    LOG.warn("Endpoint {} quarantined for {} ms", failedEndpoint.getHost(), DEFAULT_QUARANTINE_MS);
-                }
+                state.markFailed(DEFAULT_QUARANTINE_MS);
+                LOG.warn("Endpoint {} quarantined for {} ms", failedEndpoint.getHost(), DEFAULT_QUARANTINE_MS);
                 break;
             }
         }

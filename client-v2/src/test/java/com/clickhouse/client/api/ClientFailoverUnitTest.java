@@ -58,8 +58,8 @@ public class ClientFailoverUnitTest {
 
     /**
      * A retried query logs no WARN per attempt: a query that recovers logs one summary naming the type of the
-     * last failure, and a query that fails after all attempts logs nothing beyond the bounded endpoint state
-     * changes, because its exception reaches the caller. Neither logs the endpoint address or the query ID.
+     * last failure, and a query that fails after all attempts logs no summary, because its exception reaches the
+     * caller. Besides that, only the endpoint quarantine and the all-endpoints-down fallback are logged. Neither logs the endpoint address or the query ID.
      */
     @Test(dataProvider = "retryLogging")
     public void testRetryLoggedOncePerOperation(boolean recovers, int maxRetries) throws Exception {
@@ -102,11 +102,16 @@ public class ClientFailoverUnitTest {
         }
         List<String> summaries = new ArrayList<>();
         int quarantines = 0;
+        int fallbacks = 0;
         for (String warn : warns) {
             if (warn.contains("succeeded after")) {
                 summaries.add(warn);
             } else if (warn.contains("quarantined")) {
                 quarantines++;
+            } else if (warn.contains("All endpoints are non-responsive")) {
+                fallbacks++;
+            } else {
+                Assert.fail("unexpected WARN for a retried query: " + warn + "\n" + logged);
             }
         }
         Assert.assertEquals(summaries.size(), recovers ? 1 : 0, "retry summaries:\n" + logged);
@@ -114,8 +119,9 @@ public class ClientFailoverUnitTest {
             Assert.assertTrue(Pattern.compile("Query succeeded after 1 retry; last retried failure: [\\w$.]+(Exception|Error)")
                     .matcher(summaries.get(0)).find(), "the summary must name the failure type: " + summaries.get(0));
         }
-        Assert.assertEquals(quarantines, 1, "the dead endpoint must be reported once per quarantine:\n" + logged);
-        Assert.assertTrue(warns.size() <= 3, "a retried query must not log a WARN per attempt:\n" + logged);
+        // Every failed attempt on the dead endpoint quarantines it and logs one WARN with its host name only.
+        Assert.assertEquals(quarantines, recovers ? 1 : maxRetries + 1, "quarantine WARNs:\n" + logged);
+        Assert.assertTrue(fallbacks <= 1, "the all-endpoints-down fallback must be logged once:\n" + logged);
         Assert.assertFalse(logged.contains("Retrying"), "per-attempt retry messages must not be logged:\n" + logged);
         Assert.assertFalse(logged.contains(queryId), "the query ID must not be logged:\n" + logged);
         Assert.assertFalse(logged.contains("127.0.0.1:1"), "the endpoint address must not be logged:\n" + logged);

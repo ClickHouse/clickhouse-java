@@ -20,19 +20,11 @@ class EndpointState {
         return endpoint;
     }
 
-    /**
-     * Quarantines the endpoint, or extends its quarantine.
-     *
-     * @return {@code true} if the endpoint was alive before this call
-     */
-    boolean markFailed(long quarantineMs) {
+    void markFailed(long quarantineMs) {
         if (quarantineMs <= 0) {
             throw new IllegalArgumentException("Quarantine duration must be positive: " + quarantineMs);
         }
-        long now = System.currentTimeMillis();
-        boolean wasAlive = now >= failedUntil;
-        this.failedUntil = now + quarantineMs;
-        return wasAlive;
+        this.failedUntil = System.currentTimeMillis() + quarantineMs;
     }
 
     boolean isAlive() {
