@@ -18,7 +18,8 @@ public final class VariantValue {
     }
 
     /**
-     * @return generator of the alternative type, for example {@code Int64} for a value of {@code Variant(Int64, String)}
+     * @return generator of the alternative type, for example {@code Int64} for a value of
+     *         {@code Variant(Int64, String)}
      */
     public DataTypeGenerator getAlternative() {
         return alternative;

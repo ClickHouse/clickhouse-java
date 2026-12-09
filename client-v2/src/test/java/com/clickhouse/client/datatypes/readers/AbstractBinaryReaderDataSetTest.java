@@ -80,7 +80,7 @@ public abstract class AbstractBinaryReaderDataSetTest extends AbstractAccessorDa
                 }
                 Assert.assertTrue(rowCount < rows.size(), "More rows than in the data set: " + rows.size());
                 Object[] row = rows.get(rowCount++);
-                checkRowOrder(reader.getInteger(1), row);
+                Assert.assertEquals(reader.getInteger(1), row[0], "Rows are read out of order");
                 verifyRow(reader, record, expectations, row, deviations);
             }
         } catch (Exception e) {

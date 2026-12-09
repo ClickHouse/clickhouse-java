@@ -207,16 +207,6 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         return failure;
     }
 
-    /**
-     * Throws when the row is not the next row of the data set, so that a reader that loses its place in the stream
-     * is reported as a {@link Deviation#READ_FAILURE}.
-     */
-    protected static void checkRowOrder(Object id, Object[] row) {
-        if (!row[0].equals(id)) {
-            throw new IllegalStateException("Rows are read out of order: expected id " + row[0] + " but got " + id);
-        }
-    }
-
     private KnownIssue findKnownIssue(String type, DeviationSummary deviation) {
         boolean variant = type.startsWith("Variant(") || type.startsWith("AmbiguousVariant(");
         String issueType = deviation.alternative != null ? deviation.alternative : type;

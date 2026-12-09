@@ -300,8 +300,9 @@ public class DataTypeGeneratorsTest {
         Assert.assertEquals(int8Values, new HashSet<>(int8().generate(new Random(1))));
         Assert.assertEquals(variant.getInsertType(values.get(1)), "Bool");
         Assert.assertEquals(variant.getInsertType(null), "Nullable(Nothing)");
-        Assert.assertEquals(variant.getRequiredSettings(),
-                Collections.singletonMap("cast_string_to_variant_use_inference", "0"));
+        Assert.assertEquals(variant.getRequiredSettings().get("cast_string_to_variant_use_inference"), "0");
+        Assert.assertTrue(variant.getRequiredSettings().containsKey("max_query_size"));
+        Assert.assertFalse(variant.getRequiredSettings().containsKey("allow_suspicious_variant_types"));
         Assert.assertEquals(ambiguousVariant(int8(), int16()).getRequiredSettings().get("allow_suspicious_variant_types"),
                 "1");
         Assert.assertEquals(variant(int8(), time()).getRequiredSettings().get("enable_time_time64_type"), "1");
@@ -357,6 +358,8 @@ public class DataTypeGeneratorsTest {
         Assert.expectThrows(IllegalArgumentException.class, () -> variant(nullable(int8())));
         Assert.expectThrows(IllegalArgumentException.class, () -> array(variant(int8(), string())));
         Assert.expectThrows(IllegalArgumentException.class, () -> variant(variant(int8(), string())));
+        Assert.expectThrows(IllegalArgumentException.class, () -> variant(lowCardinality(nullable(string()))));
+        Assert.expectThrows(IllegalArgumentException.class, () -> variant(int8(), string(), int8()));
     }
 
     @Test(groups = {"unit"})

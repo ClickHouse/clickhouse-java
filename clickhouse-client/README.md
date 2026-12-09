@@ -84,10 +84,10 @@ Supported types:
 - `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString`, `MultiPolygon`
 - `Array(T)`, `Tuple(T, ...)`, `Tuple(name T, ...)`, `Map(K, V)`, `Nested(name T, ...)`, `Nullable(T)`, `LowCardinality(T)`
 - `Variant(T, ...)` and `AmbiguousVariant(T, ...)` (not a ClickHouse type: a `Variant` of similar types, for example
-  different numeric or date types, that needs `allow_suspicious_variant_types = 1`). A `Variant` can only be a column
-  type. Its values are written to the table with `INSERT ... SELECT`: the rows of each alternative are read with
-  `format(Values, ...)` with the alternative type and cast to the `Variant` type. `INSERT ... VALUES` can store a value
-  in another, similar alternative.
+  different numeric or date types, that needs `allow_suspicious_variant_types = 1`). The generator supports a `Variant`
+  only as a column type. Its values are written to the table with `INSERT ... SELECT`: the rows of each alternative are
+  read with `format(Values, ...)` with the alternative type and cast to the `Variant` type, because `INSERT ... VALUES`
+  can store a value in another, similar alternative. The data is in the query, so `max_query_size` is raised.
 - `Interval<Unit>` and `Nothing` - cannot be stored in a table, so only with `-f values` or `-f tsv`
 
 The `sql` output can be loaded with `clickhouse client --multiquery < data.sql`.

@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
 import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
@@ -47,6 +48,7 @@ import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 public class PojoReaderDataSetTest extends BaseIntegrationTest {
 
     private static final int TIMEOUT_SECONDS = 60;
+    private static final LocalDateTime EPOCH = LocalDateTime.of(1970, 1, 1, 0, 0);
     private static final Pattern TIME_TYPE = Pattern.compile("(^|[(, ])Time(64)?\\b");
 
     private static final List<PojoKnownIssue> KNOWN_ISSUES = Collections.unmodifiableList(Arrays.asList(
@@ -56,9 +58,12 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
                     "BinaryStreamReader returns Inet4Address for IPv4-mapped IPv6 addresses"),
             new PojoKnownIssue("Enum.*", ClassCastException.class,
                     "BinaryStreamReader returns EnumValue, POJO String setter cannot cast it"),
-            new PojoKnownIssue("(Ambiguous)?Variant\\(.*Time.*", Duration.class, LocalDateTime.class,
+            new PojoKnownIssue("(Ambiguous)?Variant\\(.*Time.*", PojoReaderDataSetTest::isTimeValue,
                     "BinaryStreamReader returns LocalDateTime for Time/Time64 in a Variant"),
-            new PojoKnownIssue("(Ambiguous)?Variant\\(.*IPv6.*", Inet6Address.class, Inet4Address.class,
+            new PojoKnownIssue("(Ambiguous)?Variant\\(.*Time64.*", PojoReaderDataSetTest::isTimeWithAddedFraction,
+                    "BinaryStreamReader adds the fraction of a negative Time64 value in a Variant to the negative "
+                            + "seconds and returns LocalDateTime"),
+            new PojoKnownIssue("(Ambiguous)?Variant\\(.*IPv6.*", PojoReaderDataSetTest::isMappedIpv4Address,
                     "BinaryStreamReader returns Inet4Address for IPv4-mapped IPv6 addresses in a Variant")
     ));
 
@@ -191,6 +196,32 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
         }
     }
 
+    private static boolean isTimeValue(Object expected, Object actual) {
+        return expected instanceof Duration && actual instanceof LocalDateTime
+                && expected.equals(Duration.between(EPOCH, (LocalDateTime) actual));
+    }
+
+    private static boolean isTimeWithAddedFraction(Object expected, Object actual) {
+        if (!(expected instanceof Duration) || !((Duration) expected).isNegative()
+                || !(actual instanceof LocalDateTime)) {
+            return false;
+        }
+        Duration magnitude = ((Duration) expected).negated();
+        return Duration.ofSeconds(-magnitude.getSeconds(), magnitude.getNano())
+                .equals(Duration.between(EPOCH, (LocalDateTime) actual));
+    }
+
+    private static boolean isMappedIpv4Address(Object expected, Object actual) {
+        if (!(expected instanceof Inet6Address) || !(actual instanceof Inet4Address)) {
+            return false;
+        }
+        byte[] mapped = new byte[16];
+        mapped[10] = (byte) 0xFF;
+        mapped[11] = (byte) 0xFF;
+        System.arraycopy(((Inet4Address) actual).getAddress(), 0, mapped, 12, 4);
+        return Arrays.equals(((Inet6Address) expected).getAddress(), mapped);
+    }
+
     private static PojoKnownIssue findKnownIssue(String type, Object expected, Object actual) {
         Object expectedValue = expected instanceof VariantValue ? ((VariantValue) expected).getValue() : expected;
         for (PojoKnownIssue issue : KNOWN_ISSUES) {
@@ -240,35 +271,35 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
     }
 
     /**
-     * A read that fails with an exception, or a value of one class that is read as another class.
+     * A read that fails with an exception, or a value that is read as another object with the same value.
      */
     private static final class PojoKnownIssue {
         private final Pattern typePattern;
         private final Class<? extends Throwable> rootCause;
-        private final Class<?> expectedClass;
-        private final Class<?> actualClass;
+        private final BiPredicate<Object, Object> sameValue;
         private final String description;
 
         PojoKnownIssue(String typeRegex, Class<? extends Throwable> rootCause, String description) {
-            this(typeRegex, rootCause, null, null, description);
+            this(typeRegex, rootCause, null, description);
         }
 
-        PojoKnownIssue(String typeRegex, Class<?> expectedClass, Class<?> actualClass, String description) {
-            this(typeRegex, null, expectedClass, actualClass, description);
+        /**
+         * @param sameValue whether the actual object holds the expected value
+         */
+        PojoKnownIssue(String typeRegex, BiPredicate<Object, Object> sameValue, String description) {
+            this(typeRegex, null, sameValue, description);
         }
 
-        private PojoKnownIssue(String typeRegex, Class<? extends Throwable> rootCause, Class<?> expectedClass,
-                Class<?> actualClass, String description) {
+        private PojoKnownIssue(String typeRegex, Class<? extends Throwable> rootCause,
+                BiPredicate<Object, Object> sameValue, String description) {
             this.typePattern = Pattern.compile(typeRegex);
             this.rootCause = rootCause;
-            this.expectedClass = expectedClass;
-            this.actualClass = actualClass;
+            this.sameValue = sameValue;
             this.description = description;
         }
 
         boolean matches(String type, Object expected, Object actual) {
-            return actualClass != null && typePattern.matcher(type).matches() && expectedClass.isInstance(expected)
-                    && actualClass.isInstance(actual);
+            return sameValue != null && typePattern.matcher(type).matches() && sameValue.test(expected, actual);
         }
 
         boolean matches(String type, Throwable error) {
@@ -285,8 +316,8 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
 
         @Override
         public String toString() {
-            return typePattern + " (" + (rootCause != null ? rootCause.getSimpleName()
-                    : expectedClass.getSimpleName() + " read as " + actualClass.getSimpleName()) + "): " + description;
+            return typePattern + " (" + (rootCause != null ? rootCause.getSimpleName() : "other object") + "): "
+                    + description;
         }
     }
 }

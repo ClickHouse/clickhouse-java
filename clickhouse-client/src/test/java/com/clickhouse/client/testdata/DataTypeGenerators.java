@@ -25,6 +25,7 @@ import java.time.zone.ZoneOffsetTransition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -637,8 +638,9 @@ public final class DataTypeGenerators {
      * {@value #NULL_FREQUENCY}-th value. The SQL literal of a value is the literal of its alternative and
      * {@link DataTypeGenerator#getInsertType} is the alternative type: {@code INSERT ... VALUES} can store a value
      * in another, similar alternative, so {@link TestDataSet#getInsertSql} reads the values of each alternative with
-     * its own type and casts them. {@code cast_string_to_variant_use_inference = 0} keeps strings in the
-     * {@code String} alternative. {@code Variant} can only be a column type, not an element of another type.
+     * its own type and casts them, so {@code max_query_size} is raised for the data in the query.
+     * {@code cast_string_to_variant_use_inference = 0} keeps strings in the {@code String} alternative. The generator
+     * supports {@code Variant} only as a column type: a value inside another type cannot have its own insert type.
      *
      * @param alternatives types that the server accepts in one {@code Variant} by default, see
      *                     {@link #ambiguousVariant} for similar types
@@ -660,11 +662,15 @@ public final class DataTypeGenerators {
             throw new IllegalArgumentException("Variant must have at least one alternative");
         }
         StringJoiner type = new StringJoiner(", ", "Variant(", ")");
+        Set<String> names = new HashSet<>();
         for (DataTypeGenerator alternative : alternatives) {
-            if (alternative.getType().startsWith("Nullable(")) {
-                throw new IllegalArgumentException("Variant cannot contain " + alternative.getType());
+            String name = alternative.getType();
+            if (name.startsWith("Nullable(") || name.startsWith("LowCardinality(Nullable(")) {
+                throw new IllegalArgumentException("Variant cannot contain " + name);
+            } else if (!names.add(name)) {
+                throw new IllegalArgumentException("Duplicate Variant alternative: " + name);
             }
-            type.add(alternative.getType());
+            type.add(name);
         }
         return composite(type.toString(), random -> {
             List<Iterator<Object>> values = new ArrayList<>(alternatives.length);
@@ -691,7 +697,8 @@ public final class DataTypeGenerators {
             return variant.getAlternative().toSqlLiteral(variant.getValue());
         }, alternatives).withText(v -> alternativeText(v, false), v -> alternativeText(v, true))
                 .withInsertType(v -> v == null ? "Nullable(Nothing)" : ((VariantValue) v).getAlternative().getType())
-                .withSetting("cast_string_to_variant_use_inference", "0");
+                .withSetting("cast_string_to_variant_use_inference", "0")
+                .withSetting("max_query_size", "16777216");
     }
 
     /**
@@ -814,7 +821,7 @@ public final class DataTypeGenerators {
         boolean storable = true;
         for (DataTypeGenerator child : children) {
             if (child.getType().startsWith("Variant(")) {
-                throw new IllegalArgumentException("Variant can only be a column type: " + type);
+                throw new IllegalArgumentException("Variant is supported only as a column type: " + type);
             }
             settings.putAll(child.getRequiredSettings());
             storable &= child.isStorable();

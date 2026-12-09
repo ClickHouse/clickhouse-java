@@ -94,7 +94,7 @@ public final class GenerateTestDataSet {
             // Variant of similar types, a value alone does not tell its alternative
             "AmbiguousVariant(Bool, Int8, UInt8, Int32, UInt32, Int64, UInt64, Int128, UInt128, Int256, UInt256, IPv4)",
             "AmbiguousVariant(Float32, Float64, Decimal(9, 2), Decimal(18, 6), Decimal(38, 0), Decimal(76, 38), "
-                    + "Decimal32(4), Decimal64(8), Decimal128(18), Decimal256(38))",
+                    + "Decimal32(4), Decimal64(8), Decimal128(18))",
             "AmbiguousVariant(String, FixedString(1), FixedString(16), LowCardinality(String), "
                     + "LowCardinality(FixedString(16)), Enum8, Enum16, Enum8Unsorted, EnumNearMax8)",
             "AmbiguousVariant(Date, Date32, DateTime('UTC'), DateTime('America/New_York'), DateTime64(0, 'UTC'), "

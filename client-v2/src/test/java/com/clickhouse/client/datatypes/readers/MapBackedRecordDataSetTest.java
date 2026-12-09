@@ -32,6 +32,7 @@ import static com.clickhouse.client.datatypes.readers.ReaderAccessor.INT_ARRAY;
 import static com.clickhouse.client.datatypes.readers.ReaderAccessor.LONG_ARRAY;
 import static com.clickhouse.client.datatypes.readers.ReaderAccessor.SHORT_ARRAY;
 import static com.clickhouse.client.datatypes.readers.ReaderAccessor.TEMPORAL_AMOUNT;
+import static com.clickhouse.client.datatypes.readers.ReaderKnownIssues.inVariant;
 
 /**
  * Reads the data set of every type in {@link GenerateTestDataSet#getStorableTypes()} via
@@ -66,7 +67,15 @@ public class MapBackedRecordDataSetTest extends AbstractAccessorDataSetTest {
                 KnownIssue.of(MISSING_EXCEPTION, "getEnum8 casts Byte directly without checking column type")
                         .accessors(ENUM8).types("Int8"),
                 KnownIssue.of(MISSING_EXCEPTION, "getEnum16 casts Short directly without checking column type")
-                        .accessors(ENUM16).types("Int16|UInt8")
+                        .accessors(ENUM16).types("Int16|UInt8"),
+                inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getTemporalAmount(int) of a Variant returns "
+                        + "LocalDateTime instead of Duration for Time/Time64").throwing(ClassCastException.class)
+                        .accessors(TEMPORAL_AMOUNT).types("Time(64\\(\\d\\))?")),
+                inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getByteArray of a Variant does not convert "
+                        + "InetAddress for IPv4/IPv6").throwing(ClassCastException.class).accessors(BYTE_ARRAY)
+                        .types("IPv4|IPv6")),
+                inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum8 and getEnum16 of a Variant cast Byte and Short "
+                        + "values directly").accessors(ENUM8, ENUM16).types("Int8|UInt8"))
         ));
         return Collections.unmodifiableList(issues);
     }

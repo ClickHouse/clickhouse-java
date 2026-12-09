@@ -37,30 +37,66 @@ final class ReaderKnownIssues {
     private static final ClickHouseFormat[] ROW_BINARY_FORMATS = {RowBinary, RowBinaryWithNames,
             RowBinaryWithNamesAndTypes};
     private static final String NATIVE_COMPOSITES = "LowCardinality\\(.*|Array\\((Nullable|Array|LowCardinality).*"
-            + "|Tuple\\(.*|Map\\(.*|Nested\\(.*|" + VARIANT;
+            + "|Tuple\\(.*|Map\\(.*|Nested\\(.*";
 
     static final List<KnownIssue> ALL = Collections.unmodifiableList(Arrays.asList(
-            // Variant values: the first issue that matches wins, so these come before the issues of the same types
-            KnownIssue.of(MISSING_EXCEPTION, "invalid accessors return null for a NULL Variant instead of throwing")
-                    .types(VARIANT).onNullOnly().inVariantOnly().formats(ROW_BINARY_FORMATS),
-            KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant throw IllegalArgumentException for a value "
-                    + "that is not a number").throwing(IllegalArgumentException.class)
-                    .accessors(BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE, BOOLEAN, BIG_INTEGER, BIG_DECIMAL)
-                    .inVariantOnly().formats(ROW_BINARY_FORMATS),
-            KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant parse a FixedString value as a number")
-                    .throwing(NumberFormatException.class)
+            // Variant columns: for a value the types are the types of its alternative
+            KnownIssue.of(READ_FAILURE, "Native reader decodes values row by row, so it cannot read a Variant")
+                    .types(VARIANT).inVariantOnly().formats(Native),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "invalid accessors return null for a NULL Variant instead of "
+                    + "throwing").types(VARIANT).onNullOnly()),
+            inVariant(KnownIssue.of(WRONG_EXCEPTION, "accessors of a Variant cast the value without checking its "
+                    + "alternative").throwing(ClassCastException.class)
+                    .accessors(UUID, TUPLE, INET4_ADDRESS, INET6_ADDRESS, GEO_POINT, GEO_RING, GEO_POLYGON,
+                            GEO_MULTI_POLYGON, ENUM8, ENUM16, CLICKHOUSE_BITMAP, TEMPORAL_AMOUNT, BYTE_ARRAY,
+                            SHORT_ARRAY, INT_ARRAY, LONG_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOLEAN_ARRAY)),
+            inVariant(KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant throw IllegalArgumentException "
+                    + "for a value that is not a number").throwing(IllegalArgumentException.class)
+                    .accessors(BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE, BOOLEAN, BIG_INTEGER, BIG_DECIMAL)),
+            inVariant(KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant parse String and FixedString "
+                    + "values and do not wrap NumberFormatException").throwing(NumberFormatException.class)
                     .accessors(BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE, BIG_INTEGER, BIG_DECIMAL)
-                    .types("(LowCardinality\\()?FixedString\\(\\d+\\)\\)?").inVariantOnly()
-                    .formats(ROW_BINARY_FORMATS),
-            KnownIssue.of(UNEXPECTED_EXCEPTION, "getInstant of a Variant does not convert Date and Date32 values")
-                    .throwing(ClientException.class).accessors(INSTANT).types("Date(32)?").inVariantOnly()
-                    .formats(ROW_BINARY_FORMATS),
-            KnownIssue.of(MISSING_EXCEPTION, "getLocalDate of a Variant returns the date of a Time value, which is "
-                    + "read as LocalDateTime").accessors(LOCAL_DATE).types(TIME).inVariantOnly()
-                    .formats(ROW_BINARY_FORMATS),
-            KnownIssue.of(WRONG_VALUE, "getString of a Variant is Java toString() for DateTime and IPv4 values, for "
-                    + "example 1970-01-01T00:00Z[UTC] and /0.0.0.0").accessors(STRING).types("DateTime.*|IPv4")
-                    .inVariantOnly().formats(ROW_BINARY_FORMATS),
+                    .types("(LowCardinality\\()?(String|FixedString\\(\\d+\\))\\)?")),
+            inVariant(KnownIssue.of(WRONG_EXCEPTION, "integer overflow in a Variant is not wrapped into "
+                    + "ClientException").throwing(ArithmeticException.class).accessors(BYTE, SHORT, INTEGER, LONG)
+                    .types(NUMBERS + "|" + ENUMS)),
+            inVariant(KnownIssue.of(WRONG_EXCEPTION, "NaN and infinity in a Variant are not wrapped into "
+                    + "ClientException").throwing(NumberFormatException.class).accessors(BIG_DECIMAL).types(FLOATS)),
+            inVariant(KnownIssue.of(WRONG_EXCEPTION, "getInet4Address of a Variant does not wrap the error for an "
+                    + "IPv6 address that is not IPv4-mapped").throwing(IllegalArgumentException.class)
+                    .accessors(INET4_ADDRESS).types("IPv6")),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "integer accessors of a Variant truncate fractions and wrap "
+                    + "overflowing values").accessors(BYTE, SHORT, INTEGER, LONG, BIG_INTEGER).types(NUMBERS)),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "getBoolean of a Variant returns true for any number other "
+                    + "than 0 and false for any string other than 'true'").accessors(BOOLEAN)),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "getFloat of a Variant returns infinity for values out of the "
+                    + "float range").accessors(FLOAT).types("Float64|Int256|UInt128|UInt256")),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum8 of a Variant truncates Enum16 values")
+                    .accessors(ENUM8).types("Enum16.*")),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "getTuple of a Variant returns geo values as arrays")
+                    .accessors(TUPLE).types(GEO)),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "getLocalTime of a Variant wraps Time values that are negative "
+                    + "or 24 hours and more").accessors(LOCAL_TIME).types(TIME)),
+            inVariant(KnownIssue.of(MISSING_EXCEPTION, "getLocalDate of a Variant returns the date of a Time value, "
+                    + "which is read as LocalDateTime").accessors(LOCAL_DATE).types(TIME)),
+            inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getInstant of a Variant does not convert Date and Date32 "
+                    + "values").throwing(ClientException.class).accessors(INSTANT).types("Date(32)?")),
+            inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getBigDecimal of a Variant parses the enum name as a "
+                    + "number").throwing(NumberFormatException.class).accessors(BIG_DECIMAL).types(ENUMS)),
+            inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getStringArray of a Variant rejects arrays of nullable "
+                    + "strings").throwing(ClientException.class).accessors(STRING_ARRAY)
+                    .types("Array\\(Nullable\\(String\\)\\)")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant is Java toString() of the value, for example "
+                    + "0.0, 1970-01-01T00:00Z[UTC], /0.0.0.0 and [a, b]").accessors(STRING)
+                    .types(FLOATS + "|" + DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|" + GEO
+                            + "|Array\\(.*|Tuple\\(.*|Map\\(.*")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "getBigInteger of a Variant converts large values through long")
+                    .accessors(BIG_INTEGER).types(FLOATS + "|Decimal\\(38, 0\\)")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "negative Time64 values with a fraction in a Variant add the "
+                    + "fraction to the negative seconds").accessors(DURATION, TEMPORAL_AMOUNT, INSTANT, LOCAL_DATE_TIME)
+                    .types("Time64\\(\\d\\)")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "IPv4-mapped IPv6 values in a Variant are read as 4 byte IPv4 "
+                    + "addresses").accessors(BYTE_ARRAY).types("IPv6").readersOnly()),
 
             // invalid conversions throw other exceptions than ClientException
             KnownIssue.of(WRONG_EXCEPTION, "accessor casts the value without checking the column type")
@@ -133,6 +169,13 @@ final class ReaderKnownIssues {
                     .accessors(STRING, ZONED_DATE_TIME, OFFSET_DATE_TIME, LOCAL_DATE, LOCAL_DATE_TIME, LOCAL_TIME)
                     .types("DateTime\\('.*'\\)").formats(Native)
     ));
+
+    /**
+     * @return the issue for {@code Variant} columns, which only the {@code RowBinary} readers can read
+     */
+    static KnownIssue inVariant(KnownIssue issue) {
+        return issue.inVariantOnly().formats(ROW_BINARY_FORMATS);
+    }
 
     private ReaderKnownIssues() {
     }

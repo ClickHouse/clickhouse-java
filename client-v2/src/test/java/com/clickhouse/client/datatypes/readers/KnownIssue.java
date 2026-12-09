@@ -97,8 +97,8 @@ final class KnownIssue {
     }
 
     /**
-     * Restricts the issue to {@code Variant} columns. Other issues also match {@code Variant} values of the types
-     * they name.
+     * Makes the issue one of a {@code Variant} column. Other issues do not match {@code Variant} columns, so a fix of
+     * a type is reported for the type and for its values in a {@code Variant} separately.
      */
     KnownIssue inVariantOnly() {
         return new KnownIssue(deviation, description, accessors, types, formats, onNullOnly, readersOnly, true,
@@ -130,7 +130,7 @@ final class KnownIssue {
      */
     boolean matches(ClickHouseFormat format, String type, boolean variant, ReaderAccessor accessor,
             Deviation deviation, boolean nullValue, Class<? extends Throwable> actual) {
-        return this.deviation == deviation && appliesTo(format) && (!inVariantOnly || variant)
+        return this.deviation == deviation && appliesTo(format) && inVariantOnly == variant
                 && (types == null || types.matcher(type).matches())
                 && (accessor == null || accessors.isEmpty() || accessors.contains(accessor))
                 && (!onNullOnly || nullValue) && (thrown == null || thrown == actual);
