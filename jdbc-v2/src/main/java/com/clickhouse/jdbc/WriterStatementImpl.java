@@ -57,10 +57,12 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
 
-    private static final Set<ClickHouseDataType> INTEGER_TYPES = EnumSet.of(
-            ClickHouseDataType.Int8, ClickHouseDataType.Int16, ClickHouseDataType.Int32, ClickHouseDataType.Int64,
-            ClickHouseDataType.Int128, ClickHouseDataType.Int256, ClickHouseDataType.UInt8, ClickHouseDataType.UInt16,
-            ClickHouseDataType.UInt32, ClickHouseDataType.UInt64, ClickHouseDataType.UInt128, ClickHouseDataType.UInt256);
+    /**
+     * Column types that take a {@code String} value: text types, and types that hold a {@code String} as it is.
+     */
+    private static final Set<ClickHouseDataType> STRING_VALUE_TYPES = EnumSet.of(
+            ClickHouseDataType.String, ClickHouseDataType.FixedString, ClickHouseDataType.Enum8,
+            ClickHouseDataType.Enum16, ClickHouseDataType.JSON, ClickHouseDataType.Dynamic, ClickHouseDataType.Variant);
 
     /**
      * Default maximum size of the read buffer of the stream setters, in bytes or characters.
@@ -133,41 +135,20 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     }
 
     /**
-     * The writer knows the column types, so it does not cast a {@code String} to an integer: a {@code String} for an
-     * integer column is rejected. Values of a matching type are the responsibility of the application.
+     * The writer knows the column types, so it does not cast a {@code String} to another type: a {@code String} is
+     * written only to a column of a type in {@link #STRING_VALUE_TYPES}. Values of a matching type are the
+     * responsibility of the application.
      */
     private void checkValueType(int parameterIndex, Object value) throws SQLException {
         List<ClickHouseColumn> columns = tableSchema.getColumns();
         if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
             ClickHouseColumn column = columns.get(parameterIndex - 1);
-            // A SimpleAggregateFunction value is written with the type of its argument.
-            ClickHouseColumn valueColumn = column;
-            while (valueColumn.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
-                valueColumn = valueColumn.getNestedColumns().get(0);
-            }
-            ClickHouseDataType type = valueColumn.getDataType();
-            if (INTEGER_TYPES.contains(type)) {
-                throw new SQLException("Cannot write a String value to column '" + column.getColumnName()
-                        + "' of type " + column.getOriginalTypeName() + " (parameter " + parameterIndex
-                        + "). Bind a value of the column type, for example: " + integerSetter(type),
+            // The value type of an AggregateFunction is the type of its argument, but its value is a state.
+            if (column.isAggregateFunction() || !STRING_VALUE_TYPES.contains(column.getValueDataType())) {
+                throw new SQLException("Cannot convert a String value to " + column.getOriginalTypeName()
+                        + " for column '" + column.getColumnName() + "' (parameter " + parameterIndex + ")",
                         ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
             }
-        }
-    }
-
-    private String integerSetter(ClickHouseDataType type) {
-        switch (type) {
-            case Int8:
-            case Int16:
-            case Int32:
-            case UInt8:
-            case UInt16:
-                return "setInt()";
-            case Int64:
-            case UInt32:
-                return "setLong()";
-            default:
-                return "setObject() with a BigInteger";
         }
     }
 
