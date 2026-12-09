@@ -3,6 +3,7 @@ package com.clickhouse.client.datatypes.readers;
 import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.query.NullValueException;
 import com.clickhouse.client.testdata.DataTypeGenerator;
+import com.clickhouse.client.testdata.VariantValue;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 
@@ -24,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -42,12 +44,15 @@ import static com.clickhouse.client.datatypes.readers.ReaderAccessor.*;
  *
  * <p>For a {@code NULL} value valid accessors return {@code null}, or throw {@link NullValueException} when
  * they return a primitive.
+ *
+ * <p>A {@code Variant} value has the expectations of its alternative, as if it was read from a column of the
+ * alternative type. For a {@code NULL} value the accessors valid for at least one alternative are valid.
  */
 final class ReaderExpectations {
 
     enum Category {
         INTEGER, FLOAT, DECIMAL, BOOL, ENUM, STRING, FIXED_STRING, DATE, TIME, DATE_TIME, IPV4, IPV6, UUID,
-        POINT, RING, POLYGON, MULTI_POLYGON, ARRAY, TUPLE, MAP, NESTED
+        POINT, RING, POLYGON, MULTI_POLYGON, ARRAY, TUPLE, MAP, NESTED, VARIANT
     }
 
     private static final Set<ReaderAccessor> NUMBERS = EnumSet.of(STRING, BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE,
@@ -88,6 +93,8 @@ final class ReaderExpectations {
         VALID_ACCESSORS.put(Category.TUPLE, EnumSet.of(STRING, TUPLE));
         VALID_ACCESSORS.put(Category.MAP, EnumSet.of(STRING));
         VALID_ACCESSORS.put(Category.NESTED, EnumSet.of(STRING, LIST, OBJECT_ARRAY));
+        // the accessors of the alternatives are added per column, see validAccessors
+        VALID_ACCESSORS.put(Category.VARIANT, EnumSet.noneOf(ReaderAccessor.class));
     }
 
     private static final Map<ClickHouseDataType, ReaderAccessor> PRIMITIVE_ARRAY_ACCESSORS =
@@ -112,15 +119,13 @@ final class ReaderExpectations {
     private final DataTypeGenerator generator;
     private final Category category;
     private final Set<ReaderAccessor> validAccessors;
+    private final Map<String, ReaderExpectations> alternatives = new HashMap<>();
 
     ReaderExpectations(ClickHouseColumn column, DataTypeGenerator generator) {
         this.column = column;
         this.generator = generator;
         this.category = category(column);
-        this.validAccessors = EnumSet.copyOf(VALID_ACCESSORS.get(category));
-        if (category == Category.ARRAY) {
-            validAccessors.addAll(arrayAccessors(column));
-        }
+        this.validAccessors = validAccessors(column);
     }
 
     Category getCategory() {
@@ -132,7 +137,12 @@ final class ReaderExpectations {
     }
 
     Expected expected(ReaderAccessor accessor, Object value) {
-        if (!isValid(accessor)) {
+        if (value instanceof VariantValue) {
+            VariantValue variant = (VariantValue) value;
+            return alternatives.computeIfAbsent(variant.getAlternative().getType(),
+                    type -> new ReaderExpectations(ClickHouseColumn.of(column.getColumnName(), type),
+                            variant.getAlternative())).expected(accessor, variant.getValue());
+        } else if (!isValid(accessor)) {
             return Expected.exception(ClientException.class);
         } else if (value == null) {
             return accessor.isPrimitive() ? Expected.exception(NullValueException.class) : Expected.value(null);
@@ -281,9 +291,24 @@ final class ReaderExpectations {
                 return Category.MAP;
             case Nested:
                 return Category.NESTED;
+            case Variant:
+                return Category.VARIANT;
             default:
                 throw new IllegalArgumentException("Unsupported column type " + column.getOriginalTypeName());
         }
+    }
+
+    private static Set<ReaderAccessor> validAccessors(ClickHouseColumn column) {
+        Category category = category(column);
+        Set<ReaderAccessor> accessors = EnumSet.copyOf(VALID_ACCESSORS.get(category));
+        if (category == Category.ARRAY) {
+            accessors.addAll(arrayAccessors(column));
+        } else if (category == Category.VARIANT) {
+            for (ClickHouseColumn alternative : column.getNestedColumns()) {
+                accessors.addAll(validAccessors(alternative));
+            }
+        }
+        return accessors;
     }
 
     /**

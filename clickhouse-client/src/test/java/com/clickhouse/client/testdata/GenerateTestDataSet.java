@@ -44,6 +44,7 @@ public final class GenerateTestDataSet {
     public static final String KIND_STORABLE = "storable";
     public static final String KIND_VALUES_ONLY = "values-only";
     private static final String INDEX_HEADER = "name\ttype\tclickhouse_type\tkind";
+    private static final int MAX_DATASET_NAME_LENGTH = 100;
 
     /**
      * Storable types supported for pre-generated data sets.
@@ -77,7 +78,34 @@ public final class GenerateTestDataSet {
             "Tuple(Int32, String)", "Tuple(a Int64, b Nullable(String), c Array(UInt8))",
             "Map(String, Int32)", "Map(Int8, String)", "Map(String, Array(Nullable(Float64)))",
             "Map(UUID, Tuple(Int32, String))",
-            "Nested(id UInt32, name String)"));
+            "Nested(id UInt32, name String)",
+            // Variant of types that are not similar, together they cover most types above
+            "Variant(Bool, Int8, String, Date, UUID, Point, Array(Int32))",
+            "Variant(UInt8, FixedString(16), Date32, IPv6, Ring, Tuple(Int32, String))",
+            "Variant(Int32, FixedString(1), DateTime('UTC'), Polygon, Map(String, Int32))",
+            "Variant(UInt64, FixedString(1), DateTime64(3, 'UTC'), MultiPolygon, Array(String))",
+            "Variant(Int128, DateTime64(9, 'Asia/Kolkata'), LineString, Array(Array(Int8)))",
+            "Variant(UInt256, DateTime('America/New_York'), MultiLineString, "
+                    + "Tuple(a Int64, b Nullable(String), c Array(UInt8)))",
+            "Variant(Float64, Time, UUID, Map(Int8, String))",
+            "Variant(Decimal(18, 6), IPv4, Time64(3), Map(UUID, Tuple(Int32, String)), Array(Nullable(String)))",
+            "Variant(Enum8, Date32, IPv6, Array(LowCardinality(String)))",
+            "Variant(Enum16, Date, UUID, Point)",
+            // Variant of similar types, a value alone does not tell its alternative
+            "AmbiguousVariant(Bool, Int8, UInt8, Int32, UInt32, Int64, UInt64, Int128, UInt128, Int256, UInt256, IPv4)",
+            "AmbiguousVariant(Float32, Float64, Decimal(9, 2), Decimal(18, 6), Decimal(38, 0), Decimal(76, 38), "
+                    + "Decimal32(4), Decimal64(8), Decimal128(18))",
+            "AmbiguousVariant(String, FixedString(1), FixedString(16), LowCardinality(String), "
+                    + "LowCardinality(FixedString(16)), Enum8, Enum16, Enum8Unsorted, EnumNearMax8)",
+            "AmbiguousVariant(Date, Date32, DateTime('UTC'), DateTime('America/New_York'), DateTime64(0, 'UTC'), "
+                    + "DateTime64(3, 'UTC'), DateTime64(6, 'Europe/Berlin'), DateTime64(9, 'Asia/Kolkata'), "
+                    + "Time, Time64(3), Time64(9))",
+            "AmbiguousVariant(Point, Ring, LineString, Polygon, MultiLineString, MultiPolygon, "
+                    + "Tuple(Float64, Float64), Array(Int32), Array(Int64), Array(String), Array(Nullable(String)), "
+                    + "Array(LowCardinality(String)))",
+            "AmbiguousVariant(Tuple(Int32, String), Tuple(Int64, String), "
+                    + "Tuple(a Int64, b Nullable(String), c Array(UInt8)), Map(String, Int32), Map(String, Int64), "
+                    + "Map(Int8, String), Map(String, Array(Nullable(Float64))))"));
 
     /**
      * Types supported for pre-generated data sets that cannot be stored in a table.
@@ -120,7 +148,8 @@ public final class GenerateTestDataSet {
             "  EnumNearMax8, EnumNearMax16, Enum('a' = 1, ...), Enum8('a' = 1, ...), Enum16('a' = 1, ...),",
             "  Point, Ring, LineString, Polygon, MultiLineString, MultiPolygon,",
             "  Array(T), Tuple(T, ...), Tuple(name T, ...), Map(K, V), Nested(name T, ...),",
-            "  Nullable(T), LowCardinality(T),",
+            "  Nullable(T), LowCardinality(T), Variant(T, ...),",
+            "  AmbiguousVariant(T, ...) (Variant of similar types, requires allow_suspicious_variant_types),",
             "  Interval<Unit>, Nothing (values and tsv formats only, not storable)",
             "",
             "Example:",
@@ -326,11 +355,21 @@ public final class GenerateTestDataSet {
         return Collections.unmodifiableList(types);
     }
 
-    static String datasetName(String type) {
-        return type.replaceAll("([a-z0-9])([A-Z])", "$1_$2")
+    /**
+     * @return name of the data set files of the type, for example {@code array_nullable_string} for
+     *         {@code Array(Nullable(String))}; a name longer than {@value #MAX_DATASET_NAME_LENGTH} characters is cut
+     *         and ends with the hash of the type
+     */
+    public static String datasetName(String type) {
+        String name = type.replaceAll("([a-z0-9])([A-Z])", "$1_$2")
                 .toLowerCase(Locale.ROOT)
                 .replaceAll("[^a-z0-9]+", "_")
                 .replaceAll("^_|_$", "");
+        if (name.length() <= MAX_DATASET_NAME_LENGTH) {
+            return name;
+        }
+        String hash = String.format(Locale.ROOT, "%08x", type.hashCode());
+        return name.substring(0, MAX_DATASET_NAME_LENGTH - hash.length() - 1).replaceAll("_+$", "") + "_" + hash;
     }
 
     private static void printIndex(List<String> types, String kind) {
@@ -544,6 +583,10 @@ public final class GenerateTestDataSet {
             case "LowCardinality":
                 checkArgCount(args, 1, 1, type);
                 return DataTypeGenerators.lowCardinality(parseType(args.get(0)));
+            case "Variant":
+                return DataTypeGenerators.variant(parseTypes(args, type));
+            case "AmbiguousVariant":
+                return DataTypeGenerators.ambiguousVariant(parseTypes(args, type));
             default:
                 if (name.startsWith("Interval")) {
                     return noArgs(args, type, DataTypeGenerators.interval(name.substring("Interval".length())));
@@ -605,11 +648,18 @@ public final class GenerateTestDataSet {
         if (namedElement(args.get(0)) != null) {
             return DataTypeGenerators.namedTuple(namedElements(args, type));
         }
-        DataTypeGenerator[] elements = new DataTypeGenerator[args.size()];
-        for (int i = 0; i < elements.length; i++) {
-            elements[i] = parseType(args.get(i));
+        return DataTypeGenerators.tuple(parseTypes(args, type));
+    }
+
+    private static DataTypeGenerator[] parseTypes(List<String> args, String type) {
+        if (args.isEmpty()) {
+            throw new IllegalArgumentException("Type must have at least one argument: " + type);
         }
-        return DataTypeGenerators.tuple(elements);
+        DataTypeGenerator[] types = new DataTypeGenerator[args.size()];
+        for (int i = 0; i < types.length; i++) {
+            types[i] = parseType(args.get(i));
+        }
+        return types;
     }
 
     private static Map<String, DataTypeGenerator> namedElements(List<String> args, String type) {

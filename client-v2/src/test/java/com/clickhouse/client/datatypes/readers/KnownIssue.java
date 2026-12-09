@@ -35,10 +35,11 @@ final class KnownIssue {
     private final Set<ClickHouseFormat> formats;
     private final boolean onNullOnly;
     private final boolean readersOnly;
+    private final boolean inVariantOnly;
     private final Class<? extends Throwable> thrown;
 
     private KnownIssue(Deviation deviation, String description, Set<ReaderAccessor> accessors, Pattern types,
-            Set<ClickHouseFormat> formats, boolean onNullOnly, boolean readersOnly,
+            Set<ClickHouseFormat> formats, boolean onNullOnly, boolean readersOnly, boolean inVariantOnly,
             Class<? extends Throwable> thrown) {
         this.deviation = deviation;
         this.description = description;
@@ -47,6 +48,7 @@ final class KnownIssue {
         this.formats = formats;
         this.onNullOnly = onNullOnly;
         this.readersOnly = readersOnly;
+        this.inVariantOnly = inVariantOnly;
         this.thrown = thrown;
     }
 
@@ -56,46 +58,59 @@ final class KnownIssue {
      */
     static KnownIssue of(Deviation deviation, String description) {
         return new KnownIssue(deviation, description, Collections.emptySet(), null, Collections.emptySet(), false,
-                false, null);
+                false, false, null);
     }
 
     KnownIssue accessors(ReaderAccessor... accessors) {
         return new KnownIssue(deviation, description, EnumSet.copyOf(Arrays.asList(accessors)), types, formats,
-                onNullOnly, readersOnly, thrown);
+                onNullOnly, readersOnly, inVariantOnly, thrown);
     }
 
     /**
-     * @param regex pattern matching the whole column type, for example {@code Array\(.*\)}
+     * @param regex pattern matching the whole column type, for example {@code Array\(.*\)}; for a value of a
+     *              {@code Variant} column the pattern matches the alternative type
      */
     KnownIssue types(String regex) {
         return new KnownIssue(deviation, description, accessors, Pattern.compile(regex), formats, onNullOnly,
-                readersOnly, thrown);
+                readersOnly, inVariantOnly, thrown);
     }
 
     KnownIssue formats(ClickHouseFormat... formats) {
         return new KnownIssue(deviation, description, accessors, types, EnumSet.copyOf(Arrays.asList(formats)),
-                onNullOnly, readersOnly, thrown);
+                onNullOnly, readersOnly, inVariantOnly, thrown);
     }
 
     /**
      * Restricts the issue to {@code NULL} values, so it does not hide deviations for other values.
      */
     KnownIssue onNullOnly() {
-        return new KnownIssue(deviation, description, accessors, types, formats, true, readersOnly, thrown);
+        return new KnownIssue(deviation, description, accessors, types, formats, true, readersOnly, inVariantOnly,
+                thrown);
     }
 
     /**
      * Restricts the issue to format readers (and records delegating directly to them), excluding {@code MapBackedRecord}.
      */
     KnownIssue readersOnly() {
-        return new KnownIssue(deviation, description, accessors, types, formats, onNullOnly, true, thrown);
+        return new KnownIssue(deviation, description, accessors, types, formats, onNullOnly, true, inVariantOnly,
+                thrown);
+    }
+
+    /**
+     * Makes the issue one of a {@code Variant} column. Other issues do not match {@code Variant} columns, so a fix of
+     * a type is reported for the type and for its values in a {@code Variant} separately.
+     */
+    KnownIssue inVariantOnly() {
+        return new KnownIssue(deviation, description, accessors, types, formats, onNullOnly, readersOnly, true,
+                thrown);
     }
 
     /**
      * Restricts the issue to deviations where the reader throws the given exception.
      */
     KnownIssue throwing(Class<? extends Throwable> thrown) {
-        return new KnownIssue(deviation, description, accessors, types, formats, onNullOnly, readersOnly, thrown);
+        return new KnownIssue(deviation, description, accessors, types, formats, onNullOnly, readersOnly,
+                inVariantOnly, thrown);
     }
 
     boolean isReadersOnly() {
@@ -107,13 +122,16 @@ final class KnownIssue {
     }
 
     /**
+     * @param type      column type, or the alternative type for a value of a {@code Variant} column
+     * @param variant   whether the deviation happened in a {@code Variant} column
      * @param accessor  accessor, {@code null} for {@link Deviation#READ_FAILURE}
      * @param nullValue whether the deviation happened for a {@code NULL} value
      * @param actual    exception thrown by the reader, {@code null} when it returned a value
      */
-    boolean matches(ClickHouseFormat format, String type, ReaderAccessor accessor, Deviation deviation,
-            boolean nullValue, Class<? extends Throwable> actual) {
-        return this.deviation == deviation && appliesTo(format) && (types == null || types.matcher(type).matches())
+    boolean matches(ClickHouseFormat format, String type, boolean variant, ReaderAccessor accessor,
+            Deviation deviation, boolean nullValue, Class<? extends Throwable> actual) {
+        return this.deviation == deviation && appliesTo(format) && inVariantOnly == variant
+                && (types == null || types.matcher(type).matches())
                 && (accessor == null || accessors.isEmpty() || accessors.contains(accessor))
                 && (!onNullOnly || nullValue) && (thrown == null || thrown == actual);
     }
@@ -122,6 +140,7 @@ final class KnownIssue {
     public String toString() {
         return deviation + " " + description + (accessors.isEmpty() ? "" : " " + accessors)
                 + (types == null ? "" : " types=" + types) + (formats.isEmpty() ? "" : " formats=" + formats)
-                + (onNullOnly ? " on NULL" : "") + (thrown == null ? "" : " throwing " + thrown.getSimpleName());
+                + (onNullOnly ? " on NULL" : "") + (inVariantOnly ? " in Variant" : "")
+                + (thrown == null ? "" : " throwing " + thrown.getSimpleName());
     }
 }
