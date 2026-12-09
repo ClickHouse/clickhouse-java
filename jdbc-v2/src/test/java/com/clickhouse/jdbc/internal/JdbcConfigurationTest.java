@@ -240,6 +240,36 @@ public class JdbcConfigurationTest {
         setValues.forEach((key, value) -> assertEquals(infos.get(key).value, value, "Value of " + key));
     }
 
+    @DataProvider(name = "propertyInfoChoices")
+    public Object[][] propertyInfoChoices() {
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), "ANTLR4");
+        properties.setProperty("custom_property", "a");
+        return new Object[][] {
+            { "jdbc:clickhouse://localhost:8123", new Properties() },
+            { "jdbc:clickhouse://localhost:8123?ssl_mode=trust&socket_timeout=1000", properties },
+        };
+    }
+
+    @Test(dataProvider = "propertyInfoChoices")
+    public void testGetPropertyInfoChoices(String url, Properties properties) throws Exception {
+        Map<String, String[]> expected = Map.of(
+            ClientConfigProperties.SSL_MODE.getKey(), new String[] { "DISABLED", "TRUST", "VERIFY_CA", "STRICT" },
+            ClientConfigProperties.COMPRESSION_METHOD.getKey(), new String[] { "LZ4", "ZSTD" },
+            ClientConfigProperties.CONNECTION_REUSE_STRATEGY.getKey(), new String[] { "LIFO", "FIFO" },
+            DriverProperties.SQL_PARSER.getKey(), new String[] { "ANTLR4", "ANTLR4_PARAMS_PARSER", "JAVACC" });
+        DriverPropertyInfo[] infos = new Driver().getPropertyInfo(url, properties);
+        for (DriverPropertyInfo info : infos) {
+            assertEquals(info.choices, expected.get(info.name), "Choices of " + info.name);
+        }
+
+        Arrays.stream(infos).filter(info -> info.name.equals(ClientConfigProperties.SSL_MODE.getKey()))
+            .findAny().orElseThrow().choices[0] = "changed";
+        DriverPropertyInfo sslMode = Arrays.stream(new Driver().getPropertyInfo(url, properties))
+            .filter(info -> info.name.equals(ClientConfigProperties.SSL_MODE.getKey())).findAny().orElseThrow();
+        assertEquals(sslMode.choices[0], "DISABLED");
+    }
+
     @DataProvider(name = "sslModeValues")
     public Object[][] sslModeValues() {
         return new Object[][] {

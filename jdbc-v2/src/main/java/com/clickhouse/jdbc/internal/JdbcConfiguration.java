@@ -50,6 +50,7 @@ public class JdbcConfiguration {
 
     static final String USER_DEFINED_PROPERTY_DESCRIPTION = "(User Defined)";
     private static final Map<String, String> PROPERTY_DESCRIPTIONS = propertyDescriptions();
+    private static final Map<String, List<String>> PROPERTY_CHOICES = propertyChoices();
 
     private final boolean disableFrameworkDetection;
     private final Map<String, Class<?>> typeMap;
@@ -449,6 +450,13 @@ public class JdbcConfiguration {
             }
         }
 
+        for (DriverPropertyInfo propertyInfo : propertyInfos.values()) {
+            List<String> choices = PROPERTY_CHOICES.get(propertyInfo.name);
+            if (choices != null) {
+                propertyInfo.choices = choices.toArray(new String[0]);
+            }
+        }
+
         listOfProperties = propertyInfos.values().stream().sorted(Comparator.comparing(o -> o.name)).collect(Collectors.toList());
     }
 
@@ -461,6 +469,26 @@ public class JdbcConfiguration {
         ClientConfigPropertiesDescriptions.getDescriptions().forEach((p, d) -> descriptions.put(p.getKey(), d));
         DriverPropertiesDescriptions.getDescriptions().forEach((p, d) -> descriptions.put(p.getKey(), d));
         return Collections.unmodifiableMap(descriptions);
+    }
+
+    /**
+     * Returns the values that each client and driver property accepts, by property key. A property that accepts
+     * other values has no entry. The values come from {@link ClientConfigProperties#getChoices()} and
+     * {@link DriverProperties#getChoices()}.
+     */
+    private static Map<String, List<String>> propertyChoices() {
+        Map<String, List<String>> choices = new HashMap<>();
+        for (ClientConfigProperties property : ClientConfigProperties.values()) {
+            if (!property.getChoices().isEmpty()) {
+                choices.put(property.getKey(), property.getChoices());
+            }
+        }
+        for (DriverProperties property : DriverProperties.values()) {
+            if (!property.getChoices().isEmpty()) {
+                choices.put(property.getKey(), property.getChoices());
+            }
+        }
+        return Collections.unmodifiableMap(choices);
     }
 
     /**

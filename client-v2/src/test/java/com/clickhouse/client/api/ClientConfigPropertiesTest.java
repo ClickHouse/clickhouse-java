@@ -1,17 +1,23 @@
 package com.clickhouse.client.api;
 
 
+import com.clickhouse.client.api.enums.SSLMode;
+import com.clickhouse.data.ClickHouseFormat;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import javax.net.ssl.SSLContext;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 
 
@@ -159,5 +165,126 @@ public class ClientConfigPropertiesTest {
         Assert.assertEquals(descriptions.get(ClientConfigProperties.USER), "User name for authentication.");
         Assert.expectThrows(UnsupportedOperationException.class,
                 () -> descriptions.put(ClientConfigProperties.USER, "a"));
+    }
+
+    @DataProvider(name = "valueTypesAndChoices")
+    public static Object[][] valueTypesAndChoices() {
+        return new Object[][]{
+                {ClientConfigProperties.SSL_MODE, SSLMode.class, Arrays.asList("DISABLED", "TRUST", "VERIFY_CA", "STRICT")},
+                {ClientConfigProperties.COMPRESSION_METHOD, CompressionMethod.class, Arrays.asList("LZ4", "ZSTD")},
+                {ClientConfigProperties.CONNECTION_REUSE_STRATEGY, ConnectionReuseStrategy.class,
+                        Arrays.asList("LIFO", "FIFO")},
+                {ClientConfigProperties.INPUT_OUTPUT_FORMAT, ClickHouseFormat.class, Collections.emptyList()},
+                {ClientConfigProperties.SOCKET_OPERATION_TIMEOUT, Integer.class, Collections.emptyList()},
+                {ClientConfigProperties.CONNECTION_TTL, Long.class, Collections.emptyList()},
+                {ClientConfigProperties.HTTP_USE_BASIC_AUTH, Boolean.class, Collections.emptyList()},
+                {ClientConfigProperties.PROXY_TYPE, String.class, Collections.emptyList()},
+                {ClientConfigProperties.USE_TIMEZONE, TimeZone.class, Collections.emptyList()},
+                {ClientConfigProperties.CLIENT_RETRY_ON_FAILURE, List.class, Collections.emptyList()},
+                {ClientConfigProperties.CLIENT_ID_METADATA, Map.class, Collections.emptyList()},
+                {ClientConfigProperties.SSL_CONTEXT, SSLContext.class, Collections.emptyList()},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "valueTypesAndChoices")
+    public void testValueTypeAndChoices(ClientConfigProperties property, Class<?> valueType, List<String> choices) {
+        Assert.assertEquals(property.getValueType(), valueType);
+        Assert.assertEquals(property.getChoices(), choices);
+        for (String choice : choices) {
+            Assert.assertEquals(String.valueOf(property.parseValue(choice.toLowerCase(Locale.ROOT))), choice);
+        }
+        Assert.expectThrows(UnsupportedOperationException.class, () -> property.getChoices().add("A"));
+    }
+
+    @Test(groups = {"unit"})
+    @SuppressWarnings("deprecation")
+    public void testDeprecatedAndSensitiveProperties() {
+        Set<ClientConfigProperties> deprecated = EnumSet.noneOf(ClientConfigProperties.class);
+        Set<ClientConfigProperties> sensitive = EnumSet.noneOf(ClientConfigProperties.class);
+        for (ClientConfigProperties property : ClientConfigProperties.values()) {
+            if (property.isDeprecated()) {
+                deprecated.add(property);
+            }
+            if (property.isSensitive()) {
+                sensitive.add(property);
+            }
+        }
+        Assert.assertEquals(deprecated, EnumSet.of(ClientConfigProperties.PRODUCT_NAME));
+        Assert.assertEquals(sensitive, EnumSet.of(ClientConfigProperties.PASSWORD, ClientConfigProperties.PROXY_PASSWORD,
+                ClientConfigProperties.SSL_KEY_STORE_PASSWORD, ClientConfigProperties.SSL_KEY,
+                ClientConfigProperties.ACCESS_TOKEN, ClientConfigProperties.BEARERTOKEN_AUTH));
+    }
+
+    private static Map<String, String> config(String... keysAndValues) {
+        Map<String, String> config = new HashMap<>();
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            config.put(keysAndValues[i], keysAndValues[i + 1]);
+        }
+        return config;
+    }
+
+    @DataProvider(name = "configMaps")
+    public static Object[][] configMaps() {
+        return new Object[][]{
+                // config, keys with a problem, parseConfigMap throws, Client.Builder.build() throws
+                {config("connection_timeout", "1000", "clickhouse_setting_max_threads", "2", "http_header_X_TEST", "a",
+                        "custom_x", "1", "ssl_mode", "trust", "compression.method", "lz4",
+                        "http_use_basic_auth", "yes", "socket_timeout", null),
+                        Collections.emptyList(), false, false},
+                {config("no_such_option", "1"), Collections.singletonList("no_such_option"), true, true},
+                {config("no_such_option", "1", "ignore_unknown_config_key", "true"),
+                        Collections.singletonList("no_such_option"), false, false},
+                {config("socket_timeout", "abc"), Collections.singletonList("socket_timeout"), true, true},
+                {config("connection_ttl", "1.5"), Collections.singletonList("connection_ttl"), true, true},
+                {config("ssl_mode", "none"), Collections.singletonList("ssl_mode"), true, true},
+                {config("compression.method", "gzip"), Collections.singletonList("compression.method"), true, true},
+                {config("use_time_zone", "Mars/Olympus_Mons", "use_server_time_zone", "false"),
+                        Collections.singletonList("use_time_zone"), true, true},
+                {config("client_retry_on_failures", "NoSuchCause"),
+                        Collections.singletonList("client_retry_on_failures"), true, true},
+                {config("type_hint_mapping", "UInt64=no.such.Class"), Collections.singletonList("type_hint_mapping"),
+                        true, true},
+                {config("client_id_metadata", "a:b=c"), Collections.singletonList("client_id_metadata"), true, true},
+                {config("ssl_context", "x"), Collections.singletonList("ssl_context"), false, true},
+                {config("custom_settings_prefix", "", "no_such_option", "1"),
+                        Arrays.asList("custom_settings_prefix", "no_such_option"), true, true},
+                {config("custom_settings_prefix", "my_", "my_x", "1", "custom_x", "1"),
+                        Collections.singletonList("custom_x"), true, true},
+                {config("socket_timeout", "abc", "no_such_option", "1", "ssl_mode", "foo"),
+                        Arrays.asList("no_such_option", "socket_timeout", "ssl_mode"), true, true},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "configMaps")
+    public void testValidateConfigMap(Map<String, String> config, List<String> problemKeys, boolean parseThrows,
+                                      boolean buildThrows) {
+        Map<String, String> problems = ClientConfigProperties.validateConfigMap(config);
+        Assert.assertEquals(new ArrayList<>(problems.keySet()), problemKeys);
+        problems.forEach((key, problem) -> Assert.assertFalse(problem.trim().isEmpty(), "Problem of " + key));
+        Assert.expectThrows(UnsupportedOperationException.class, () -> problems.put("a", "b"));
+
+        if (parseThrows) {
+            Assert.expectThrows(RuntimeException.class, () -> ClientConfigProperties.parseConfigMap(config));
+        } else {
+            ClientConfigProperties.parseConfigMap(config);
+        }
+
+        Client.Builder builder = new Client.Builder()
+                .addEndpoint("http://localhost:8123")
+                .setUsername("default")
+                .setPassword("");
+        if (buildThrows) {
+            Assert.expectThrows(RuntimeException.class, () -> builder.setOptions(config).build().close());
+        } else {
+            builder.setOptions(config).build().close();
+        }
+    }
+
+    @Test(groups = {"unit"})
+    public void testValidateConfigMapProblems() {
+        Map<String, String> problems = ClientConfigProperties.validateConfigMap(
+                config("socket_timeout", "abc", "no_such_option", "1"));
+        Assert.assertEquals(problems.get("socket_timeout"), "Invalid value: For input string: \"abc\"");
+        Assert.assertEquals(problems.get("no_such_option"), "Unknown and unmapped config property");
     }
 }
