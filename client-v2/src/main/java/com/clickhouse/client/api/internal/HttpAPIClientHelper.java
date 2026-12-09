@@ -120,6 +120,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -604,10 +605,30 @@ public class HttpAPIClientHelper {
         private final HttpPost delegate;
         private final Map<String, Object> config;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicReference<Throwable> bodyWriteFailure;
 
         TransportRequestImpl(HttpPost delegate, Map<String, Object> config) {
+            this(delegate, config, null);
+        }
+
+        TransportRequestImpl(HttpPost delegate, Map<String, Object> config,
+                             AtomicReference<Throwable> bodyWriteFailure) {
             this.delegate = delegate;
             this.config = config;
+            this.bodyWriteFailure = bodyWriteFailure;
+        }
+
+        /**
+         * Throws the error of the body writer that cancelled this request, if any. The HTTP client reports a
+         * cancelled request as "Request aborted", so without this the caller would not see the original error.
+         */
+        void rethrowBodyWriteFailure() throws Exception {
+            Throwable failure = bodyWriteFailure == null ? null : bodyWriteFailure.get();
+            if (failure instanceof Error) {
+                throw (Error) failure;
+            } else if (failure != null) {
+                throw (Exception) failure;
+            }
         }
 
         @Override
@@ -884,6 +905,9 @@ public class HttpAPIClientHelper {
             throw e;
         } catch (Exception e) {
             LOG.debug("Failed to execute request to '" + req.getAuthority() + "': " + e.getMessage(), e);
+            if (!transportRequest.isCancelled() && transportRequest instanceof TransportRequestImpl) {
+                ((TransportRequestImpl) transportRequest).rethrowBodyWriteFailure();
+            }
             if (e instanceof RequestFailedException && req.isCancelled()) {
                 throw new TransportException("Request was cancelled on client side", e, getQueryId(httpResponse, req));
             }
@@ -898,16 +922,28 @@ public class HttpAPIClientHelper {
     public TransportRequest createRequest(Endpoint server, Map<String, Object> requestConfig, IOCallback<OutputStream> writeCallback) {
         final URI uri = createRequestURI(server, requestConfig, false);
         final HttpPost req = createPostRequest(uri, requestConfig);
+        final AtomicReference<Throwable> bodyWriteFailure = new AtomicReference<>();
         try {
             String contentEncoding = req.containsHeader(HttpHeaders.CONTENT_ENCODING) ? req.getHeader(HttpHeaders.CONTENT_ENCODING).getValue() : null;
             req.setEntity(wrapRequestEntity(
-                    new EntityTemplate(-1, CONTENT_TYPE, contentEncoding, writeCallback),
+                    new EntityTemplate(-1, CONTENT_TYPE, contentEncoding, out -> {
+                        try {
+                            writeCallback.execute(out);
+                        } catch (Throwable e) {
+                            // The HTTP client ends the chunked body with its last chunk even when the body write
+                            // fails, and the server then runs the request with the data written so far. Cancelling
+                            // the request closes the connection first, so the server gets an incomplete body.
+                            bodyWriteFailure.compareAndSet(null, e);
+                            req.cancel();
+                            throw e;
+                        }
+                    }),
                     requestConfig));
         } catch (ProtocolException e) {
             throw new ClientException("failed to create request body entity", e);
         }
 
-        return new TransportRequestImpl(req, requestConfig);
+        return new TransportRequestImpl(req, requestConfig, bodyWriteFailure);
     }
 
     private static String queryIdForLog(String queryId) {

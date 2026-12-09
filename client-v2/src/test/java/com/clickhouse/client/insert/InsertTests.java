@@ -28,6 +28,7 @@ import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStre
 import org.apache.commons.compress.compressors.snappy.SnappyCompressorOutputStream;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringEscapeUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.mockito.Mockito;
 import org.testng.Assert;
 import org.testng.SkipException;
@@ -42,6 +43,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
+import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -56,6 +58,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 
 import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
@@ -276,6 +279,114 @@ public class InsertTests extends BaseIntegrationTest {
         } catch (ClickHouseException e) {
             assertTrue(e.getCause() instanceof  IllegalArgumentException);
         }
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "failedBodyWriteProvider")
+    public void testFailedBodyWriteStoresNoRows(String operation, Class<? extends Throwable> causeType,
+                                                String causeMessage) throws Exception {
+        final String tableName = "failed_body_write_" + operation;
+        initTable(tableName, "CREATE TABLE " + tableName + " (str String, int32 Int32) ORDER BY ()");
+        final int rows = 50_000;
+        final String queryId = settings.getQueryId();
+
+        Exception e = Assert.expectThrows(Exception.class, () -> {
+            switch (operation) {
+                case "pojo":
+                    client.register(SimplePOJO.class, client.getTableSchema(tableName));
+                    List<Object> pojos = new ArrayList<>();
+                    for (int i = 0; i < rows; i++) {
+                        pojos.add(new SimplePOJO());
+                    }
+                    SimplePOJO invalid = new SimplePOJO();
+                    invalid.setStr(null);
+                    pojos.add(invalid);
+                    client.insert(tableName, pojos, settings).get(30, TimeUnit.SECONDS).close();
+                    break;
+                case "writer":
+                    TableSchema schema = client.getTableSchema(tableName);
+                    client.insert(tableName, out -> {
+                        RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, ClickHouseFormat.RowBinary);
+                        for (int i = 0; i < rows; i++) {
+                            w.setValue(1, RandomStringUtils.randomAlphanumeric(100));
+                            w.setValue(2, i);
+                            w.commitRow();
+                        }
+                        throw new IOException(causeMessage);
+                    }, ClickHouseFormat.RowBinary, settings).get(30, TimeUnit.SECONDS).close();
+                    break;
+                case "sql":
+                    client.queryStream(out -> {
+                        out.write(("INSERT INTO " + tableName + " VALUES ").getBytes(StandardCharsets.UTF_8));
+                        for (int i = 0; i < rows; i++) {
+                            out.write(("('" + RandomStringUtils.randomAlphanumeric(100) + "', " + i + "),")
+                                    .getBytes(StandardCharsets.UTF_8));
+                        }
+                        throw new IOException(causeMessage);
+                    }, new QuerySettings().setQueryId(queryId)).get(30, TimeUnit.SECONDS).close();
+                    break;
+                default:
+                    fail("Unknown operation " + operation);
+            }
+        });
+
+        assertTrue(ExceptionUtils.getThrowableList(e).stream()
+                        .anyMatch(c -> causeType.isInstance(c) && c.getMessage().contains(causeMessage)),
+                "The caller must get the error of the body writer: " + ExceptionUtils.getStackTrace(e));
+        Assert.assertNotEquals(waitForQueryEnd(queryId), "QueryFinish", "The server must not finish the INSERT");
+        assertEquals(client.queryAll("SELECT count() FROM " + tableName).get(0).getLong(1), 0L);
+    }
+
+    @DataProvider
+    public static Object[][] failedBodyWriteProvider() {
+        return new Object[][] {
+                {"pojo", IllegalArgumentException.class, "'str'"},
+                {"writer", IOException.class, "body source failed"},
+                {"sql", IOException.class, "body source failed"},
+        };
+    }
+
+    @Test(groups = { "integration" })
+    public void testRetryAfterFailedBodyWriteStoresRowsOnce() throws Exception {
+        final String tableName = "failed_body_write_retry";
+        initTable(tableName, "CREATE TABLE " + tableName + " (str String, int32 Int32) ORDER BY ()");
+        final int rows = 50_000;
+        TableSchema schema = client.getTableSchema(tableName);
+        AtomicInteger attempts = new AtomicInteger();
+
+        try (InsertResponse response = client.insert(tableName, out -> {
+            RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, ClickHouseFormat.RowBinary);
+            for (int i = 0; i < rows; i++) {
+                w.setValue(1, RandomStringUtils.randomAlphanumeric(100));
+                w.setValue(2, i);
+                w.commitRow();
+            }
+            if (attempts.incrementAndGet() == 1) {
+                throw new ConnectException("connection lost");
+            }
+        }, ClickHouseFormat.RowBinary, new InsertSettings()).get(30, TimeUnit.SECONDS)) {
+            assertEquals(response.getWrittenRows(), rows);
+        }
+
+        assertEquals(attempts.get(), 2);
+        assertEquals(client.queryAll("SELECT count() FROM " + tableName).get(0).getLong(1), (long) rows);
+    }
+
+    /**
+     * Waits until the server ends the query and returns the type of its last {@code system.query_log} record, or
+     * {@code null} when the server did not log an end of the query within the timeout.
+     */
+    private String waitForQueryEnd(String queryId) throws Exception {
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (System.currentTimeMillis() < deadline) {
+            client.execute("SYSTEM FLUSH LOGS" + onCluster()).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS).close();
+            List<GenericRecord> records = client.queryAll("SELECT toString(type) AS type FROM clusterAllReplicas('default', system.query_log)"
+                    + " WHERE query_id = '" + queryId + "' AND type != 'QueryStart' AND event_date >= today() - 1");
+            if (!records.isEmpty()) {
+                return records.get(0).getString("type");
+            }
+            Thread.sleep(250);
+        }
+        return null;
     }
 
     @Test(groups = { "integration" }, enabled = true)
