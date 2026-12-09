@@ -539,7 +539,8 @@ public interface ClickHouseFormatReader extends AutoCloseable {
      *
      * @param index - column index (1-based)
      * @return array of float values, or {@code null} if the value is null
-     * @throws com.clickhouse.client.api.ClientException if the value cannot be converted to a float array
+     * @throws com.clickhouse.client.api.ClientException if the value cannot be converted to a float array, also when a
+     *         finite {@code Float64} element of a QBit vector rounds to an infinite {@code float}
      */
     float[] getFloatArray(int index);
 

@@ -174,8 +174,8 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
      * @return {@code true} for an issue that only types the server version does not have can match
      */
     private boolean onlyForUnsupportedQBitTypes(KnownIssue issue) {
-        return unsupportedQBitTypes.stream().anyMatch(issue::appliesToType)
-                && testedTypes.stream().noneMatch(issue::appliesToType);
+        return unsupportedQBitTypes.stream().anyMatch(issue::appliesToColumnType)
+                && testedTypes.stream().noneMatch(issue::appliesToColumnType);
     }
 
     protected static void verifyRecordAccessors(GenericRecord record, ReaderExpectations expectations, Object[] row,

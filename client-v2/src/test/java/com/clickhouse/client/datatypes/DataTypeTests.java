@@ -447,6 +447,20 @@ public class DataTypeTests extends BaseIntegrationTest {
         Assert.assertEquals(rows.get(0).getInteger("tail"), 42);
     }
 
+    @Test(groups = {"integration"})
+    public void testQBitFloatingPointArraysOfRecord() throws Exception {
+        if (isVersionMatch(QBIT_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("QBit requires ClickHouse 25.10+");
+        }
+
+        GenericRecord row = client.queryAll("SELECT CAST([0.1, -2] AS QBit(Float64, 2)) AS v "
+                + "SETTINGS allow_experimental_qbit_type = 1").get(0);
+        Assert.assertEquals(row.getFloatArray("v"), new float[]{0.1f, -2f});
+        Assert.assertEquals(row.getDoubleArray(1), new double[]{0.1, -2.0});
+        Assert.assertNull(row.getFloatArray("missing"));
+        Assert.assertNull(row.getDoubleArray("missing"));
+    }
+
     @DataProvider(name = "simpleAggregateFunctionInDynamicColumn")
     public static Object[][] simpleAggregateFunctionInDynamicColumn() {
         return new Object[][]{

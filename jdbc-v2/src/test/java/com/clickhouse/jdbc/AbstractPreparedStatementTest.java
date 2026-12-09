@@ -85,8 +85,14 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     private static final Instant MAX_UNIX_NANO_INSTANT = Instant.ofEpochSecond(0, Long.MAX_VALUE);
     private static final Pattern TIME_DATASET_TYPE = Pattern.compile("(^|[(, ])Time(64)?\\b");
     private static final Pattern FLOAT32_TYPE = Pattern.compile("\\bFloat32\\b");
+    private static final Pattern BFLOAT16_TYPE = Pattern.compile("\\bBFloat16\\b");
     private static final Pattern FLOAT_OR_GEO_TYPE = Pattern.compile(
-            "\\b(Float32|Float64|Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon)\\b");
+            "\\b(BFloat16|Float32|Float64|Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon)\\b");
+    /**
+     * A BFloat16 value is a Float32 value cut to its high 16 bits, so a Float32 literal parsed 1 ULP low becomes the
+     * next lower BFloat16 value: 0x10000 lower in the Float32 bits.
+     */
+    private static final long BFLOAT16_ULP_BITS = 0x10000L;
     private static final Pattern FLOAT_TOKEN = Pattern.compile("^-?(?:\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|inf|nan)");
 
     private static final String KNOWN_ISSUE_TIME_FRACTIONAL_SECONDS =
@@ -537,15 +543,18 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             if (!FLOAT_OR_GEO_TYPE.matcher(colType).find()) {
                 return false;
             }
-            boolean isFloat32 = FLOAT32_TYPE.matcher(colType).find();
-            if (!columnMatchesWithinOneUlp(expectedCols[c], actualCols[c], isFloat32)) {
+            boolean isBFloat16 = BFLOAT16_TYPE.matcher(colType).find();
+            boolean isFloat32 = isBFloat16 || FLOAT32_TYPE.matcher(colType).find();
+            if (!columnMatchesWithinOneUlp(expectedCols[c], actualCols[c], isFloat32,
+                    isBFloat16 ? BFLOAT16_ULP_BITS : 1L)) {
                 return false;
             }
         }
         return true;
     }
 
-    private static boolean columnMatchesWithinOneUlp(String expected, String actual, boolean isFloat32) {
+    private static boolean columnMatchesWithinOneUlp(String expected, String actual, boolean isFloat32,
+            long float32UlpBits) {
         List<String> expectedTokens = tokenizeTsvField(expected);
         List<String> actualTokens = tokenizeTsvField(actual);
         if (expectedTokens.size() != actualTokens.size()) {
@@ -571,7 +580,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 }
                 int eb = Float.floatToRawIntBits(ef);
                 int ab = Float.floatToRawIntBits(af);
-                if ((eb < 0) != (ab < 0) || Math.abs((long) eb - (long) ab) > 1L) {
+                if ((eb < 0) != (ab < 0) || Math.abs((long) eb - (long) ab) > float32UlpBits) {
                     return false;
                 }
             } else {
