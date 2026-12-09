@@ -121,9 +121,10 @@ jobs:
 
   remove-label:
     name: Remove the tests:run-cloud label
-    needs: test-with-cloud
+    # Removed as the run starts, not when it ends, so no outcome (failure, timeout,
+    # cancellation) leaves the label on: adding it again always starts a new run.
     if: >-
-      always() && github.event_name == 'pull_request' && github.event.label.name == 'tests:run-cloud' &&
+      github.event_name == 'pull_request' && github.event.label.name == 'tests:run-cloud' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
