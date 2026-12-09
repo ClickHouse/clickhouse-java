@@ -25,6 +25,8 @@ import java.time.zone.ZoneOffsetTransition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -632,6 +634,74 @@ public final class DataTypeGenerators {
     }
 
     /**
+     * {@link VariantValue}s of all alternatives in turns, with {@code null} inserted before every
+     * {@value #NULL_FREQUENCY}-th value. The SQL literal of a value is the literal of its alternative and
+     * {@link DataTypeGenerator#getInsertType} is the alternative type: {@code INSERT ... VALUES} can store a value
+     * in another, similar alternative, so {@link TestDataSet#getInsertSql} reads the values of each alternative with
+     * its own type and casts them, so {@code max_query_size} is raised for the data in the query.
+     * {@code cast_string_to_variant_use_inference = 0} keeps strings in the {@code String} alternative. The generator
+     * supports {@code Variant} only as a column type: a value inside another type cannot have its own insert type.
+     *
+     * @param alternatives types that the server accepts in one {@code Variant} by default, see
+     *                     {@link #ambiguousVariant} for similar types
+     */
+    public static DataTypeGenerator variant(DataTypeGenerator... alternatives) {
+        return variantOf(alternatives);
+    }
+
+    /**
+     * {@link #variant} of similar types, for example different numeric or date types. The server accepts such a type
+     * only with {@code allow_suspicious_variant_types = 1}, and the value alone does not tell its alternative.
+     */
+    public static DataTypeGenerator ambiguousVariant(DataTypeGenerator... alternatives) {
+        return variantOf(alternatives).withSetting("allow_suspicious_variant_types", "1");
+    }
+
+    private static SimpleGenerator variantOf(DataTypeGenerator... alternatives) {
+        if (alternatives.length == 0) {
+            throw new IllegalArgumentException("Variant must have at least one alternative");
+        }
+        StringJoiner type = new StringJoiner(", ", "Variant(", ")");
+        Set<String> names = new HashSet<>();
+        for (DataTypeGenerator alternative : alternatives) {
+            String name = alternative.getType();
+            if (name.startsWith("Nullable(") || name.startsWith("LowCardinality(Nullable(")) {
+                throw new IllegalArgumentException("Variant cannot contain " + name);
+            } else if (!names.add(name)) {
+                throw new IllegalArgumentException("Duplicate Variant alternative: " + name);
+            }
+            type.add(name);
+        }
+        return composite(type.toString(), random -> {
+            List<Iterator<Object>> values = new ArrayList<>(alternatives.length);
+            for (DataTypeGenerator alternative : alternatives) {
+                values.add(alternative.generate(random).iterator());
+            }
+            List<Object> variants = new ArrayList<>();
+            int count = 0;
+            for (boolean added = true; added; ) {
+                added = false;
+                for (int i = 0; i < alternatives.length; i++) {
+                    if (values.get(i).hasNext()) {
+                        if (count++ % NULL_FREQUENCY == 0) {
+                            variants.add(null);
+                        }
+                        variants.add(new VariantValue(alternatives[i], values.get(i).next()));
+                        added = true;
+                    }
+                }
+            }
+            return variants;
+        }, v -> {
+            VariantValue variant = (VariantValue) v;
+            return variant.getAlternative().toSqlLiteral(variant.getValue());
+        }, alternatives).withText(v -> alternativeText(v, false), v -> alternativeText(v, true))
+                .withInsertType(v -> v == null ? "Nullable(Nothing)" : ((VariantValue) v).getAlternative().getType())
+                .withSetting("cast_string_to_variant_use_inference", "0")
+                .withSetting("max_query_size", "16777216");
+    }
+
+    /**
      * @return storable non-composite types with representative parameters
      */
     public static List<DataTypeGenerator> primitives() {
@@ -666,6 +736,15 @@ public final class DataTypeGenerators {
             rows.add(row);
         }
         return rows;
+    }
+
+    /**
+     * @param quoted {@code true} for the text inside composite types, {@code false} for the text in a column
+     */
+    private static String alternativeText(Object value, boolean quoted) {
+        VariantValue variant = (VariantValue) value;
+        return quoted ? variant.getAlternative().toQuotedText(variant.getValue())
+                : variant.getAlternative().toTsv(variant.getValue());
     }
 
     static String quoteIdentifier(String name) {
@@ -733,7 +812,7 @@ public final class DataTypeGenerators {
 
     private static SimpleGenerator simple(String type, Function<Random, List<Object>> values,
             Function<Object, String> literal) {
-        return new SimpleGenerator(type, values, literal, null, null, Collections.emptyMap(), true);
+        return new SimpleGenerator(type, values, literal, null, null, null, Collections.emptyMap(), true);
     }
 
     private static SimpleGenerator composite(String type, Function<Random, List<Object>> values,
@@ -741,10 +820,13 @@ public final class DataTypeGenerators {
         Map<String, String> settings = new LinkedHashMap<>();
         boolean storable = true;
         for (DataTypeGenerator child : children) {
+            if (child.getType().startsWith("Variant(")) {
+                throw new IllegalArgumentException("Variant is supported only as a column type: " + type);
+            }
             settings.putAll(child.getRequiredSettings());
             storable &= child.isStorable();
         }
-        return new SimpleGenerator(type, values, literal, null, null, settings, storable);
+        return new SimpleGenerator(type, values, literal, null, null, null, settings, storable);
     }
 
     private static DataTypeGenerator exhaustive(String type, long min, long max, LongFunction<Object> toJava) {
@@ -1417,17 +1499,19 @@ public final class DataTypeGenerators {
         private final Function<Object, String> literal;
         private final Function<Object, String> tsv;
         private final Function<Object, String> quotedText;
+        private final Function<Object, String> insertType;
         private final Map<String, String> settings;
         private final boolean storable;
 
         SimpleGenerator(String type, Function<Random, List<Object>> values, Function<Object, String> literal,
-                Function<Object, String> tsv, Function<Object, String> quotedText, Map<String, String> settings,
-                boolean storable) {
+                Function<Object, String> tsv, Function<Object, String> quotedText, Function<Object, String> insertType,
+                Map<String, String> settings, boolean storable) {
             this.type = type;
             this.values = values;
             this.literal = literal;
             this.tsv = tsv;
             this.quotedText = quotedText;
+            this.insertType = insertType;
             this.settings = Collections.unmodifiableMap(new LinkedHashMap<>(settings));
             this.storable = storable;
         }
@@ -1435,15 +1519,19 @@ public final class DataTypeGenerators {
         SimpleGenerator withSetting(String name, String value) {
             Map<String, String> newSettings = new LinkedHashMap<>(settings);
             newSettings.put(name, value);
-            return new SimpleGenerator(type, values, literal, tsv, quotedText, newSettings, storable);
+            return new SimpleGenerator(type, values, literal, tsv, quotedText, insertType, newSettings, storable);
         }
 
         SimpleGenerator notStorable() {
-            return new SimpleGenerator(type, values, literal, tsv, quotedText, settings, false);
+            return new SimpleGenerator(type, values, literal, tsv, quotedText, insertType, settings, false);
         }
 
         SimpleGenerator withText(Function<Object, String> tsv, Function<Object, String> quotedText) {
-            return new SimpleGenerator(type, values, literal, tsv, quotedText, settings, storable);
+            return new SimpleGenerator(type, values, literal, tsv, quotedText, insertType, settings, storable);
+        }
+
+        SimpleGenerator withInsertType(Function<Object, String> insertType) {
+            return new SimpleGenerator(type, values, literal, tsv, quotedText, insertType, settings, storable);
         }
 
         /**
@@ -1483,6 +1571,11 @@ public final class DataTypeGenerators {
         @Override
         public String toQuotedText(Object value) {
             return value == null ? "NULL" : quotedText.apply(value);
+        }
+
+        @Override
+        public String getInsertType(Object value) {
+            return insertType == null ? type : insertType.apply(value);
         }
 
         @Override

@@ -3,6 +3,7 @@ package com.clickhouse.jdbc;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
+import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.SqlParserFacade;
 import org.testng.Assert;
 import org.testng.SkipException;
@@ -19,6 +20,8 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -1376,6 +1379,270 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
                 }
             }
+        }
+    }
+
+    private interface ValueBinder {
+        void bind(PreparedStatement stmt, int index) throws Exception;
+    }
+
+    @DataProvider(name = "nonStringValueColumnTypes")
+    public static Object[][] nonStringValueColumnTypes() {
+        BigInteger maxUInt64 = new BigInteger("18446744073709551615");
+        return new Object[][] {
+                {"Int8", (ValueBinder) (s, i) -> s.setInt(i, -8), "-8"},
+                {"UInt8", (ValueBinder) (s, i) -> s.setInt(i, 200), "200"},
+                {"Int16", (ValueBinder) (s, i) -> s.setInt(i, -16), "-16"},
+                {"UInt16", (ValueBinder) (s, i) -> s.setInt(i, 60000), "60000"},
+                {"Int32", (ValueBinder) (s, i) -> s.setInt(i, -32), "-32"},
+                {"UInt32", (ValueBinder) (s, i) -> s.setLong(i, 4000000000L), "4000000000"},
+                {"Int64", (ValueBinder) (s, i) -> s.setLong(i, -64L), "-64"},
+                {"UInt64", (ValueBinder) (s, i) -> s.setObject(i, maxUInt64), "18446744073709551615"},
+                {"Int128", (ValueBinder) (s, i) -> s.setObject(i, BigInteger.valueOf(-128)), "-128"},
+                {"UInt128", (ValueBinder) (s, i) -> s.setObject(i, BigInteger.valueOf(128)), "128"},
+                {"Int256", (ValueBinder) (s, i) -> s.setObject(i, BigInteger.valueOf(-256)), "-256"},
+                {"UInt256", (ValueBinder) (s, i) -> s.setObject(i, BigInteger.valueOf(256)), "256"},
+                {"Nullable(UInt64)", (ValueBinder) (s, i) -> s.setObject(i, maxUInt64), "18446744073709551615"},
+                {"LowCardinality(Int32)", (ValueBinder) (s, i) -> s.setInt(i, 32), "32"},
+                {"SimpleAggregateFunction(max, Nullable(Int64))", (ValueBinder) (s, i) -> s.setLong(i, 64L), "64"},
+                {"SimpleAggregateFunction(anyLast, SimpleAggregateFunction(max, UInt32))",
+                        (ValueBinder) (s, i) -> s.setLong(i, 32L), "32"},
+                {"Float32", (ValueBinder) (s, i) -> s.setFloat(i, 1.5f), "1.5"},
+                {"Float64", (ValueBinder) (s, i) -> s.setDouble(i, 2.5), "2.5"},
+                {"Decimal(10, 2)", (ValueBinder) (s, i) -> s.setBigDecimal(i, new BigDecimal("1.25")), "1.25"},
+                {"Bool", (ValueBinder) (s, i) -> s.setBoolean(i, true), "true"},
+                {"Date", (ValueBinder) (s, i) -> s.setObject(i, LocalDate.of(2024, 1, 2)), "2024-01-02"},
+                {"DateTime('UTC')", (ValueBinder) (s, i) -> s.setObject(i, LocalDateTime.of(2024, 1, 2, 3, 4, 5)),
+                        "2024-01-02 03:04:05"},
+                {"UUID", (ValueBinder) (s, i) -> s.setObject(i, UUID.fromString("61f0c404-5cb3-11e7-907b-a6006ad3dba0")),
+                        "61f0c404-5cb3-11e7-907b-a6006ad3dba0"},
+                {"IPv4", (ValueBinder) (s, i) -> s.setObject(i, InetAddress.getByName("10.0.0.1")), "10.0.0.1"},
+                {"Array(String)", (ValueBinder) (s, i) -> s.setObject(i, Arrays.asList("a", "b")), "['a','b']"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "nonStringValueColumnTypes")
+    public void testWriterRejectsStringForNonStringColumn(String type, ValueBinder bind, String expected)
+            throws Exception {
+        String table = "writer_stmt_non_string_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties createProperties = new Properties();
+        createProperties.setProperty(DriverProperties.serverSetting("allow_suspicious_low_cardinality_types"), "1");
+        runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id", createProperties);
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                Assert.assertTrue(stmt instanceof WriterStatementImpl);
+                stmt.setInt(1, 1);
+                bind.bind(stmt, 2);
+                List<Assert.ThrowingRunnable> stringSetters = Arrays.asList(
+                        () -> stmt.setString(2, "18"),
+                        () -> stmt.setNString(2, "18"),
+                        () -> stmt.setObject(2, "18"),
+                        () -> stmt.setObject(2, "18", Types.VARCHAR),
+                        () -> stmt.setObject(2, "18", JDBCType.VARCHAR));
+                for (Assert.ThrowingRunnable stringSetter : stringSetters) {
+                    SQLException thrown = Assert.expectThrows(SQLException.class, stringSetter);
+                    Assert.assertEquals(thrown.getSQLState(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+                    Assert.assertEquals(thrown.getMessage(),
+                            "Cannot convert a String value to " + type + " for column 'v' (parameter 2)");
+                }
+                stmt.setInt(3, 7);
+                stmt.addBatch();
+                stmt.executeBatch();
+            }
+
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT toString(v), tail FROM " + table + " ORDER BY id")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), expected);
+                Assert.assertEquals(rs.getInt(2), 7);
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterRejectsStringForAggregateFunctionColumn() throws Exception {
+        String table = "writer_stmt_agg_string_" + UUID.randomUUID().toString().replace('-', '_');
+        String type = "AggregateFunction(any, String)";
+        runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ") ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
+            Assert.assertTrue(stmt instanceof WriterStatementImpl);
+            List<Assert.ThrowingRunnable> stringSetters = Arrays.asList(
+                    () -> stmt.setString(2, "18"),
+                    () -> stmt.setObject(2, "18"));
+            for (Assert.ThrowingRunnable stringSetter : stringSetters) {
+                SQLException thrown = Assert.expectThrows(SQLException.class, stringSetter);
+                Assert.assertEquals(thrown.getSQLState(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+                Assert.assertEquals(thrown.getMessage(),
+                        "Cannot convert a String value to " + type + " for column 'v' (parameter 2)");
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    @DataProvider(name = "stringValueColumnTypes")
+    public static Object[][] stringValueColumnTypes() {
+        return new Object[][] {
+                {"String", "18", "toString(v)", "18"},
+                {"Nullable(String)", "\u017c\u00f3\u0142w", "toString(v)", "\u017c\u00f3\u0142w"},
+                {"LowCardinality(Nullable(String))", "abc", "toString(v)", "abc"},
+                {"FixedString(4)", "abcd", "toString(v)", "abcd"},
+                {"SimpleAggregateFunction(anyLast, Nullable(String))", "28", "toString(v)", "28"},
+                {"Enum8('a' = 1, 'b' = 2)", "b", "toString(v)", "b"},
+                {"Enum16('a' = 1, 'b' = 1000)", "b", "toString(v)", "b"},
+                {"JSON", "{\"a\":\"x\"}", "toString(v)", "{\"a\":\"x\"}"},
+                {"Dynamic", "abc", "concat(dynamicType(v), ':', toString(v))", "String:abc"},
+                {"Variant(String, UInt64)", "18", "concat(variantType(v), ':', toString(v))", "String:18"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "stringValueColumnTypes")
+    public void testWriterAcceptsStringForStringValueColumn(String type, String value, String select, String expected)
+            throws Exception {
+        boolean experimental = type.startsWith("JSON") || type.startsWith("Dynamic") || type.startsWith("Variant");
+        if (experimental && earlierThan(24, 8)) {
+            throw new SkipException(type + " needs ClickHouse 24.8 or later");
+        }
+        String table = "writer_stmt_string_value_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        if (experimental) {
+            properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_json_type"), "1");
+            properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_dynamic_type"), "1");
+            properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_variant_type"), "1");
+            properties.setProperty(ClientConfigProperties.serverSetting(
+                    ServerSettings.INPUT_FORMAT_BINARY_READ_JSON_AS_STRING), "1");
+        }
+        List<ParameterSetter> setters = Arrays.asList(
+                (s, i, v) -> s.setString(i, v),
+                (s, i, v) -> s.setNString(i, v),
+                (s, i, v) -> s.setObject(i, v),
+                (s, i, v) -> s.setObject(i, v, Types.VARCHAR),
+                (s, i, v) -> s.setObject(i, v, JDBCType.VARCHAR));
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+            }
+
+            try {
+                List<List<Object>> expectedRows = new ArrayList<>();
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    for (int r = 0; r < setters.size(); r++) {
+                        ps.setInt(1, r);
+                        setters.get(r).set(ps, 2, value);
+                        ps.setInt(3, 7);
+                        ps.addBatch();
+                        expectedRows.add(Arrays.asList(r, expected, 7));
+                    }
+                    ps.executeBatch();
+                }
+
+                List<List<Object>> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, " + select + ", tail FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getInt(3)));
+                    }
+                }
+                Assert.assertEquals(actual, expectedRows, type);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterAcceptsNullStringAndBigIntegerForIntegerColumn() throws Exception {
+        String table = "writer_stmt_int_null_string_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("CREATE TABLE " + table + " (id Int32, v Nullable(UInt64), s String,"
+                + " a SimpleAggregateFunction(anyLast, String), tail Int32) ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?)")) {
+                Assert.assertTrue(stmt instanceof WriterStatementImpl);
+                stmt.setInt(1, 1);
+                stmt.setString(2, null);
+                stmt.setString(3, "18");
+                stmt.setString(4, "28");
+                stmt.setInt(5, 7);
+                stmt.addBatch();
+                stmt.setInt(1, 2);
+                stmt.setObject(2, new BigInteger("18446744073709551615"));
+                stmt.setObject(3, "19");
+                stmt.setObject(4, "29");
+                stmt.setInt(5, 8);
+                stmt.addBatch();
+                stmt.executeBatch();
+            }
+
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT toString(v), s, a, tail FROM " + table + " ORDER BY id")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertNull(rs.getString(1));
+                Assert.assertEquals(rs.getString(2), "18");
+                Assert.assertEquals(rs.getString(3), "28");
+                Assert.assertEquals(rs.getInt(4), 7);
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "18446744073709551615");
+                Assert.assertEquals(rs.getString(2), "19");
+                Assert.assertEquals(rs.getString(3), "29");
+                Assert.assertEquals(rs.getInt(4), 8);
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testSqlStatementSendsStringForIntegerColumnToServer() throws Exception {
+        String table = "writer_stmt_int_string_sql_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("CREATE TABLE " + table + " (id Int32, v UInt64, tail Int32) ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                Assert.assertFalse(stmt instanceof WriterStatementImpl);
+                stmt.setInt(1, 1);
+                stmt.setString(2, "18446744073709551615");
+                stmt.setInt(3, 7);
+                stmt.execute();
+            }
+
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT toString(v), tail FROM " + table + " ORDER BY id")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "18446744073709551615");
+                Assert.assertEquals(rs.getInt(2), 7);
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
         }
     }
 

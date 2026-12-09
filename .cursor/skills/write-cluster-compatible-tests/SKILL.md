@@ -35,6 +35,18 @@ How DDL must be written depends on **which database** the test targets:
   ```
 - Avoid `ENGINE = MergeTree` or `ENGINE = Memory` for multi-statement tests: data inserted on one replica is invisible when `nginx` routes the `SELECT` to another replica.
 
+### Inserting Right After `CREATE TABLE`
+
+In the `Replicated` test database, `CREATE TABLE` can return before another replica has started the new table. An insert in that window can stay below `insert_quorum` until it times out (Code 159 with `async_insert`, else `insert_quorum_timeout`). In `client-v2` tests, wait for all 3 replicas between the `CREATE TABLE` and the first insert:
+
+```java
+client.execute("CREATE TABLE " + table + " (id Int32, name String) ORDER BY id").get();
+waitForTableOnAllReplicas(client, table); // import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas
+client.execute("INSERT INTO " + table + " VALUES (1, 'a')").get();
+```
+
+The table must be in the client's default database, with a replicated engine (the default engine, or an explicit `Replicated*MergeTree`), and not `ON CLUSTER`. Pass the bare table name, without the database and without double quotes (one pair of backquotes is accepted). Otherwise the wait fails the test after about 10 s.
+
 ## Users, Roles, Profiles, and Grants
 
 The cluster uses a Keeper-backed `<replicated>` user directory that propagates asynchronously across replicas.

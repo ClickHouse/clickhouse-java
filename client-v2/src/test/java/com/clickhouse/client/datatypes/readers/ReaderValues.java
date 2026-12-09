@@ -2,6 +2,7 @@ package com.clickhouse.client.datatypes.readers;
 
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.data_formats.internal.StringValue;
+import com.clickhouse.client.testdata.VariantValue;
 import com.clickhouse.data.value.ClickHouseObjectValue;
 
 import java.lang.reflect.Array;
@@ -14,8 +15,8 @@ import java.util.Objects;
 
 /**
  * Converts values returned by readers and generated values to a common form, so they can be compared with
- * {@link #deepEquals}: arrays and lists become lists, internal value holders their values, decimals lose trailing
- * zeros.
+ * {@link #deepEquals}: arrays and lists become lists, internal value holders and {@code Variant} values their
+ * values, decimals lose trailing zeros.
  */
 public final class ReaderValues {
 
@@ -27,6 +28,8 @@ public final class ReaderValues {
     public static Object normalize(Object value) {
         if (value == null) {
             return null;
+        } else if (value instanceof VariantValue) {
+            return normalize(((VariantValue) value).getValue());
         } else if (value instanceof BinaryStreamReader.ArrayValue) {
             return normalize(((BinaryStreamReader.ArrayValue) value).asList());
         } else if (value instanceof BinaryStreamReader.EnumValue) {

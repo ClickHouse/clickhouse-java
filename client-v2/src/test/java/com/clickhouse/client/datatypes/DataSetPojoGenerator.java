@@ -184,6 +184,8 @@ public final class DataSetPojoGenerator {
                 return List.class;
             case Map:
                 return Map.class;
+            case Variant:
+                return Object.class;
             default:
                 throw new IllegalArgumentException(
                         "Unsupported dataset column type: " + column.getOriginalTypeName());

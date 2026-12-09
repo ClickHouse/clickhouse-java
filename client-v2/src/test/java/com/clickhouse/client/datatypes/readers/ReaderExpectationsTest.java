@@ -5,6 +5,7 @@ import com.clickhouse.client.api.query.NullValueException;
 import com.clickhouse.client.datatypes.readers.ReaderExpectations.Expected;
 import com.clickhouse.client.testdata.DataTypeGenerator;
 import com.clickhouse.client.testdata.GenerateTestDataSet;
+import com.clickhouse.client.testdata.VariantValue;
 import com.clickhouse.data.ClickHouseColumn;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -14,6 +15,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Arrays;
 
@@ -60,6 +62,20 @@ public class ReaderExpectationsTest {
                 {"Array(Nullable(String))", Arrays.asList("a", null), STRING_ARRAY, new String[] {"a", null}},
                 {"Array(String)", Arrays.asList("a\t"), STRING, "['a\\t']"},
                 {"Tuple(Int32, String)", Arrays.asList(1, "a"), TUPLE, new Object[] {1, "a"}},
+                {"Variant(Int8, String)", variant("String", "12"), INTEGER, 12},
+                {"Variant(Int8, String)", variant("Int8", (byte) 5), STRING, "5"},
+                {"Variant(Int8, String)", variant("Int8", (byte) 5), BYTE_ARRAY, ClientException.class},
+                {"Variant(Int8, String)", variant("String", "a"), BYTE_ARRAY, new byte[] {'a'}},
+                {"Variant(Int8, Date)", null, BYTE, NullValueException.class},
+                {"Variant(Int8, Date)", null, LOCAL_DATE, null},
+                {"Variant(Int8, Date)", null, UUID, ClientException.class},
+                {"AmbiguousVariant(Int32, Int64)", variant("Int64", Long.MAX_VALUE), INTEGER, ClientException.class},
+                {"AmbiguousVariant(Int32, Int64)", variant("Int32", 7), LONG, 7L},
+                {"AmbiguousVariant(String, FixedString(2))", variant("FixedString(2)", "a\0"), STRING, "a\0"},
+                {"AmbiguousVariant(String, FixedString(2))", variant("FixedString(2)", "a\0"), INTEGER,
+                        ClientException.class},
+                {"AmbiguousVariant(Date, DateTime('UTC'))", variant("Date", LocalDate.of(2020, 1, 2)),
+                        ZONED_DATE_TIME, ClientException.class},
         };
     }
 
@@ -75,6 +91,10 @@ public class ReaderExpectationsTest {
             Assert.assertFalse(actual.isException(), actual.toString());
             Assert.assertTrue(actual.matches(expected), actual + " does not match " + expected);
         }
+    }
+
+    private static VariantValue variant(String type, Object value) {
+        return new VariantValue(GenerateTestDataSet.parseType(type), value);
     }
 
     @Test(groups = {"unit"})

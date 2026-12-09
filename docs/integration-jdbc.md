@@ -508,7 +508,9 @@ The response format can be configured using the `format` connection property (`C
 
 ### Usage of `JSONEachRow` in JDBC
 
-JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in and requires configuring a `JsonParserFactory`.
+JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in, is in beta, and requires configuring a `JsonParserFactory`. The parser of the factory decides the Java class of each value.
+
+The driver has only the `JsonParserFactory` interface and the two factories (`JacksonJsonParserFactory`, `GsonJsonParserFactory`), not the JSON libraries: Jackson and Gson are `provided` dependencies. Add `com.fasterxml.jackson.core:jackson-databind` (2.11 or a later 2.x version) or `com.google.code.gson:gson` (2.8.9 or later) to the application. The `clickhouse-jdbc` `all` jar has neither library.
 
 1. **Configure Driver Properties:**
    Set `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`) to the fully-qualified class name of a `JsonParserFactory` implementation (such as `JacksonJsonParserFactory` or `GsonJsonParserFactory`).
@@ -546,7 +548,12 @@ public void readJsonEachRowResultSet(Connection conn) throws Exception {
 }
 ```
 
-See also example [application in repo](../examples/jdbc-v2-json-processors).
+3. **Check the number classes of the parser:**
+   - `JacksonJsonParserFactory` reads a `Decimal` value with a fraction as `Double`, and the value can lose precision with no error. For exact values, set `clickhouse_setting_output_format_json_quote_decimals=1` and do not set `json_disable_number_quoting` (it sets that setting back to `0`), or use `GsonJsonParserFactory`.
+   - `ResultSet.getObject(...)` converts each value to the class of the type taken from the first row, so read numbers with `getBigDecimal` or `getString` (`getLong` and `getInt` do not check the range).
+   - With the `clickhouse-jdbc` `all` jar, use `JacksonJsonParserFactory`: the jar relocates `com.google` and has no Gson classes, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`.
+
+See also example [application in repo](../examples/jdbc-v2-json-processors), and the [JSONEachRow Result Sets](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#jsoneachrow) section of the JDBC docs.
 
 ### When JDBC's format contract is not enough
 
@@ -588,6 +595,7 @@ This hybrid approach allows you to use standard JDBC for simple CRUD and metadat
 <common-pitfalls>
 - **Format selection scope** — format selection can be configured via connection properties (`format=JSONEachRow` or setting `jdbc_json_parser_factory`), but standard JDBC `ResultSet` requires compatible row formats (`RowBinaryWithNamesAndTypes` or `JSONEachRow`). Other wire formats like `Native` or `Parquet` require dropping down to the Java Client.
 - **Row-oriented output only** — no column-oriented or parallel block consumption.
+- **No `WITH TOTALS` row** — a `ResultSet` has no totals row, because the server does not write it in the binary formats or `JSONEachRow`, and the driver raises no error. Use `WITH ROLLUP` (one key) or `GROUPING SETS ((key1, key2), ())` and select `grouping(...)` to find the grand total row, or read a `JSON` response through the Java Client ([Reading Totals](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-totals)).
 - **Type mapping layer** may lose precision or structure for complex types.
 - **Text INSERT overhead** — default SQL-based inserts are slower than binary streaming. Use the [Java Client](integration-client.md) for maximum throughput.
 
@@ -767,6 +775,11 @@ public void insertEventsBatch(Connection conn, List<Event> events) throws SQLExc
 ```
 
 **RowBinary streaming insert (beta):** enable `beta.row_binary_for_simple_insert=true` so simple `INSERT INTO t VALUES (?, ?, ?)` statements serialize as RowBinary via [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) instead of SQL text.
+
+Bind each value with the setter of a Java type that holds all values of the column type, for example `setInt` for `Int32`, `setLong` for `Int64` and `UInt32`, `setObject` with a `BigInteger` for `UInt64` and wider types, `setBigDecimal` for `Decimal`, and `setObject` with a `UUID` for `UUID`. Casts between different types are the responsibility of the application. The two insert paths are different here:
+
+- With the RowBinary writer, the driver knows the column types of the table. It writes a `String` only to a `String`, `FixedString`, `Enum8`, `Enum16`, `JSON`, `Dynamic` or `Variant` column (also in `Nullable`, `LowCardinality` and `SimpleAggregateFunction`). For a column of another type, `setString`, `setNString` and the `setObject` methods with a non-`null` `String` throw `SQLException`. This check is only for the value of the column itself, not for the elements of an `Array`, `Tuple` or `Map`. It is also not done for the text of `setAsciiStream`, `setUnicodeStream`, `setCharacterStream`, `setNCharacterStream` and `setURL`: the writer parses that text for an integer, `Float32`, `Float64`, `Decimal`, `UUID` or `Time` column, and `addBatch` throws `SQLException` for other types.
+- With SQL text, the driver does not know the column types. It sends a `String` as a quoted literal, and the server converts it to the column type with its own rules. Thus a `String` such as `"18446744073709551615"` is accepted for a `UInt64` column, a number that is out of the range of the column type can be wrapped (`"300"` for a `UInt8` column is stored as `44`), and a `String` that the server cannot parse (for example `"-1"` for an unsigned column) fails on the server.
 
 ```java
 public Connection createRowBinaryInsertConnection() throws SQLException {
