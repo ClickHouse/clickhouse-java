@@ -786,6 +786,7 @@ Select with `QuerySettings.setFormat(format)` and consume the response stream:
 |--------------|---------|
 | [`NativeFormatReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/NativeFormatReader.java) | `Native` |
 | [`RowBinaryFormatReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/RowBinaryFormatReader.java) | `RowBinary` variants |
+| [`JSONEachRowFormatReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/JSONEachRowFormatReader.java) (beta) | `JSONEachRow`. A parser from a `JsonParserFactory` (Jackson or Gson) parses the stream and decides the Java class of each value. The client does not include Jackson or Gson (`provided` scope): add the library of the factory to the application. See [Reading JSONEachRow](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-jsoneachrow) and [client-v2-json-support.md](client-v2-json-support.md). |
 
 **Writers**
 

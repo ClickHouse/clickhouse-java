@@ -5,6 +5,13 @@ This document specifies the `JSONEachRow` output-format support introduced in
 configuration properties, runtime dependencies, type mapping, and current
 limitations.
 
+**Status: beta.** The API and the behavior can change in a later release.
+User documentation:
+[Reading JSONEachRow](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-jsoneachrow)
+(`client-v2`) and
+[JSONEachRow Result Sets](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#jsoneachrow)
+(`jdbc-v2`).
+
 ## Motivation
 
 ClickHouse provides several JSON-oriented column types (`JSON`, `Variant`,
@@ -95,7 +102,7 @@ the result is in a text format.
 - An opt-in server-setting bundle that disables JSON number quoting for
   `JSONEachRow` requests (see
   [JSON number output settings](#json-number-output-settings)).
-- JDBC integration: `FORMAT JSONEachRow` is accepted by
+- JDBC integration: a `JSONEachRow` result is accepted by
   `Statement.executeQuery(...)` in `jdbc-v2`, with parser-factory
   selection through the `jdbc_json_parser_factory` connection property.
 
@@ -111,9 +118,10 @@ the result is in a text format.
   accessor — the SPI is intentionally narrow so this kind of extension
   lives in application code rather than in `client-v2`.
 - **Uniform cross-library semantics.** The reader does not normalize Java
-  type choices across libraries. Jackson and Gson disagree on, for
-  example, whether an unquoted JSON integer larger than `2^53` is
-  materialized as an integral `Number` or as a `Double`. The reader
+  type choices across libraries. With the bundled factories, Jackson
+  materializes a JSON number with a fraction (for example a `Decimal`
+  value) as a `Double`, and Gson materializes every JSON number as a
+  `BigDecimal` (see [Number precision](#number-precision)). The reader
   respects whatever the configured library chose; consistent behavior
   across processors is the application's responsibility, via factory
   customization or post-processing.
@@ -243,7 +251,9 @@ response stream. The factory may hold reusable parser configuration, but the
 returned `JsonParser` is request-scoped and owns the stream reader it creates.
 
 The shipped implementations construct their own `ObjectMapper` and `Gson`
-instances with default settings. To customize the underlying library
+instances: `JacksonJsonParserFactory` uses a default `ObjectMapper`, and
+`GsonJsonParserFactory` sets `ToNumberPolicy.BIG_DECIMAL` (see
+[Number precision](#number-precision)) and `setLenient()`. To customize the underlying library
 (Jackson modules, feature flags, Gson `TypeAdapter`s, number policies, etc.)
 extend the corresponding factory and override its protected hook:
 
@@ -252,7 +262,7 @@ extend the corresponding factory and override its protected hook:
   the returned instance for all subsequent row parsing.
 - `GsonJsonParserFactory` exposes `protected void customize(GsonBuilder
   builder)`. Override it to configure the `GsonBuilder` before the factory
-  applies `setLenient()` and calls `build()`.
+  applies `setLenient()` and calls `create()`.
 
 Customization that does not need to influence the underlying parser can
 still be performed on the caller side, after the row has been materialized
@@ -307,6 +317,11 @@ When the selected JSON library is not present on the classpath, construction
 or first use of the corresponding factory fails with the dependency-loading
 error raised by the JVM or the JSON library.
 
+The `all` jar of `clickhouse-jdbc` relocates the `com.google` packages but does
+not contain Gson, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`
+with that jar, also when Gson is on the classpath. Use
+`JacksonJsonParserFactory` with the `all` jar.
+
 ## Usage in `client-v2`
 
 ```java
@@ -342,10 +357,12 @@ try (QueryResponse response = client.query(
 
 Notes:
 
-- Set `ClickHouseFormat.JSONEachRow` in `QuerySettings`. Do not rely on an SQL
-  `FORMAT JSONEachRow` clause for direct `client-v2` examples when you also
-  want client-side JSON number output settings, because those settings are
-  applied only when the request settings identify the format as `JSONEachRow`.
+- Set `ClickHouseFormat.JSONEachRow` in `QuerySettings` (or the client option
+  `format`). On ClickHouse 26.8+, the format header of the client wins over a
+  `FORMAT` clause in the SQL: a `FORMAT JSONEachRow` clause alone gives a
+  `RowBinaryWithNamesAndTypes` response, and the reader fails with
+  `Failed to initialize JSON reader`. The client also applies
+  `json_disable_number_quoting` only when the settings give the format.
 - `client.newBinaryFormatReader(response)` continues to return a
   `ClickHouseBinaryFormatReader` for binary output formats and rejects text
   formats such as `JSONEachRow` with `IllegalArgumentException`. Callers that
@@ -400,9 +417,11 @@ The returned `Client` is owned by the JDBC connection. Close each
 
 ### Row-oriented JSONEachRow output
 
-The output format is selected by appending `FORMAT JSONEachRow` to the SQL
-statement. The driver does not rewrite the SQL and does not apply a default
-format on the caller's behalf.
+The output format is selected with the `format` connection property
+(`ClientConfigProperties.INPUT_OUTPUT_FORMAT`). The driver does not rewrite the
+SQL. On ClickHouse 26.8+, the format header of the driver wins over a
+`FORMAT` clause in the SQL, so a `FORMAT JSONEachRow` clause alone does not
+give a `JSONEachRow` result.
 
 ```java
 Properties props = new Properties();
@@ -410,18 +429,15 @@ props.setProperty("user", "default");
 props.setProperty("password", "");
 props.setProperty(DriverProperties.JSON_PARSER_FACTORY.getKey(),
         JacksonJsonParserFactory.class.getName());
+props.setProperty(ClientConfigProperties.INPUT_OUTPUT_FORMAT.getKey(), "JSONEachRow");
 // The JSON column type is experimental on the server side.
 props.setProperty(ClientConfigProperties.serverSetting("allow_experimental_json_type"), "1");
-props.setProperty(ClientConfigProperties.serverSetting("output_format_json_quote_64bit_integers"), "0");
-props.setProperty(ClientConfigProperties.serverSetting("output_format_json_quote_64bit_floats"), "0");
-props.setProperty(ClientConfigProperties.serverSetting("output_format_json_quote_decimals"), "0");
 
 try (Connection conn = DriverManager.getConnection(
         "jdbc:clickhouse://localhost:8123/default", props);
      Statement stmt = conn.createStatement();
      ResultSet rs = stmt.executeQuery(
-        "SELECT id, name, active, score, payload "
-      + "FROM events ORDER BY id FORMAT JSONEachRow")) {
+        "SELECT id, name, active, score, payload FROM events ORDER BY id")) {
 
     while (rs.next()) {
         int id          = rs.getInt("id");
@@ -435,13 +451,22 @@ try (Connection conn = DriverManager.getConnection(
 
 Behavior:
 
-- When `FORMAT JSONEachRow` is not specified, `jdbc-v2` continues to use the
-  binary default. `StatementImpl` accepts only `RowBinaryWithNamesAndTypes`
+- The driver reads the result in the format of the response. By default,
+  it asks for `RowBinaryWithNamesAndTypes`. Before ClickHouse 26.8, a `FORMAT`
+  clause in the SQL wins over the format of the driver, and with `format=`
+  (empty) the clause decides on every version. `StatementImpl` accepts only `RowBinaryWithNamesAndTypes`
   and `JSONEachRow` as output formats; any other text format causes
   `SQLException("Only RowBinaryWithNameAndTypes and JSONEachRow are supported
   for output format. ...")` to be thrown.
 - `ResultSet.getObject(...)` returns parser-native `Map`, `List`, and scalar
-  values without an additional string round-trip. JSON arrays are returned as
+  values without an additional string round-trip, converted to the Java class
+  of the type inferred from the first row (see
+  [Minimal schema discovery](#minimal-schema-discovery)). A later row whose
+  value has another class can fail with `SQLException` (with Jackson, a
+  `UInt64` column with `1` in the first row and `3000000000` in a later row),
+  and when the first value is `null`, later values are strings. The typed
+  getters `getBigDecimal` and `getString` read each value (`getLong` and
+  `getInt` do not check the range). JSON arrays are returned as
   the `List` implementation produced by the selected JSON library. Because
   `JSONEachRow` has no array element metadata, `ResultSet.getArray(...)` is
   not supported for these inferred JSON arrays.
@@ -455,9 +480,9 @@ Behavior:
 - The JSON processor is selected at the connection level through the
   `jdbc_json_parser_factory` driver property. It cannot be changed per
   statement, in line with the lifecycle of other connection options.
-- Because JDBC selects `JSONEachRow` through SQL text, set the JSON output
-  server settings explicitly as connection properties when integer or decimal
-  numeric accessors are used.
+- The number classes follow [Number precision](#number-precision).
+  `json_disable_number_quoting` also works as a connection property when
+  `format` is `JSONEachRow`.
 
 ## JSON number output settings
 
@@ -477,16 +502,26 @@ These overrides are scoped to the individual request and apply only when both
 conditions are true: the request format in `QuerySettings` is `JSONEachRow`,
 and `json_disable_number_quoting` is enabled through the client
 or request settings. Explicit server settings are otherwise preserved.
+When the flag is enabled, these values replace the settings of the same names
+that the client sends (client and request settings), for example
+`output_format_json_quote_decimals=1`. A `SETTINGS` clause in the SQL still
+wins.
+
+The three settings are `0` by default on ClickHouse 25.8 and later. The flag
+changes the output only on earlier servers, which quote 64-bit integers
+by default, or when a settings profile or the application sets one of them.
 
 Denormal floating-point values (`NaN`, `Inf`, `-Inf`) are not yet handled by
 the built-in JSON reader. The client does not set
-`output_format_json_quote_denormals`; keep the server default or set
-`output_format_json_quote_denormals=1` so these values are quoted, then handle
-them as strings at the application boundary.
+`output_format_json_quote_denormals`. With the server default (`0`), these
+values are JSON `null`, the same as SQL `NULL`. Set
+`output_format_json_quote_denormals=1` to get them as the strings `nan`,
+`inf` and `-inf`, then handle them as strings at the application boundary.
 
-JDBC callers that use SQL `FORMAT JSONEachRow` should set the same numeric
-server settings explicitly through connection properties when integer or
-decimal numeric accessors are used.
+JDBC callers set `json_disable_number_quoting` as a connection property, with
+`format=JSONEachRow`, or set only
+`clickhouse_setting_output_format_json_quote_64bit_integers=0` to keep
+`output_format_json_quote_decimals=1`.
 
 ## Row parsing, schema, and typed accessors
 
@@ -510,27 +545,48 @@ JSON-to-Java decisions are governed entirely by the library. The reader
 neither inspects raw JSON tokens nor overrides the library's parsing
 behavior.
 
-### Integer precision with Gson
+### Number precision
 
-ClickHouse `Int64` and `UInt64` values can exceed the exactly representable
-integer range of a JSON floating-point number. When
-`json_disable_number_quoting` is enabled, the client asks
-ClickHouse to emit them as JSON numbers for `JSONEachRow`, so the selected
-JSON library's number materialization policy matters.
+ClickHouse `Decimal`, `Int64`, `UInt64` and larger integer values can exceed
+the exactly representable range of a `double`. Whether they reach the reader
+as JSON numbers or as JSON strings depends on the server settings: by default,
+the server writes `Decimal` values as JSON numbers
+(`output_format_json_quote_decimals=0`), and ClickHouse 25.8 and later also
+write 64-bit and larger integers as JSON numbers
+(`output_format_json_quote_64bit_integers=0`; earlier versions quote them).
+For JSON numbers, the number materialization policy of the selected library
+decides the precision:
 
-Jackson's default `Map.class` materialization keeps ordinary integer tokens as
-integer `Number` implementations. Gson's default `Map<String, Object>`
-materialization can surface JSON numbers as floating-point values, which may
-round integers larger than `2^53` before `getLong(...)` sees them.
+| JSON number | `JacksonJsonParserFactory` | `GsonJsonParserFactory` |
+| ----------- | -------------------------- | ----------------------- |
+| Integer | `Integer`, `Long`, or `BigInteger` (the smallest that holds the value) | `BigDecimal` |
+| With a fraction or an exponent | `Double` | `BigDecimal` |
 
-If you use Gson and need integer precision, provide a custom factory that
-configures Gson's object number strategy:
+- `GsonJsonParserFactory` sets `ToNumberPolicy.BIG_DECIMAL` in
+  `customize(GsonBuilder)`, so every value is exact. A subclass that
+  overrides `customize` replaces this policy: it must call
+  `super.customize(builder)` to keep it. An override that sets no number
+  policy makes Gson use its default policy, which materializes every JSON
+  number as a `Double` and rounds integers larger than `2^53`.
+- `JacksonJsonParserFactory` uses a default `ObjectMapper`. Integers stay
+  exact, but a `Decimal` value with a fraction becomes a `Double` and can lose
+  precision with no error, also with the default server settings
+  (`toDecimal128('12345678901234567890.12', 2)` becomes
+  `1.2345678901234567E19`). `getBigDecimal(...)` cannot restore the lost
+  digits.
+
+To read exact `Decimal` values with Jackson, either set the server setting
+`output_format_json_quote_decimals=1` (the values are then JSON strings, and
+`getBigDecimal(...)` parses them; do not also enable
+`json_disable_number_quoting`, which sets the setting to `0`), or provide a
+factory that enables `USE_BIG_DECIMAL_FOR_FLOATS` (then each number with a
+fraction is a `BigDecimal`, also in a `Float32` or `Float64` column):
 
 ```java
-public final class PreciseGsonJsonParserFactory extends GsonJsonParserFactory {
+public final class BigDecimalJacksonParserFactory extends JacksonJsonParserFactory {
     @Override
-    protected void customize(GsonBuilder builder) {
-        builder.setObjectToNumberStrategy(com.google.gson.ToNumberPolicy.LONG_OR_DOUBLE);
+    protected ObjectMapper createMapper() {
+        return new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     }
 }
 ```
@@ -538,20 +594,20 @@ public final class PreciseGsonJsonParserFactory extends GsonJsonParserFactory {
 Use that factory directly with `client-v2`:
 
 ```java
-JsonParserFactory parserFactory = new PreciseGsonJsonParserFactory();
+JsonParserFactory parserFactory = new BigDecimalJacksonParserFactory();
 ```
 
 For JDBC, put the factory class name in the connection properties:
 
 ```java
 props.setProperty(DriverProperties.JSON_PARSER_FACTORY.getKey(),
-        PreciseGsonJsonParserFactory.class.getName());
+        BigDecimalJacksonParserFactory.class.getName());
 ```
 
-`ToNumberPolicy.LONG_OR_DOUBLE` preserves values that fit in `long` as
-`Long`. If exact decimal representation is more important than returning
-`Long` for integer tokens, use `ToNumberPolicy.BIG_DECIMAL` and convert
-explicitly at the application boundary.
+A JSON string is materialized as a `String` by both libraries. The numeric
+accessors cast through `Number`, so `getLong(...)` or `getDouble(...)` on a
+quoted value fails with `ClassCastException`; `getBigInteger(...)`,
+`getBigDecimal(...)` and `getString(...)` parse or return the text.
 
 ### Minimal schema discovery
 
@@ -585,7 +641,12 @@ Implications:
 - Whether a JSON number is materialized as `Integer`, `Long`, `Double`, or
   `BigDecimal` is a property of the chosen library, not of the reader.
   Applications that need a specific numeric representation should select
-  the processor whose default behavior matches their expectations.
+  the processor whose default behavior matches their expectations. With
+  `GsonJsonParserFactory`, every number column is inferred as `Decimal`.
+  With `JacksonJsonParserFactory`, the inferred type follows the value of the
+  first row: an `Int64` column whose first value is `5` is inferred as
+  `Int32`.
+- A column whose value in the first row is `null` is inferred as `String`.
 
 ### Typed accessors
 
@@ -596,21 +657,19 @@ follows:
 | --------------------------------------------- | ------------------------------------------------------------- |
 | `readValue` / `next`                          | Returns the row as a `Map<String, Object>`.                   |
 | `getString`                                   | Returns `Object#toString()` of the JSON value, or `null`.     |
-| `getByte` / `getShort` / `getInteger` / `getLong` / `getFloat` / `getDouble` | Casts through `Number`.        |
-| `getBoolean`                                  | Accepts `Boolean`, non-zero `Number`, or parses a string.     |
+| `getByte` / `getShort` / `getInteger` / `getLong` / `getFloat` / `getDouble` | Casts through `Number`, with no range check: `getLong` on the `UInt64` value `18446744073709551615` returns `-1`, and on the `Decimal` value `1.5` returns `1`. |
+| `getBoolean`                                  | Accepts `Boolean`, or a `Number` (`true` when `longValue()` is not `0`, so `0.5` is `false`). Other values throw `ClientException`. |
 | `getBigInteger` / `getBigDecimal`             | Routes through `BigDecimal(String)`.                          |
-| `getLocalDate` / `getLocalTime` / `getLocalDateTime` / `getOffsetDateTime` | Uses the corresponding `parse(...)` method on the string value. |
+| `getLocalDate` / `getLocalTime` / `getLocalDateTime` / `getOffsetDateTime` | Uses the corresponding `parse(...)` method on the string value. `getLocalDateTime` fails with `DateTimeParseException` on the server text of a `DateTime` value, both the default (`2026-12-06 01:02:03`) and `date_time_output_format=iso` (`2026-12-06T01:02:03Z`). `getOffsetDateTime` parses only the `iso` text. |
 | `getUUID`                                     | Uses `UUID.fromString(...)` on the string value.              |
 | `getList`                                     | Returns the JSON array as `List<T>`.                          |
-| `getTuple`                                    | Returns the row value cast to `Object[]`.                     |
+| `getTuple`                                    | Returns a JSON array (`List`) as `Object[]`; casts any other value to `Object[]`. |
+| `getByteArray` / `getShortArray` / `getIntArray` / `getLongArray` / `getFloatArray` / `getDoubleArray` / `getBooleanArray` | Converts each element of the JSON array to the primitive type. A `null` element throws `ClientException`. |
+| `getStringArray` / `getObjectArray`           | Returns the elements of the JSON array (`Object#toString()` for `getStringArray`); `null` elements stay `null`. |
 | `getEnum8` / `getEnum16`                      | Delegates to `getByte` / `getShort`.                          |
 
-Accessor limitations to keep in mind:
-
-- `getTuple(...)` does not adapt parser-native `List` or `Map` values. Since
-  JSON arrays are usually materialized as `List` and JSON objects as `Map`,
-  callers should use `readValue(...)` for tuple-like JSON values and convert
-  them explicitly.
+The array accessors throw `ClientException` when the value is not a JSON
+array. A JSON object is a `Map`: read it with `readValue(...)`.
 
 The following accessors are not supported by the current implementation and
 throw `UnsupportedOperationException`:
@@ -618,13 +677,14 @@ throw `UnsupportedOperationException`:
 - `getInstant`, `getZonedDateTime`, `getDuration`, `getTemporalAmount`;
 - `getInet4Address`, `getInet6Address`;
 - `getGeoPoint`, `getGeoRing`, `getGeoPolygon`, `getGeoMultiPolygon`;
-- the typed array accessors `getByteArray`, `getIntArray`, `getLongArray`,
-  `getFloatArray`, `getDoubleArray`, `getBooleanArray`, `getShortArray`,
-  `getStringArray`, `getObjectArray`;
 - `getClickHouseBitmap`.
 
 For these types, callers should obtain the parsed value through
-`readValue(...)` or `getList(...)` and convert it explicitly.
+`readValue(...)`, `getList(...)` or `getString(...)` and convert it explicitly.
+
+`getTuple` fails with `ClassCastException` on a named `Tuple`, which is a JSON
+object by default (`output_format_json_named_tuples_as_objects=1`), and
+`getEnum8` / `getEnum16` fail on an `Enum` value, which is its name.
 
 ## Streaming and lifetime
 
@@ -660,7 +720,7 @@ For these types, callers should obtain the parsed value through
   these modules in `test` scope must declare the chosen processor explicitly
   on their runtime classpath.
 - `jdbc_json_parser_factory` is a new JDBC driver property and is only needed
-  by connections that execute `FORMAT JSONEachRow` queries.
+  by connections that read `JSONEachRow` results.
 
 ## Examples
 
@@ -671,8 +731,8 @@ Two runnable Maven examples are provided under `examples/`:
   table that contains primitive columns and one `payload JSON` column.
   Entry point: `ClientV2JsonProcessorsExample`.
 - `examples/jdbc-v2-json-processors` performs the same flow through the JDBC
-  driver, with `FORMAT JSONEachRow` appended to the `SELECT` statement and
-  parser factory selection applied through connection properties. Entry point:
+  driver, with `format=JSONEachRow` and the parser factory set in the
+  connection properties. Entry point:
   `JdbcV2JsonProcessorsExample`.
 
 Both examples include a sample dataset under

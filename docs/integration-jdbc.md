@@ -508,7 +508,9 @@ The response format can be configured using the `format` connection property (`C
 
 ### Usage of `JSONEachRow` in JDBC
 
-JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in and requires configuring a `JsonParserFactory`.
+JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in, is in beta, and requires configuring a `JsonParserFactory`. The parser of the factory decides the Java class of each value.
+
+The driver has only the `JsonParserFactory` interface and the two factories (`JacksonJsonParserFactory`, `GsonJsonParserFactory`), not the JSON libraries: Jackson and Gson are `provided` dependencies. Add `com.fasterxml.jackson.core:jackson-databind` (2.11 or a later 2.x version) or `com.google.code.gson:gson` (2.8.9 or later) to the application. The `clickhouse-jdbc` `all` jar has neither library.
 
 1. **Configure Driver Properties:**
    Set `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`) to the fully-qualified class name of a `JsonParserFactory` implementation (such as `JacksonJsonParserFactory` or `GsonJsonParserFactory`).
@@ -546,7 +548,12 @@ public void readJsonEachRowResultSet(Connection conn) throws Exception {
 }
 ```
 
-See also example [application in repo](../examples/jdbc-v2-json-processors).
+3. **Check the number classes of the parser:**
+   - `JacksonJsonParserFactory` reads a `Decimal` value with a fraction as `Double`, and the value can lose precision with no error. For exact values, set `clickhouse_setting_output_format_json_quote_decimals=1` and do not set `json_disable_number_quoting` (it sets that setting back to `0`), or use `GsonJsonParserFactory`.
+   - `ResultSet.getObject(...)` converts each value to the class of the type taken from the first row, so read numbers with `getBigDecimal` or `getString` (`getLong` and `getInt` do not check the range).
+   - With the `clickhouse-jdbc` `all` jar, use `JacksonJsonParserFactory`: the jar relocates `com.google` and has no Gson classes, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`.
+
+See also example [application in repo](../examples/jdbc-v2-json-processors), and the [JSONEachRow Result Sets](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#jsoneachrow) section of the JDBC docs.
 
 ### When JDBC's format contract is not enough
 
