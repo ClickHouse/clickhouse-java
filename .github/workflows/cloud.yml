@@ -4,17 +4,20 @@ on:
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
-    inputs:
-      pr:
-        description: "Pull request#"
-        required: false
+  pull_request:
+    types: [labeled]
+
+permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.inputs.pr || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
   test-with-cloud:
+    if: >-
+      github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' ||
+      (github.event.label.name == 'tests:run-cloud' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,11 +38,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
-        if: github.event.inputs.pr != ''
       - name: Install JDK 17 and Maven
         uses: actions/setup-java@v4
         with:
@@ -120,3 +118,22 @@ jobs:
         uses: ./.github/actions/publish-test-report
         with:
           check_name: "Test report: ${{ matrix.project }} + ClickHouse Cloud"
+
+  remove-label:
+    name: Remove the tests:run-cloud label
+    # Removed as the run starts, not when it ends, so no outcome (failure, timeout,
+    # cancellation) leaves the label on: adding it again always starts a new run.
+    if: >-
+      github.event_name == 'pull_request' && github.event.label.name == 'tests:run-cloud' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/tests%3Arun-cloud" || true
