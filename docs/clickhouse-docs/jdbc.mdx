@@ -679,7 +679,7 @@ try (Connection conn = ...) {
 
 **JSON Type**
 
-By default, `getObject()` returns a `JSON` value as a `Map<String, Object>`. The map is flat: each key is the path of a value in the JSON object, and a nested object does not become a nested map.
+By default, `getObject()` returns a `JSON` value as a `Map<String, Object>`. The map is flat: each key is the path of a value in the JSON object, and a nested object does not become a nested map. An array of objects is a `List` of such flat maps.
 For example:
 ```json
 {
@@ -703,6 +703,7 @@ map.put("key3.key5", "value5");
 
 To read a `JSON` value as a `String`, for example to parse it with a JSON library, set the server setting `output_format_binary_write_json_as_string=1` in the connection properties (property `clickhouse_setting_output_format_binary_write_json_as_string`).
 Then `getString()` and `getObject()` return the JSON text of the value, for example `{"key1":"value1","key2":["value2","value3"],"key3":{"key4":"value4","key5":"value5"}}`.
+Set it in the connection properties or the URL, not only in a settings profile or a `SETTINGS` clause: the driver uses this property to read the column, and without it the result can have no rows or wrong values with no error ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)).
 A user with a `readonly=1` profile cannot change this setting (see **Readonly Profiles** under Connection Properties).
 `ResultSetMetaData#getColumnClassName` reports `java.lang.Object` for a `JSON` column, also with this setting.
 
