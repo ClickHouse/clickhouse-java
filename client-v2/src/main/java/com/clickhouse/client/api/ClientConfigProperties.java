@@ -600,13 +600,16 @@ public enum ClientConfigProperties {
      *     {@code custom_}). The key is reported also when {@link #IGNORE_UNKNOWN_CONFIG_KEY} is {@code true};</li>
      *     <li>its value cannot be converted to the value type of its constant ({@link #parseValue(String)});</li>
      *     <li>it is {@link #SSL_CONTEXT}: a string value cannot be an {@code SSLContext};</li>
-     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty or {@code null}.</li>
+     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty or {@code null}, as for
+     *     {@link #parseConfigMap(Map)}.</li>
      * </ul>
      * The {@code null} value of another property is not checked. Rules that combine more than one property, for
      * example the authentication options or SSL material together with an {@code SSLContext}, are not checked.
-     * {@link Client.Builder#build()} and the transport also check some values that {@link #parseValue(String)}
-     * accepts, for example a negative timeout, or a {@link #PROXY_TYPE} other than {@code HTTP} or {@code SOCKS}.
-     * This method does not report such values.
+     * A Boolean value other than {@code true}, {@code 1} and {@code 0} converts to {@code false}, so it is not
+     * reported. {@link Client.Builder#build()} and the transport also check some values that
+     * {@link #parseValue(String)} accepts, and this method does not report them: for example a Boolean value other
+     * than {@code true} and {@code false} for {@link #USE_SERVER_TIMEZONE}, a negative {@link #SOCKET_OPERATION_TIMEOUT}
+     * or {@link #CONNECTION_TIMEOUT}, and a {@link #PROXY_TYPE} other than {@code HTTP} or {@code SOCKS}.
      *
      * @param configMap configuration properties, by key
      * @return an unmodifiable map from the key of each property that has a problem to a description of the problem,
