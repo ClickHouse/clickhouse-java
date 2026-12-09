@@ -82,7 +82,7 @@ as is to the driver. Driver has some own properties that aren't part of the clie
 | `clickhouse.jdbc.v1`             | `false` | Use older JDBC implementation instead of new JDBC              |
 | `default_query_settings`         | `null`  | Allows passing of default query settings with query operations |
 | `jdbc_resultset_auto_close`      | `true`  | Automatically closes `ResultSet` when `Statement` is closed    |
-| `beta.row_binary_for_simple_insert` | `false` | Use `PreparedStatement` implementation based on `RowBinary` writer. Works only for `INSERT INTO ... VALUES` queries. |
+| `beta.row_binary_for_simple_insert` | `false` | Use `PreparedStatement` implementation based on `RowBinary` writer. Works only for `INSERT INTO ... VALUES` queries. The writer does not convert a `String` to another type: see [PreparedStatement Internals](#preparedstatement-internals). |
 | `jdbc_resultset_auto_close` | `true` | Automatically closes `ResultSet` when `Statement` is closed |
 | `jdbc_use_max_result_rows` | `false` | Enables using server property `max_result_rows` to limit number of rows returned by query. When enabled, overrides user-set overflow mode. See JavaDoc for details. |
 | `jdbc_sql_parser` | `JAVACC` | Configures which SQL parser to use. Choices: `ANTLR4`, `ANTLR4_PARAMS_PARSER`, `JAVACC`. |
@@ -738,6 +738,10 @@ How a `PreparedStatement` sends its parameter values depends on the statement an
   This includes each `SELECT`, each `INSERT INTO ... SELECT`, and each `INSERT` that has a literal, a function or an expression in its `VALUES` list (`VALUES (1, ?)`, `VALUES (now(), ?)`, `VALUES (? + 1)`) or that has more than one `VALUES` list.
 
 The same rule applies to `executeBatch()`.
+
+The two paths treat a `String` value differently:
+- The `RowBinary` writer knows the column types of the table, and it does not convert a `String` to another type. Since version `0.12.0`, it takes a non-`null` `String` from `setString()`, `setNString()` and the `setObject()` methods only for a `String`, `FixedString`, `Enum8`, `Enum16`, `JSON`, `Dynamic` or `Variant` column (also inside `Nullable`, `LowCardinality` and `SimpleAggregateFunction`). For a column of another type, also for an `AggregateFunction` column, the setter throws an `SQLException` with SQL state `22000` (a `setObject()` method with a date or time target SQL type checks the target type first, and throws its own `SQLException`). Bind the value with the setter of a matching Java type, for example `setInt()`, `setLong()`, `setBigDecimal()`, or `setObject()` with a `BigInteger` or a `UUID`.
+- In the SQL text, the driver does not know the column types. It sends a `String` as a quoted literal, and the server converts it to the column type with its own rules.
 
 ### Decimal and Float64 Values in Queries {#decimal-and-float64-values-in-queries}
 
