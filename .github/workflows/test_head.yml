@@ -31,7 +31,7 @@ jobs:
         project: ["clickhouse-http-client", "client-v2", "clickhouse-jdbc", "jdbc-v2"]
       fail-fast: false
     timeout-minutes: 15
-    name: ${{ matrix.project }}
+    name: &test-java-client-name ${{ matrix.project }}
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK
@@ -52,7 +52,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: ${{ matrix.project }} + CH HEAD"
+          job_name: *test-java-client-name
 
   test-r2dbc-driver:
     runs-on: ubuntu-latest
@@ -65,7 +65,7 @@ jobs:
         r2dbc: ["1.0.0.RELEASE"]
       fail-fast: false
     timeout-minutes: 10
-    name: R2DBC ${{ matrix.r2dbc }} + CH HEAD (${{ matrix.protocol }})
+    name: &test-r2dbc-driver-name R2DBC ${{ matrix.r2dbc }} + CH HEAD (${{ matrix.protocol }})
     steps:
       - uses: actions/checkout@v5
       - name: Set up JDK
@@ -87,4 +87,4 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: R2DBC ${{ matrix.r2dbc }} + CH HEAD"
+          job_name: *test-r2dbc-driver-name

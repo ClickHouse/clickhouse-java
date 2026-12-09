@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
     # client-v2 runs about 18-20 minutes against Cloud
     timeout-minutes: 30
-    name: ${{ matrix.project }} + ClickHouse Cloud
+    name: &test-with-cloud-name ${{ matrix.project }} + ClickHouse Cloud
     env:
       TEST_CLICKHOUSE_CONTAINER: none
       TEST_CLICKHOUSE_SECURE: "true"
@@ -117,7 +117,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: ${{ matrix.project }} + ClickHouse Cloud"
+          job_name: *test-with-cloud-name
 
   remove-label:
     name: Remove the tests:run-cloud label
