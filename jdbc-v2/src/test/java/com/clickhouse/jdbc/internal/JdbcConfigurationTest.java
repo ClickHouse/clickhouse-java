@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -268,6 +269,17 @@ public class JdbcConfigurationTest {
         DriverPropertyInfo sslMode = Arrays.stream(new Driver().getPropertyInfo(url, properties))
             .filter(info -> info.name.equals(ClientConfigProperties.SSL_MODE.getKey())).findAny().orElseThrow();
         assertEquals(sslMode.choices[0], "DISABLED");
+
+        List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
+        String first = parserChoices.get(0);
+        parserChoices.set(0, "changed");
+        try {
+            DriverPropertyInfo parser = Arrays.stream(new Driver().getPropertyInfo(url, properties))
+                .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
+            assertEquals(parser.choices, expected.get(DriverProperties.SQL_PARSER.getKey()));
+        } finally {
+            parserChoices.set(0, first);
+        }
     }
 
     @DataProvider(name = "sslModeValues")

@@ -611,12 +611,13 @@ public enum ClientConfigProperties {
      * A Boolean value other than {@code true}, {@code 1} and {@code 0} converts to {@code false}, so it is not
      * reported. {@link Client.Builder#build()} and the transport also check some values that
      * {@link #parseValue(String)} accepts, and this method does not report them: for example a Boolean value other
-     * than {@code true} and {@code false} for {@link #USE_SERVER_TIMEZONE}, a negative {@link #SOCKET_OPERATION_TIMEOUT}
-     * or {@link #CONNECTION_TIMEOUT}, and a {@link #PROXY_TYPE} other than {@code HTTP} or {@code SOCKS}.
+     * than {@code true} and {@code false} (also {@code null}) for {@link #USE_SERVER_TIMEZONE}, a negative
+     * {@link #SOCKET_OPERATION_TIMEOUT} or {@link #CONNECTION_TIMEOUT}, an empty {@link #SSL_MODE}, and a
+     * {@link #PROXY_TYPE} other than {@code HTTP} or {@code SOCKS}.
      *
      * @param configMap configuration properties, by key
      * @return an unmodifiable map from the key of each property that has a problem to a description of the problem,
-     *         sorted by key; an empty map when no property has a problem
+     *         sorted by key, with a {@code null} key first; an empty map when no property has a problem
      */
     public static Map<String, String> validateConfigMap(Map<String, String> configMap) {
         Map<String, String> problems = new TreeMap<>(Comparator.nullsFirst(Comparator.<String>naturalOrder()));
