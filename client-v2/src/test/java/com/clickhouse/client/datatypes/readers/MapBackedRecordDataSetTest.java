@@ -74,8 +74,14 @@ public class MapBackedRecordDataSetTest extends AbstractAccessorDataSetTest {
                 inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getByteArray of a Variant does not convert "
                         + "InetAddress for IPv4/IPv6").throwing(ClassCastException.class).accessors(BYTE_ARRAY)
                         .types("IPv4|IPv6")),
-                inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum8 and getEnum16 of a Variant cast Byte and Short "
-                        + "values directly").accessors(ENUM8, ENUM16).types("Int8|UInt8"))
+                inVariant(KnownIssue.of(WRONG_EXCEPTION, "getTemporalAmount(int) and the primitive array accessors of "
+                        + "a Variant cast the value without checking its alternative").throwing(ClassCastException.class)
+                        .accessors(TEMPORAL_AMOUNT, BYTE_ARRAY, SHORT_ARRAY, INT_ARRAY, LONG_ARRAY, FLOAT_ARRAY,
+                                DOUBLE_ARRAY, BOOLEAN_ARRAY)),
+                inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum8 of a Variant casts Byte directly")
+                        .accessors(ENUM8).types("Int8")),
+                inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum16 of a Variant casts Short directly")
+                        .accessors(ENUM16).types("UInt8"))
         ));
         return Collections.unmodifiableList(issues);
     }

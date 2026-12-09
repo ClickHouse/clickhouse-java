@@ -14,6 +14,7 @@ import com.clickhouse.client.testdata.DataTypeGenerator;
 import com.clickhouse.client.testdata.GenerateTestDataSet;
 import com.clickhouse.client.testdata.TestDataSet;
 import com.clickhouse.client.testdata.VariantValue;
+import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseVersion;
 import org.testng.Assert;
 import org.testng.SkipException;
@@ -116,6 +117,11 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         dropTable(table);
         client.execute(dataSet.getCreateTableSql(table, getClusterName()), commandSettings(settings))
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
+        if (generator.getType().startsWith("Variant(")) {
+            Assert.assertEquals(client.getTableSchema(table).getColumnByName(VALUE_COLUMN).getNestedColumns().size(),
+                    ClickHouseColumn.of(VALUE_COLUMN, generator.getType()).getNestedColumns().size(),
+                    "The server merged alternatives of " + type + " that are the same type");
+        }
         client.execute(dataSet.getInsertSql(table), commandSettings(settings))
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
         try {

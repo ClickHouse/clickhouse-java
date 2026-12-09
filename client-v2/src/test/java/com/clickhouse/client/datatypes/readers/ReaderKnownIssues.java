@@ -48,8 +48,7 @@ final class ReaderKnownIssues {
             inVariant(KnownIssue.of(WRONG_EXCEPTION, "accessors of a Variant cast the value without checking its "
                     + "alternative").throwing(ClassCastException.class)
                     .accessors(UUID, TUPLE, INET4_ADDRESS, INET6_ADDRESS, GEO_POINT, GEO_RING, GEO_POLYGON,
-                            GEO_MULTI_POLYGON, ENUM8, ENUM16, CLICKHOUSE_BITMAP, TEMPORAL_AMOUNT, BYTE_ARRAY,
-                            SHORT_ARRAY, INT_ARRAY, LONG_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOLEAN_ARRAY)),
+                            GEO_MULTI_POLYGON, ENUM8, ENUM16, CLICKHOUSE_BITMAP)),
             inVariant(KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant throw IllegalArgumentException "
                     + "for a value that is not a number").throwing(IllegalArgumentException.class)
                     .accessors(BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE, BOOLEAN, BIG_INTEGER, BIG_DECIMAL)),
@@ -86,10 +85,15 @@ final class ReaderKnownIssues {
             inVariant(KnownIssue.of(UNEXPECTED_EXCEPTION, "getStringArray of a Variant rejects arrays of nullable "
                     + "strings").throwing(ClientException.class).accessors(STRING_ARRAY)
                     .types("Array\\(Nullable\\(String\\)\\)")),
-            inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant is Java toString() of the value, for example "
-                    + "0.0, 1970-01-01T00:00Z[UTC], /0.0.0.0 and [a, b]").accessors(STRING)
-                    .types(FLOATS + "|" + DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|" + GEO
-                            + "|Array\\(.*|Tuple\\(.*|Map\\(.*")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant formats geo values and tuples of two Float64 "
+                    + "with Double.toString, for example (0.0,0.0)").accessors(STRING)
+                    .types(GEO + "|Tuple\\(Float64, Float64\\)")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant writes arrays and tuples as Java arrays, "
+                    + "without quotes and with ', ' between elements, for example [a, b]").accessors(STRING)
+                    .types("Array\\(.*|Tuple\\(.*")),
+            inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant is Java toString() of other values, for "
+                    + "example 0.0, 1970-01-01T00:00Z[UTC], /0.0.0.0 and {a=1}").accessors(STRING)
+                    .types(FLOATS + "|" + DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|Map\\(.*")),
             inVariant(KnownIssue.of(WRONG_VALUE, "getBigInteger of a Variant converts large values through long")
                     .accessors(BIG_INTEGER).types(FLOATS + "|Decimal\\(38, 0\\)")),
             inVariant(KnownIssue.of(WRONG_VALUE, "negative Time64 values with a fraction in a Variant add the "

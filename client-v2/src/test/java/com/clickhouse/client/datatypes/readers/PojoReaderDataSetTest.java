@@ -271,7 +271,7 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
     }
 
     /**
-     * A read that fails with an exception, or a value that is read as another object with the same value.
+     * A read that fails with an exception, or a value that a known defect turns into another object.
      */
     private static final class PojoKnownIssue {
         private final Pattern typePattern;
@@ -284,7 +284,7 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
         }
 
         /**
-         * @param sameValue whether the actual object holds the expected value
+         * @param sameValue whether the actual object is what the defect makes of the expected value
          */
         PojoKnownIssue(String typeRegex, BiPredicate<Object, Object> sameValue, String description) {
             this(typeRegex, null, sameValue, description);
@@ -316,7 +316,7 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
 
         @Override
         public String toString() {
-            return typePattern + " (" + (rootCause != null ? rootCause.getSimpleName() : "other object") + "): "
+            return typePattern + " (" + (rootCause != null ? rootCause.getSimpleName() : "value") + "): "
                     + description;
         }
     }
