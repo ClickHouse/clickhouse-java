@@ -33,6 +33,7 @@ import org.testng.annotations.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,6 +63,8 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
     ));
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as tested for the known issue check */
+    private final Set<String> unsupportedQBitTypes = ConcurrentHashMap.newKeySet();
     private final Set<PojoKnownIssue> matchedIssues = ConcurrentHashMap.newKeySet();
 
     private ClickHouseVersion serverVersion;
@@ -114,7 +117,9 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
                 writtenTypes.add(entry.getType());
             }
         }
-        if (!testedTypes.containsAll(writtenTypes)) {
+        Set<String> coveredTypes = new HashSet<>(testedTypes);
+        coveredTypes.addAll(unsupportedQBitTypes);
+        if (!coveredTypes.containsAll(writtenTypes)) {
             throw new SkipException("Not all data sets were written, cannot tell whether known issues still happen");
         }
         List<String> fixed = new ArrayList<>();
@@ -138,6 +143,9 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
         }
         String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
         if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
+            if (trackKnownIssues) {
+                unsupportedQBitTypes.add(entry.getType());
+            }
             throw new SkipException(entry.getType() + " requires ClickHouse " + qbitVersion + "+");
         }
 

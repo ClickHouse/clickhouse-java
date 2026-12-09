@@ -266,9 +266,9 @@ public class MapBackedRecord implements GenericRecord {
      * element type are converted, see {@link DataTypeConverter#qbitToPrimitiveArray}.
      */
     private <T> T getFloatingPointArray(String colName, Class<?> componentType) {
-        if (schema.getColumnByName(colName).getDataType() == ClickHouseDataType.QBit) {
-            Object value = readValue(colName);
-            return value == null ? null : (T) dataTypeConverter.qbitToPrimitiveArray(value, componentType);
+        Object value = readValue(colName);
+        if (value != null && schema.getColumnByName(colName).getDataType() == ClickHouseDataType.QBit) {
+            return (T) dataTypeConverter.qbitToPrimitiveArray(value, componentType);
         }
         return getPrimitiveArray(colName);
     }

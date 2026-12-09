@@ -52,6 +52,7 @@ import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.GregorianCalendar;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +95,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             "DateTime64: fromUnixTimestamp64Nano(Int64) overflows timestamps after 2262-04-11T23:47:16.854775807Z";
 
     private final Set<String> testedCatalogTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as executed for the known issue check */
+    private final Set<String> unsupportedQBitCatalogTypes = ConcurrentHashMap.newKeySet();
     private final Set<String> matchedCatalogKnownIssues = ConcurrentHashMap.newKeySet();
 
     /**
@@ -148,6 +151,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
         String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
         if (qbitVersion != null && ClickHouseVersion.of(getServerVersion()).isOlderThan(qbitVersion)) {
+            unsupportedQBitCatalogTypes.add(entry.getType());
             throw new SkipException(entry.getType() + " requires ClickHouse " + qbitVersion + "+");
         }
 
@@ -210,7 +214,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 insertedTypes.add(entry.getType());
             }
         }
-        if (!testedCatalogTypes.containsAll(insertedTypes)) {
+        Set<String> executedTypes = new HashSet<>(testedCatalogTypes);
+        executedTypes.addAll(unsupportedQBitCatalogTypes);
+        if (!executedTypes.containsAll(insertedTypes)) {
             throw new SkipException("Not all catalog datasets were executed");
         }
         List<String> resolved = new ArrayList<>();

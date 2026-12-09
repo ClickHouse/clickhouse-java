@@ -1,5 +1,6 @@
 package com.clickhouse.client.api.internal;
 
+import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.data.ClickHouseColumn;
 import org.testng.annotations.DataProvider;
@@ -222,6 +223,53 @@ public class DataTypeConverterTest {
         // no variant matches the two dimensional shape, thus the value keeps the plain array form
         assertEquals(converter.convertToString(value, ClickHouseColumn.of("field", "Variant(String, Polygon)")),
                 "[[1.0, 2.0], [3.0, 4.0]]");
+    }
+
+    @DataProvider(name = "qbitVectors")
+    public static Object[][] qbitVectors() {
+        BinaryStreamReader.ArrayValue doubles = new BinaryStreamReader.ArrayValue(double.class, 2);
+        doubles.set(0, 0.1);
+        doubles.set(1, -2.0);
+        return new Object[][] {
+                {doubles, float.class, new float[] {0.1f, -2f}},
+                {new double[] {Math.nextUp((double) Float.MAX_VALUE), -0.0}, float.class,
+                        new float[] {Float.MAX_VALUE, -0f}},
+                {Arrays.asList(1.5f, Float.NaN), double.class, new double[] {1.5, Double.NaN}},
+                {new byte[] {-128, 127}, double.class, new double[] {-128, 127}},
+                {Arrays.asList((byte) -1, (byte) 2), float.class, new float[] {-1f, 2f}},
+                {new Object[] {Double.NEGATIVE_INFINITY}, float.class, new float[] {Float.NEGATIVE_INFINITY}},
+        };
+    }
+
+    @Test(dataProvider = "qbitVectors")
+    public void testQBitToPrimitiveArray(Object vector, Class<?> componentType, Object expected) {
+        Object actual = DataTypeConverter.INSTANCE.qbitToPrimitiveArray(vector, componentType);
+        assertEquals(actual.getClass(), expected.getClass());
+        // Arrays.equals compares the bits, so NaN and -0.0 are checked exactly
+        boolean equal = expected instanceof float[] ? Arrays.equals((float[]) actual, (float[]) expected)
+                : Arrays.equals((double[]) actual, (double[]) expected);
+        assertTrue(equal, Arrays.deepToString(new Object[] {actual, expected}));
+    }
+
+    @Test
+    public void testQBitToPrimitiveArrayKeepsArrayOfTheComponentType() {
+        float[] vector = {1f, 2f};
+        assertTrue(DataTypeConverter.INSTANCE.qbitToPrimitiveArray(vector, float.class) == vector);
+    }
+
+    @DataProvider(name = "qbitVectorsNotConverted")
+    public static Object[][] qbitVectorsNotConverted() {
+        return new Object[][] {
+                {new double[] {1.0, 1e39}},
+                {new double[] {-Double.MAX_VALUE}},
+                {Arrays.asList("1", "2")},
+                {"[1,2]"},
+        };
+    }
+
+    @Test(dataProvider = "qbitVectorsNotConverted", expectedExceptions = ClientException.class)
+    public void testQBitToPrimitiveArrayRejects(Object vector) {
+        DataTypeConverter.INSTANCE.qbitToPrimitiveArray(vector, float.class);
     }
 
     @DataProvider(name = "arrayContainers")

@@ -64,6 +64,8 @@ public class ReaderExpectationsTest {
                 {"Tuple(Int32, String)", Arrays.asList(1, "a"), TUPLE, new Object[] {1, "a"}},
                 {"QBit(Float64, 3)", Arrays.asList(1.5, -0.0, 0.1), FLOAT_ARRAY, new float[] {1.5f, -0f, 0.1f}},
                 {"QBit(Float64, 3)", Arrays.asList(1.0, 1e300, 0.0), FLOAT_ARRAY, ClientException.class},
+                {"QBit(Float64, 1)", Arrays.asList(Math.nextUp((double) Float.MAX_VALUE)), FLOAT_ARRAY,
+                        new float[] {Float.MAX_VALUE}},
                 {"QBit(Float64, 2)", Arrays.asList(Double.NEGATIVE_INFINITY, Double.NaN), FLOAT_ARRAY,
                         new float[] {Float.NEGATIVE_INFINITY, Float.NaN}},
                 {"QBit(Float64, 2)", Arrays.asList(0.1, 2.0), DOUBLE_ARRAY, new double[] {0.1, 2.0}},

@@ -24,6 +24,7 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,6 +47,8 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
     private static final Pattern TIME_TYPE = Pattern.compile("(^|[(, ])Time(64)?\\b");
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as read for the known issue check */
+    private final Set<String> unsupportedQBitTypes = ConcurrentHashMap.newKeySet();
     private final Set<KnownIssue> matchedIssues = ConcurrentHashMap.newKeySet();
 
     private Client client;
@@ -110,6 +113,7 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         }
         String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(type);
         if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
+            unsupportedQBitTypes.add(type);
             throw new SkipException(type + " requires ClickHouse " + qbitVersion + "+");
         }
         DataTypeGenerator generator = GenerateTestDataSet.parseType(type);
@@ -151,17 +155,27 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
 
     @Test(groups = {"integration"}, dependsOnMethods = "testReadDataSet", alwaysRun = true)
     public void testKnownIssuesAreCurrent() {
-        if (!testedTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
+        Set<String> readTypes = new HashSet<>(testedTypes);
+        readTypes.addAll(unsupportedQBitTypes);
+        if (!readTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
             throw new SkipException("Not all data sets were read, cannot tell whether known issues still happen");
         }
         List<String> fixed = new ArrayList<>();
         for (KnownIssue issue : getKnownIssues()) {
-            if (issueApplies(issue) && !matchedIssues.contains(issue)) {
+            if (issueApplies(issue) && !matchedIssues.contains(issue) && !onlyForUnsupportedQBitTypes(issue)) {
                 fixed.add(issue.toString());
             }
         }
         Assert.assertTrue(fixed.isEmpty(), "Known issues do not happen anymore, remove them:\n  "
                 + String.join("\n  ", fixed));
+    }
+
+    /**
+     * @return {@code true} for an issue that only types the server version does not have can match
+     */
+    private boolean onlyForUnsupportedQBitTypes(KnownIssue issue) {
+        return unsupportedQBitTypes.stream().anyMatch(issue::appliesToType)
+                && testedTypes.stream().noneMatch(issue::appliesToType);
     }
 
     protected static void verifyRecordAccessors(GenericRecord record, ReaderExpectations expectations, Object[] row,

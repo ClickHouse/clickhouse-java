@@ -1,5 +1,8 @@
 package com.clickhouse.client.testdata;
 
+import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,9 +16,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -121,7 +126,6 @@ public final class GenerateTestDataSet {
     private static final Pattern NAMED_ELEMENT = Pattern.compile(
             "(`(?:[^`\\\\]|\\\\.)*`|[A-Za-z_][A-Za-z0-9_]*)\\s+(\\S.*)",
             Pattern.DOTALL);
-    private static final Pattern QBIT_TYPE = Pattern.compile("\\bQBit\\((\\w+), \\d+(, \\d+)?\\)");
     private static final Pattern ENUM_CONSTANT = Pattern.compile("('(?:[^'\\\\]|\\\\.)*')\\s*=\\s*(-?\\d+)",
             Pattern.DOTALL);
 
@@ -361,11 +365,6 @@ public final class GenerateTestDataSet {
     }
 
     /**
-     * @return name of the data set files of the type, for example {@code array_nullable_string} for
-     *         {@code Array(Nullable(String))}; a name longer than {@value #MAX_DATASET_NAME_LENGTH} characters is cut
-     *         and ends with the hash of the type
-     */
-    /**
      * Returns the oldest ClickHouse version that stores the {@code QBit} columns of a type: 25.10 for a {@code QBit},
      * 26.7 for a {@code QBit} with an {@code Int8} element or a stride.
      *
@@ -374,16 +373,31 @@ public final class GenerateTestDataSet {
      */
     public static String getQBitMinServerVersion(String type) {
         String version = null;
-        Matcher qbit = QBIT_TYPE.matcher(type);
-        while (qbit.find()) {
-            if ("Int8".equals(qbit.group(1)) || qbit.group(2) != null) {
-                return "26.7";
+        Deque<ClickHouseColumn> columns = new ArrayDeque<>();
+        columns.push(ClickHouseColumn.of("value", parseType(type).getType()));
+        while (!columns.isEmpty()) {
+            ClickHouseColumn column = columns.pop();
+            if (column.getDataType() == ClickHouseDataType.QBit) {
+                if (column.getNestedColumns().get(0).getDataType() == ClickHouseDataType.Int8
+                        || column.getParameters().size() > 2) {
+                    return "26.7";
+                }
+                version = "25.10";
             }
-            version = "25.10";
+            for (ClickHouseColumn nested : column.getNestedColumns()) {
+                if (nested != column) {
+                    columns.push(nested);
+                }
+            }
         }
         return version;
     }
 
+    /**
+     * @return name of the data set files of the type, for example {@code array_nullable_string} for
+     *         {@code Array(Nullable(String))}; a name longer than {@value #MAX_DATASET_NAME_LENGTH} characters is cut
+     *         and ends with the hash of the type
+     */
     public static String datasetName(String type) {
         String name = type.replaceAll("([a-z0-9])([A-Z])", "$1_$2")
                 .toLowerCase(Locale.ROOT)
@@ -602,8 +616,9 @@ public final class GenerateTestDataSet {
                 return DataTypeGenerators.nested(namedElements(args, type));
             case "QBit":
                 checkArgCount(args, 2, 3, type);
-                return DataTypeGenerators.qbit(parseType(args.get(0)), intArg(args, 1),
-                        args.size() > 2 ? intArg(args, 2) : 0);
+                return args.size() > 2
+                        ? DataTypeGenerators.qbit(parseType(args.get(0)), intArg(args, 1), intArg(args, 2))
+                        : DataTypeGenerators.qbit(parseType(args.get(0)), intArg(args, 1));
             case "Nullable":
                 checkArgCount(args, 1, 1, type);
                 if ("Nothing".equals(args.get(0))) {

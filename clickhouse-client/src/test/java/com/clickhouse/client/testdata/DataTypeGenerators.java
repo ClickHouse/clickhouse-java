@@ -157,12 +157,12 @@ public final class DataTypeGenerators {
 
     /**
      * Float32 values with the low 16 bits cleared, so that each one is a BFloat16 value that the server stores
-     * exactly.
+     * exactly, and the smallest BFloat16 subnormal values.
      */
     public static DataTypeGenerator bfloat16() {
         DataTypeGenerator float32 = float32();
         return simple("BFloat16", random -> {
-            Set<Integer> bits = new LinkedHashSet<>();
+            Set<Integer> bits = new LinkedHashSet<>(Arrays.asList(0x00010000, 0x80010000));
             for (Object value : float32.generate(random)) {
                 bits.add(Float.floatToRawIntBits((Float) value) & 0xFFFF0000);
             }
@@ -584,9 +584,25 @@ public final class DataTypeGenerators {
      *
      * @param element   element type: Int8, BFloat16, Float32 or Float64
      * @param dimension number of elements of a vector
-     * @param stride    stride of the type, or 0 for a type without a stride
+     */
+    public static DataTypeGenerator qbit(DataTypeGenerator element, int dimension) {
+        return qbit(element, dimension, "QBit(" + element.getType() + ", " + dimension + ")");
+    }
+
+    /**
+     * {@code QBit} vectors with a stride, see {@link #qbit(DataTypeGenerator, int)}.
+     *
+     * @param stride stride as ClickHouse allows it: it divides the dimension, and it is a multiple of 8 when it is
+     *               smaller than the dimension
      */
     public static DataTypeGenerator qbit(DataTypeGenerator element, int dimension, int stride) {
+        if (stride <= 0 || dimension % stride != 0 || stride < dimension && stride % 8 != 0) {
+            throw new IllegalArgumentException("QBit stride " + stride + " is not allowed for dimension " + dimension);
+        }
+        return qbit(element, dimension, "QBit(" + element.getType() + ", " + dimension + ", " + stride + ")");
+    }
+
+    private static DataTypeGenerator qbit(DataTypeGenerator element, int dimension, String type) {
         switch (element.getType()) {
             case "Int8":
             case "BFloat16":
@@ -596,10 +612,9 @@ public final class DataTypeGenerators {
             default:
                 throw new IllegalArgumentException("Unsupported QBit element type: " + element.getType());
         }
-        if (dimension <= 0 || stride < 0) {
-            throw new IllegalArgumentException("QBit dimension must be positive and stride not negative");
+        if (dimension <= 0) {
+            throw new IllegalArgumentException("QBit dimension must be positive: " + type);
         }
-        String type = "QBit(" + element.getType() + ", " + dimension + (stride > 0 ? ", " + stride : "") + ")";
         return composite(type, random -> {
             List<Object> elements = element.generate(random);
             List<Object> vectors = new ArrayList<>();

@@ -62,7 +62,8 @@ public class GenerateTestDataSetTest {
         return new Object[][] {{"Foo"}, {"Int8(1)"}, {"Array()"}, {"Array(Int8"}, {"Map(String)"},
                 {"Decimal(x)"}, {"DateTime(UTC)"}, {"Tuple(a Int8, Int8)"}, {"Enum8('a')"}, {"IntervalCentury"},
                 {"Variant()"}, {"Variant(Nullable(Int8))"}, {"Map(String, Variant(Int8, String))"},
-                {"QBit(Int16, 3)"}, {"QBit(Float32)"}, {"QBit(Float32, 0)"}, {"QBit(Float32, 16, 8, 1)"}};
+                {"QBit(Int16, 3)"}, {"QBit(Float32)"}, {"QBit(Float32, 0)"}, {"QBit(Float32, 16, 8, 1)"},
+                {"QBit(Float32, 4, 2)"}, {"QBit(Int8, 8, 0)"}, {"QBit(Float64, 24, 16)"}, {"QBit(Float32, 8, 16)"}};
     }
 
     @Test(dataProvider = "invalidTypes", expectedExceptions = IllegalArgumentException.class)
@@ -98,6 +99,9 @@ public class GenerateTestDataSetTest {
                 {"QBit(Int8, 5)", "26.7"},
                 {"Array(QBit(Float32, 16, 8))", "26.7"},
                 {"Tuple(QBit(Float32, 3), QBit(Int8, 3))", "26.7"},
+                {"QBit(Int8,5)", "26.7"},
+                {"Map(String, QBit(BFloat16, 8, 8))", "26.7"},
+                {"Tuple(`QBit(Int8, 5)` String)", null},
         };
     }
 
