@@ -138,8 +138,8 @@ final class KnownIssue {
 
     /**
      * @param type column type
-     * @return {@code true} when the issue can match deviations of a column of the type; {@code false} for an issue of
-     *         a {@code Variant} column, whose types are the types of the alternatives
+     * @return {@code true} when the issue can match deviations of a column of the type; always {@code false} for an
+     *         issue of a {@code Variant} column
      */
     boolean appliesToColumnType(String type) {
         return !inVariantOnly && (types == null || types.matcher(type).matches());

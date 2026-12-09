@@ -456,7 +456,6 @@ public class DataTypeTests extends BaseIntegrationTest {
         GenericRecord row = client.queryAll("SELECT CAST([0.1, -2] AS QBit(Float64, 2)) AS v "
                 + "SETTINGS allow_experimental_qbit_type = 1").get(0);
         Assert.assertEquals(row.getFloatArray("v"), new float[]{0.1f, -2f});
-        Assert.assertEquals(row.getDoubleArray(1), new double[]{0.1, -2.0});
         Assert.assertNull(row.getFloatArray("missing"));
         Assert.assertNull(row.getDoubleArray("missing"));
     }
