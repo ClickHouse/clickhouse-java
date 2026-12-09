@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -599,12 +600,14 @@ public enum ClientConfigProperties {
      *     {@link #HTTP_HEADER_PREFIX} or the prefix of custom settings ({@link #CUSTOM_SETTINGS_PREFIX}, default
      *     {@code custom_}). The key is reported also when {@link #IGNORE_UNKNOWN_CONFIG_KEY} is {@code true};</li>
      *     <li>its value cannot be converted to the value type of its constant ({@link #parseValue(String)});</li>
-     *     <li>it is {@link #SSL_CONTEXT}: a string value cannot be an {@code SSLContext};</li>
-     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty or {@code null}, as for
-     *     {@link #parseConfigMap(Map)}.</li>
+     *     <li>it is {@link #SSL_CONTEXT}, also with a {@code null} value: a string cannot be an {@code SSLContext};</li>
+     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty;</li>
+     *     <li>its key is {@code null}.</li>
      * </ul>
-     * The {@code null} value of another property is not checked. Rules that combine more than one property, for
-     * example the authentication options or SSL material together with an {@code SSLContext}, are not checked.
+     * As for {@link Client.Builder#setOption(String, String)}, a property with a {@code null} value is not set, so it is
+     * not checked. The classes of {@link #TYPE_HINT_MAPPING} are loaded but not initialized. Rules that combine more
+     * than one property, for example the authentication options or SSL material together with an {@code SSLContext},
+     * are not checked.
      * A Boolean value other than {@code true}, {@code 1} and {@code 0} converts to {@code false}, so it is not
      * reported. {@link Client.Builder#build()} and the transport also check some values that
      * {@link #parseValue(String)} accepts, and this method does not report them: for example a Boolean value other
@@ -616,12 +619,19 @@ public enum ClientConfigProperties {
      *         sorted by key; an empty map when no property has a problem
      */
     public static Map<String, String> validateConfigMap(Map<String, String> configMap) {
-        Map<String, String> problems = new TreeMap<>();
-        parseConfigMap(configMap, problems);
-        if (configMap.get(SSL_CONTEXT.getKey()) != null) {
-            problems.put(SSL_CONTEXT.getKey(), "A string value cannot be an SSLContext. Use "
-                    + "Client.Builder.setSSLContext(SSLContext)");
+        Map<String, String> problems = new TreeMap<>(Comparator.nullsFirst(Comparator.<String>naturalOrder()));
+        Map<String, String> setProperties = new HashMap<>();
+        for (Map.Entry<String, String> entry : configMap.entrySet()) {
+            if (entry.getKey() == null) {
+                problems.put(null, "The property name is null");
+            } else if (entry.getKey().equals(SSL_CONTEXT.getKey())) {
+                problems.put(SSL_CONTEXT.getKey(), "A string value cannot be an SSLContext. Use "
+                        + "Client.Builder.setSSLContext(SSLContext)");
+            } else if (entry.getValue() != null) {
+                setProperties.put(entry.getKey(), entry.getValue());
+            }
         }
+        parseConfigMap(setProperties, problems);
         return Collections.unmodifiableMap(problems);
     }
 
@@ -641,12 +651,12 @@ public enum ClientConfigProperties {
                 try {
                     switch (config) {
                         case TYPE_HINT_MAPPING:
-                            parsedValue = translateTypeHintMapping(value);
+                            parsedValue = translateTypeHintMapping(value, problems == null);
                             break;
                         default:
                             parsedValue = config.parseValue(value);
                     }
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | LinkageError e) {
                     if (problems == null) {
                         throw e;
                     }
@@ -796,6 +806,14 @@ public enum ClientConfigProperties {
     }
 
     public static Map<ClickHouseDataType, Class<?>> translateTypeHintMapping(String mappingStr) {
+        return translateTypeHintMapping(mappingStr, true);
+    }
+
+    /**
+     * Translates a type-hint mapping. When {@code initialize} is {@code false}, the classes are loaded but not
+     * initialized, so that a check of the mapping runs no code of the application.
+     */
+    private static Map<ClickHouseDataType, Class<?>> translateTypeHintMapping(String mappingStr, boolean initialize) {
         if (mappingStr == null || mappingStr.isEmpty()) {
             return AbstractBinaryFormatReader.NO_TYPE_HINT_MAPPING;
         }
@@ -804,8 +822,8 @@ public enum ClientConfigProperties {
         Map<ClickHouseDataType, Class<?>> hintMapping = new HashMap<>();
         try {
             for (Map.Entry<String, String> entry : mapping.entrySet()) {
-                hintMapping.put(ClickHouseDataType.of(entry.getKey()),
-                        Class.forName(entry.getValue()));
+                hintMapping.put(ClickHouseDataType.of(entry.getKey()), initialize ? Class.forName(entry.getValue())
+                        : Class.forName(entry.getValue(), false, ClientConfigProperties.class.getClassLoader()));
             }
         } catch (ClassNotFoundException e) {
             throw new ClientMisconfigurationException("Failed to translate type-hint mapping", e);

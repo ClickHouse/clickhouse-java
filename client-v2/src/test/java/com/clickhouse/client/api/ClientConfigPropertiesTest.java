@@ -266,8 +266,11 @@ public class ClientConfigPropertiesTest {
                 {config("ssl_context", "x"), Collections.singletonList("ssl_context"), null, true},
                 {config("custom_settings_prefix", "", "no_such_option", "1"),
                         Arrays.asList("custom_settings_prefix", "no_such_option"), ClientException.class, true},
-                {config("custom_settings_prefix", null), Collections.singletonList("custom_settings_prefix"),
+                {config("custom_settings_prefix", null, "custom_x", "1"), Collections.emptyList(),
                         ClientException.class, false},
+                {config("ssl_context", null), Collections.singletonList("ssl_context"), null, true},
+                {config(null, "1", "socket_timeout", "abc"), Arrays.asList(null, "socket_timeout"),
+                        NumberFormatException.class, true},
                 {config("custom_settings_prefix", "my_", "my_x", "1", "custom_x", "1"),
                         Collections.singletonList("custom_x"), ClientMisconfigurationException.class, true},
                 {config("socket_timeout", "abc", "no_such_option", "1", "ssl_mode", "foo"),
@@ -299,6 +302,23 @@ public class ClientConfigPropertiesTest {
         } else {
             builder.setOptions(config).build().close();
         }
+    }
+
+    private static int typeHintTargetInitializations;
+
+    public static class TypeHintTarget {
+        static {
+            typeHintTargetInitializations++;
+        }
+    }
+
+    @Test(groups = {"unit"})
+    public void testValidateConfigMapDoesNotInitializeTypeHintClasses() {
+        Map<String, String> config = config("type_hint_mapping", "UInt64=" + TypeHintTarget.class.getName());
+        Assert.assertEquals(ClientConfigProperties.validateConfigMap(config), Collections.emptyMap());
+        Assert.assertEquals(typeHintTargetInitializations, 0);
+        ClientConfigProperties.parseConfigMap(config);
+        Assert.assertEquals(typeHintTargetInitializations, 1);
     }
 
     @Test(groups = {"unit"})

@@ -254,7 +254,7 @@ public class JdbcConfigurationTest {
     @Test(dataProvider = "propertyInfoChoices")
     public void testGetPropertyInfoChoices(String url, Properties properties) throws Exception {
         Map<String, String[]> expected = Map.of(
-            ClientConfigProperties.SSL_MODE.getKey(), new String[] { "DISABLED", "TRUST", "VERIFY_CA", "STRICT" },
+            ClientConfigProperties.SSL_MODE.getKey(), new String[] { "DISABLED", "TRUST", "VERIFY_CA", "STRICT", "none" },
             ClientConfigProperties.COMPRESSION_METHOD.getKey(), new String[] { "LZ4", "ZSTD" },
             ClientConfigProperties.CONNECTION_REUSE_STRATEGY.getKey(), new String[] { "LIFO", "FIFO" },
             DriverProperties.SQL_PARSER.getKey(), new String[] { "ANTLR4", "ANTLR4_PARAMS_PARSER", "JAVACC" });

@@ -21,6 +21,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
@@ -43,6 +44,7 @@ public class JdbcConfiguration {
     private static final String PREFIX_CLICKHOUSE = "jdbc:clickhouse:";
     private static final String PREFIX_CLICKHOUSE_SHORT = "jdbc:ch:";
     static final String USE_SSL_PROP = "ssl";
+    private static final String SSL_MODE_NONE = "none";
 
     private static final String PARSE_URL_CONN_URL_PROP = "connection_url";
     private static final Pattern PATTERN_HTTP_TOKEN = Pattern.compile(
@@ -405,7 +407,7 @@ public class JdbcConfiguration {
 
         String sslMode = clientProperties.get(ClientConfigProperties.SSL_MODE.getKey());
         if (sslMode != null) {
-            if ("none".equalsIgnoreCase(sslMode)) {
+            if (SSL_MODE_NONE.equalsIgnoreCase(sslMode)) {
                 // JDBC drivers traditionally use 'none' for the no-verification SSL mode - alias it to 'trust'
                 clientProperties.put(ClientConfigProperties.SSL_MODE.getKey(), SSLMode.TRUST.name());
             } else {
@@ -472,22 +474,24 @@ public class JdbcConfiguration {
     }
 
     /**
-     * Returns the values that each client and driver property accepts, by property key. A property that accepts
-     * other values has no entry. The values come from {@link ClientConfigProperties#getChoices()} and
-     * {@link DriverProperties#getChoices()}.
+     * Returns the choices of each client and driver property that has choices, by property key: the values of
+     * {@link ClientConfigProperties#getChoices()} and {@link DriverProperties#getChoices()}, and for
+     * {@code ssl_mode} also the driver alias {@code none}. The lists are copies.
      */
     private static Map<String, List<String>> propertyChoices() {
         Map<String, List<String>> choices = new HashMap<>();
         for (ClientConfigProperties property : ClientConfigProperties.values()) {
             if (!property.getChoices().isEmpty()) {
-                choices.put(property.getKey(), property.getChoices());
+                choices.put(property.getKey(), new ArrayList<>(property.getChoices()));
             }
         }
         for (DriverProperties property : DriverProperties.values()) {
             if (!property.getChoices().isEmpty()) {
-                choices.put(property.getKey(), property.getChoices());
+                choices.put(property.getKey(), new ArrayList<>(property.getChoices()));
             }
         }
+        choices.get(ClientConfigProperties.SSL_MODE.getKey()).add(SSL_MODE_NONE);
+        choices.replaceAll((key, values) -> Collections.unmodifiableList(values));
         return Collections.unmodifiableMap(choices);
     }
 
