@@ -171,7 +171,7 @@ jobs:
         project: ["clickhouse-http-client", "client-v2"]
       fail-fast: false
     timeout-minutes: 15
-    name: Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
+    name: &test-java-client-name Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -224,7 +224,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: ${{ matrix.project }} + CH ${{ matrix.clickhouse }}"
+          job_name: *test-java-client-name
 
   test-with-cluster:
     runs-on: ubuntu-latest
@@ -238,7 +238,7 @@ jobs:
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
     timeout-minutes: 40
-    name: ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
+    name: &test-with-cluster-name ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
     env:
       TEST_CLICKHOUSE_CONTAINER: cluster
       TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
@@ -292,7 +292,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}"
+          job_name: *test-with-cluster-name
 
   test-jdbc-driver:
     runs-on: ubuntu-latest
@@ -308,7 +308,7 @@ jobs:
         protocol: ["apache_http_client"]
       fail-fast: false
     timeout-minutes: 20
-    name: JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
+    name: &test-jdbc-driver-name JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -361,7 +361,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: JDBC + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})"
+          job_name: *test-jdbc-driver-name
 
   test-r2dbc-driver:
     runs-on: ubuntu-latest
@@ -377,7 +377,7 @@ jobs:
         r2dbc: ["1.0.0.RELEASE"]
       fail-fast: false
     timeout-minutes: 10
-    name: R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
+    name: &test-r2dbc-driver-name R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -431,4 +431,4 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }}"
+          job_name: *test-r2dbc-driver-name

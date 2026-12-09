@@ -80,7 +80,7 @@ jobs:
           retention-days: 1
 
   compatibility:
-    name: ${{ matrix.vendor }} JDK ${{ matrix.java }}
+    name: &compatibility-name ${{ matrix.vendor }} JDK ${{ matrix.java }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -188,4 +188,4 @@ jobs:
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
         with:
-          check_name: "Test report: ${{ matrix.vendor }} JDK ${{ matrix.java }}"
+          job_name: *compatibility-name
