@@ -125,10 +125,17 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         return super.getJdbcConnection(properties);
     }
 
+    /**
+     * {@code Variant} data sets are left out: only the client-v2 readers are tested with them.
+     */
+    private static boolean isInsertedCatalogDataSet(DataSetEntry entry) {
+        return entry.isStorable() && !entry.getClickHouseType().startsWith("Variant(");
+    }
+
     @DataProvider
     protected Object[][] catalogDataSetEntries() {
         return GenerateTestDataSet.readDataSetIndex().stream()
-                .filter(DataSetEntry::isStorable)
+                .filter(AbstractPreparedStatementTest::isInsertedCatalogDataSet)
                 .map(entry -> new Object[]{entry})
                 .toArray(Object[][]::new);
     }
@@ -193,7 +200,13 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     @Test(groups = {"integration"}, dependsOnMethods = "testInsertCatalogDataSet", alwaysRun = true)
     public void testCatalogKnownIssuesAreCurrent() {
-        if (!testedCatalogTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
+        List<String> insertedTypes = new ArrayList<>();
+        for (DataSetEntry entry : GenerateTestDataSet.readDataSetIndex()) {
+            if (isInsertedCatalogDataSet(entry)) {
+                insertedTypes.add(entry.getType());
+            }
+        }
+        if (!testedCatalogTypes.containsAll(insertedTypes)) {
             throw new SkipException("Not all catalog datasets were executed");
         }
         List<String> resolved = new ArrayList<>();

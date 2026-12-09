@@ -53,8 +53,8 @@ public abstract class AbstractBinaryReaderDataSetTest extends AbstractAccessorDa
     }
 
     @Override
-    protected boolean issueMatches(KnownIssue issue, String type, DeviationSummary deviation) {
-        return issue.matches(getFormat(), type, deviation.accessor, deviation.deviation, deviation.nullValue,
+    protected boolean issueMatches(KnownIssue issue, String type, boolean variant, DeviationSummary deviation) {
+        return issue.matches(getFormat(), type, variant, deviation.accessor, deviation.deviation, deviation.nullValue,
                 deviation.thrown);
     }
 
@@ -80,7 +80,7 @@ public abstract class AbstractBinaryReaderDataSetTest extends AbstractAccessorDa
                 }
                 Assert.assertTrue(rowCount < rows.size(), "More rows than in the data set: " + rows.size());
                 Object[] row = rows.get(rowCount++);
-                Assert.assertEquals(reader.getInteger(1), row[0], "Rows are read out of order");
+                checkRowOrder(reader.getInteger(1), row);
                 verifyRow(reader, record, expectations, row, deviations);
             }
         } catch (Exception e) {

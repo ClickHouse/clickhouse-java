@@ -14,6 +14,7 @@ import com.clickhouse.client.testdata.DataTypeGenerator;
 import com.clickhouse.client.testdata.GenerateTestDataSet;
 import com.clickhouse.client.testdata.GenerateTestDataSet.DataSetEntry;
 import com.clickhouse.client.testdata.TestDataSet;
+import com.clickhouse.client.testdata.VariantValue;
 import com.clickhouse.data.ClickHouseVersion;
 import org.testng.Assert;
 import org.testng.SkipException;
@@ -21,6 +22,10 @@ import org.testng.annotations.BeforeClass;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -50,7 +55,11 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
             new PojoKnownIssue("IPv6", ClassCastException.class,
                     "BinaryStreamReader returns Inet4Address for IPv4-mapped IPv6 addresses"),
             new PojoKnownIssue("Enum.*", ClassCastException.class,
-                    "BinaryStreamReader returns EnumValue, POJO String setter cannot cast it")
+                    "BinaryStreamReader returns EnumValue, POJO String setter cannot cast it"),
+            new PojoKnownIssue("(Ambiguous)?Variant\\(.*Time.*", Duration.class, LocalDateTime.class,
+                    "BinaryStreamReader returns LocalDateTime for Time/Time64 in a Variant"),
+            new PojoKnownIssue("(Ambiguous)?Variant\\(.*IPv6.*", Inet6Address.class, Inet4Address.class,
+                    "BinaryStreamReader returns Inet4Address for IPv4-mapped IPv6 addresses in a Variant")
     ));
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
@@ -163,10 +172,15 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
                             "Row order mismatch for " + entry.getType());
                     Object expected = ReaderValues.normalize(expectedRow[1]);
                     Object actual = ReaderValues.normalize(pojo.getValue(record));
-                    Assert.assertTrue(ReaderValues.deepEquals(expected, actual),
-                            entry.getType() + " mismatch at row " + expectedRow[0]
-                                    + ": expected " + ReaderValues.describe(expectedRow[1])
-                                    + " but got " + ReaderValues.describe(pojo.getValue(record)));
+                    if (ReaderValues.deepEquals(expected, actual)) {
+                        continue;
+                    }
+                    PojoKnownIssue issue = trackKnownIssues
+                            ? findKnownIssue(entry.getType(), expectedRow[1], pojo.getValue(record)) : null;
+                    Assert.assertNotNull(issue, entry.getType() + " mismatch at row " + expectedRow[0]
+                            + ": expected " + ReaderValues.describe(expectedRow[1])
+                            + " but got " + ReaderValues.describe(pojo.getValue(record)));
+                    matchedIssues.add(issue);
                 }
                 if (trackKnownIssues) {
                     testedTypes.add(entry.getType());
@@ -175,6 +189,16 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
                 dropTable(client, table);
             }
         }
+    }
+
+    private static PojoKnownIssue findKnownIssue(String type, Object expected, Object actual) {
+        Object expectedValue = expected instanceof VariantValue ? ((VariantValue) expected).getValue() : expected;
+        for (PojoKnownIssue issue : KNOWN_ISSUES) {
+            if (issue.matches(type, expectedValue, actual)) {
+                return issue;
+            }
+        }
+        return null;
     }
 
     private static PojoKnownIssue findKnownIssue(String type, Throwable error) {
@@ -215,19 +239,40 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
         return commandSettings;
     }
 
+    /**
+     * A read that fails with an exception, or a value of one class that is read as another class.
+     */
     private static final class PojoKnownIssue {
         private final Pattern typePattern;
         private final Class<? extends Throwable> rootCause;
+        private final Class<?> expectedClass;
+        private final Class<?> actualClass;
         private final String description;
 
         PojoKnownIssue(String typeRegex, Class<? extends Throwable> rootCause, String description) {
+            this(typeRegex, rootCause, null, null, description);
+        }
+
+        PojoKnownIssue(String typeRegex, Class<?> expectedClass, Class<?> actualClass, String description) {
+            this(typeRegex, null, expectedClass, actualClass, description);
+        }
+
+        private PojoKnownIssue(String typeRegex, Class<? extends Throwable> rootCause, Class<?> expectedClass,
+                Class<?> actualClass, String description) {
             this.typePattern = Pattern.compile(typeRegex);
             this.rootCause = rootCause;
+            this.expectedClass = expectedClass;
+            this.actualClass = actualClass;
             this.description = description;
         }
 
+        boolean matches(String type, Object expected, Object actual) {
+            return actualClass != null && typePattern.matcher(type).matches() && expectedClass.isInstance(expected)
+                    && actualClass.isInstance(actual);
+        }
+
         boolean matches(String type, Throwable error) {
-            if (!typePattern.matcher(type).matches()) {
+            if (rootCause == null || !typePattern.matcher(type).matches()) {
                 return false;
             }
             for (Throwable t = error; t != null; t = t.getCause()) {
@@ -240,7 +285,8 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
 
         @Override
         public String toString() {
-            return typePattern + " (" + rootCause.getSimpleName() + "): " + description;
+            return typePattern + " (" + (rootCause != null ? rootCause.getSimpleName()
+                    : expectedClass.getSimpleName() + " read as " + actualClass.getSimpleName()) + "): " + description;
         }
     }
 }

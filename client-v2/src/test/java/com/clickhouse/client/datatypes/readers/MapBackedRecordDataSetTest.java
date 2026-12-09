@@ -82,8 +82,8 @@ public class MapBackedRecordDataSetTest extends AbstractAccessorDataSetTest {
     }
 
     @Override
-    protected boolean issueMatches(KnownIssue issue, String type, DeviationSummary deviation) {
-        return issue.matches(ClickHouseFormat.RowBinaryWithNamesAndTypes, type, deviation.accessor,
+    protected boolean issueMatches(KnownIssue issue, String type, boolean variant, DeviationSummary deviation) {
+        return issue.matches(ClickHouseFormat.RowBinaryWithNamesAndTypes, type, variant, deviation.accessor,
                 deviation.deviation, deviation.nullValue, deviation.thrown);
     }
 

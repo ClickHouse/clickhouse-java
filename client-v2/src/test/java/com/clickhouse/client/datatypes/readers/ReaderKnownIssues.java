@@ -1,6 +1,7 @@
 package com.clickhouse.client.datatypes.readers;
 
 import com.clickhouse.client.api.ClientException;
+import com.clickhouse.data.ClickHouseFormat;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -13,6 +14,9 @@ import static com.clickhouse.client.datatypes.readers.KnownIssue.Deviation.WRONG
 import static com.clickhouse.client.datatypes.readers.KnownIssue.Deviation.WRONG_VALUE;
 import static com.clickhouse.client.datatypes.readers.ReaderAccessor.*;
 import static com.clickhouse.data.ClickHouseFormat.Native;
+import static com.clickhouse.data.ClickHouseFormat.RowBinary;
+import static com.clickhouse.data.ClickHouseFormat.RowBinaryWithNames;
+import static com.clickhouse.data.ClickHouseFormat.RowBinaryWithNamesAndTypes;
 
 /**
  * Known deviations of the binary readers from {@link ReaderExpectations}. Remove an entry once the reader is fixed;
@@ -29,10 +33,35 @@ final class ReaderKnownIssues {
     private static final String NULLABLE = "(LowCardinality\\()?Nullable\\(.*";
     private static final String TIME = "Time(64\\(\\d\\))?";
     private static final String GEO = "Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon";
+    private static final String VARIANT = "(Ambiguous)?Variant\\(.*";
+    private static final ClickHouseFormat[] ROW_BINARY_FORMATS = {RowBinary, RowBinaryWithNames,
+            RowBinaryWithNamesAndTypes};
     private static final String NATIVE_COMPOSITES = "LowCardinality\\(.*|Array\\((Nullable|Array|LowCardinality).*"
-            + "|Tuple\\(.*|Map\\(.*|Nested\\(.*";
+            + "|Tuple\\(.*|Map\\(.*|Nested\\(.*|" + VARIANT;
 
     static final List<KnownIssue> ALL = Collections.unmodifiableList(Arrays.asList(
+            // Variant values: the first issue that matches wins, so these come before the issues of the same types
+            KnownIssue.of(MISSING_EXCEPTION, "invalid accessors return null for a NULL Variant instead of throwing")
+                    .types(VARIANT).onNullOnly().inVariantOnly().formats(ROW_BINARY_FORMATS),
+            KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant throw IllegalArgumentException for a value "
+                    + "that is not a number").throwing(IllegalArgumentException.class)
+                    .accessors(BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE, BOOLEAN, BIG_INTEGER, BIG_DECIMAL)
+                    .inVariantOnly().formats(ROW_BINARY_FORMATS),
+            KnownIssue.of(WRONG_EXCEPTION, "number accessors of a Variant parse a FixedString value as a number")
+                    .throwing(NumberFormatException.class)
+                    .accessors(BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE, BIG_INTEGER, BIG_DECIMAL)
+                    .types("(LowCardinality\\()?FixedString\\(\\d+\\)\\)?").inVariantOnly()
+                    .formats(ROW_BINARY_FORMATS),
+            KnownIssue.of(UNEXPECTED_EXCEPTION, "getInstant of a Variant does not convert Date and Date32 values")
+                    .throwing(ClientException.class).accessors(INSTANT).types("Date(32)?").inVariantOnly()
+                    .formats(ROW_BINARY_FORMATS),
+            KnownIssue.of(MISSING_EXCEPTION, "getLocalDate of a Variant returns the date of a Time value, which is "
+                    + "read as LocalDateTime").accessors(LOCAL_DATE).types(TIME).inVariantOnly()
+                    .formats(ROW_BINARY_FORMATS),
+            KnownIssue.of(WRONG_VALUE, "getString of a Variant is Java toString() for DateTime and IPv4 values, for "
+                    + "example 1970-01-01T00:00Z[UTC] and /0.0.0.0").accessors(STRING).types("DateTime.*|IPv4")
+                    .inVariantOnly().formats(ROW_BINARY_FORMATS),
+
             // invalid conversions throw other exceptions than ClientException
             KnownIssue.of(WRONG_EXCEPTION, "accessor casts the value without checking the column type")
                     .throwing(ClassCastException.class)
