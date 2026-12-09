@@ -91,7 +91,7 @@ Java Client was developed far back in 2015. Its codebase became very hard to mai
 - **Decimal** — `SET output_format_decimal_trailing_zeros=1` in 21.9+ for consistency.
 - **Enum** — can be treated as both string and integer.
 - **UInt64** — mapped to `long` in client-v1.
-- **JSON** — client-v1 and the V1 JDBC driver read a `JSON` column as a `String` of JSON text, which the server writes only with `output_format_binary_write_json_as_string=1`. Set it in a `SETTINGS` clause of the query, in the settings profile of the user, or in the client option `custom_settings`. With the default settings, the read gives wrong values, and an error only at the end of the result or no error ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)). For client-v2, see [Data Types](/integrations/language-clients/java/client#data-types).
+- **JSON** — client-v1 does not support `JSON`. In a `RowBinary` format, for example in the V1 JDBC driver, it reads a `JSON` value as a `String`, and the server writes the value as a string only with `output_format_binary_write_json_as_string=1`. With the default settings, the result has wrong values and can have extra rows ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)). The read can fail at the end of the result, or it gives no error. To read the JSON text, set `output_format_binary_write_json_as_string=1` in the client option `custom_settings`, in a `SETTINGS` clause of the query, or in the settings of the user. For client-v2, see [Data Types](/integrations/language-clients/java/client#data-types).
 </Info>
 
 ### Features {#features}
