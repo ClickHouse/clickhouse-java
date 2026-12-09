@@ -61,6 +61,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -1893,7 +1894,7 @@ public class Client implements AutoCloseable {
                     // Execute request
                     TransportRequest transportRequest = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(),
                             out -> {
-                                writer.onOutput(out);
+                                writer.onOutput(new WriterOutputStream(out));
                                 out.close();
                             });
                     registerTransportReq(queryId, transportRequest);
@@ -2057,7 +2058,7 @@ public class Client implements AutoCloseable {
 
         return queryInternal(queryDescription, requestSettings,
                 endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
-                    sqlWriter.onOutput(out);
+                    sqlWriter.onOutput(new WriterOutputStream(out));
                     out.close();
                 }),
                 sqlWriter);
@@ -2860,5 +2861,48 @@ public class Client implements AutoCloseable {
 
     private String requestExMsg(String operation, int attempt, long operationDuration, String queryId) {
         return operation + " request failed (attempt: " + attempt +", duration: " + operationDuration + "ms, queryId: " + queryId + ")";
+    }
+
+    /**
+     * The request body stream that a {@link DataStreamWriter} gets. Its {@code close()} does not close the body: the
+     * client closes the body after the writer returns. Closing the body ends the request, so a writer that closes the
+     * stream (for example in a try-with-resources) and then fails would send a complete request with part of the data.
+     */
+    private static final class WriterOutputStream extends FilterOutputStream {
+
+        private boolean closed;
+
+        WriterOutputStream(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            ensureOpen();
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            ensureOpen();
+            out.write(b, off, len);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            ensureOpen();
+            out.flush();
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+
+        private void ensureOpen() throws IOException {
+            if (closed) {
+                throw new IOException("Stream already closed");
+            }
+        }
     }
 }

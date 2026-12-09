@@ -37,12 +37,16 @@ import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.io.Writer;
 import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -314,6 +318,20 @@ public class InsertTests extends BaseIntegrationTest {
                         throw new IOException(causeMessage);
                     }, ClickHouseFormat.RowBinary, settings).get(30, TimeUnit.SECONDS).close();
                     break;
+                case "closing_writer":
+                    TableSchema closingSchema = client.getTableSchema(tableName);
+                    client.insert(tableName, out -> {
+                        try (OutputStream body = new BufferedOutputStream(out)) {
+                            RowBinaryFormatWriter w = new RowBinaryFormatWriter(body, closingSchema, ClickHouseFormat.RowBinary);
+                            for (int i = 0; i < rows; i++) {
+                                w.setValue(1, RandomStringUtils.randomAlphanumeric(100));
+                                w.setValue(2, i);
+                                w.commitRow();
+                            }
+                            throw new IOException(causeMessage);
+                        }
+                    }, ClickHouseFormat.RowBinary, settings).get(30, TimeUnit.SECONDS).close();
+                    break;
                 case "sql":
                     client.queryStream(out -> {
                         out.write(("INSERT INTO " + tableName + " VALUES ").getBytes(StandardCharsets.UTF_8));
@@ -322,6 +340,17 @@ public class InsertTests extends BaseIntegrationTest {
                                     .getBytes(StandardCharsets.UTF_8));
                         }
                         throw new IOException(causeMessage);
+                    }, new QuerySettings().setQueryId(queryId)).get(30, TimeUnit.SECONDS).close();
+                    break;
+                case "closing_sql":
+                    client.queryStream(out -> {
+                        try (Writer body = new OutputStreamWriter(out, StandardCharsets.UTF_8)) {
+                            body.write("INSERT INTO " + tableName + " VALUES ");
+                            for (int i = 0; i < rows; i++) {
+                                body.write("('" + RandomStringUtils.randomAlphanumeric(100) + "', " + i + "),");
+                            }
+                            throw new IOException(causeMessage);
+                        }
                     }, new QuerySettings().setQueryId(queryId)).get(30, TimeUnit.SECONDS).close();
                     break;
                 default:
@@ -341,7 +370,9 @@ public class InsertTests extends BaseIntegrationTest {
         return new Object[][] {
                 {"pojo", IllegalArgumentException.class, "'str'"},
                 {"writer", IOException.class, "body source failed"},
+                {"closing_writer", IOException.class, "body source failed"},
                 {"sql", IOException.class, "body source failed"},
+                {"closing_sql", IOException.class, "body source failed"},
         };
     }
 

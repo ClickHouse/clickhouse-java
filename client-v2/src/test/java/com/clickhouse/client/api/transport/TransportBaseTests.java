@@ -551,6 +551,16 @@ public class TransportBaseTests extends BaseIntegrationTest {
             Assert.assertFalse(worker.isAlive(), "[" + name + "] operation must stop after the request was cancelled");
             Assert.assertFalse(opFinished.get(), "[" + name + "] a cancelled operation must not complete successfully");
             Assert.assertNotNull(opError.get(), "[" + name + "] a cancelled operation must fail with an error");
+            if (isInsert) {
+                Throwable cancelError = opError.get();
+                while (cancelError != null && !(cancelError instanceof TransportException)) {
+                    cancelError = cancelError.getCause();
+                }
+                Assert.assertNotNull(cancelError, "[" + name + "] a cancelled insert must fail with a TransportException: "
+                        + opError.get());
+                Assert.assertTrue(cancelError.getMessage().contains("cancelled on client side"),
+                        "[" + name + "] unexpected error of a cancelled insert: " + cancelError);
+            }
         } finally {
             runQuery("DROP TABLE IF EXISTS " + table);
         }
