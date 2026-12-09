@@ -58,9 +58,9 @@ Native reader must either fully reconstruct the vector or fail loudly.
 
 ### Decoding (the inverse transpose)
 
-`BinaryStreamReader#readQBitNative` reverses the transpose, producing the **same** `byte[]`/`float[]`/
-`double[]` `readQBit` produces over RowBinary (so a `QBit` round-trips identically through either
-format):
+`NativeFormatReader#readQBitColumn` (with `readQBitBitPlanes`) reverses the transpose, producing the **same**
+`byte[]`/`float[]`/`double[]` that `BinaryStreamReader#readQBit` produces over RowBinary (so a `QBit` round-trips
+identically through either format):
 
 1. Read the `element_size * (N / S)` planes, each `nRows * bytesPerPlane` bytes.
 2. Precompute, per group element `j`, its byte offset `bitIndex >> 3` and bit mask

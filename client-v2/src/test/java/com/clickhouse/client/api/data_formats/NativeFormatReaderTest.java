@@ -293,6 +293,137 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
         Assert.assertNull(reader.next(), label);
     }
 
+    // Native-format QBit column payloads captured from ClickHouse 26.5.1 (the block header stripped, leaving the
+    // Tuple(FixedString) bit-plane bytes of the column) paired with the vector the server encoded. Each test puts a
+    // payload into a one-column block with qbitBlock. Pins the decode against the server's real layout as a unit
+    // test, because the QBit integration tests skip on older servers.
+    @DataProvider(name = "qbitNativeGoldenBytes")
+    public static Object[][] qbitNativeGoldenBytes() {
+        return new Object[][] {
+                {"Float32 dim 3", "QBit(Float32, 3)", 1,
+                        "0206010101010101010404000000000000000000000000000000000000000000",
+                        false, new Object[] {new float[] {1f, -2f, 3.5f}}},
+                {"Float32 dim 8 (full single-byte plane)", "QBit(Float32, 8)", 1,
+                        "02fe010101010181796454000000000000000000000000000000000000000000",
+                        false, new Object[] {new float[] {1f, -2f, 3.5f, 4f, 5f, 6f, 7f, 8f}}},
+                {"Float32 dim 10 (two-byte plane, partial last byte)", "QBit(Float32, 10)", 1,
+                        "02aa03fe000100010001000100010381007900640254010000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                        false, new Object[] {new float[] {1f, -2f, 3.5f, -4f, 5f, -6f, 7f, -8f, 9f, -10f}}},
+                {"Float32 dim 1", "QBit(Float32, 1)", 1,
+                        "0001000000000100000001000100010000000000000000000000000000000000",
+                        false, new Object[] {new float[] {42.5f}}},
+                {"Float64 dim 3 (64 bit planes)", "QBit(Float64, 3)", 1,
+                        "02060101010101010101010104040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                        true, new Object[] {new double[] {1d, -2d, 3.5d}}},
+                {"BFloat16 dim 8 (16 bit planes)", "QBit(BFloat16, 8)", 1,
+                        "00fe01010101e1995500000000000000",
+                        false, new Object[] {new float[] {1f, 2f, 4f, 8f, 16f, 32f, 64f, 128f}}},
+                {"Float32 dim 3, three rows (column-major slicing)", "QBit(Float32, 3)", 3,
+                        "000000060707010000010000010000010000010000010006010701040401000201000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+                        false, new Object[] {
+                                new float[] {1f, 2f, 3f}, new float[] {4f, 5f, 6f}, new float[] {7f, 8f, 9f}}},
+        };
+    }
+
+    @Test(dataProvider = "qbitNativeGoldenBytes")
+    public void testReadQBitNativeDecodesGoldenBytes(String label, String columnType, int nRows,
+            String columnDataHex, boolean isDouble, Object[] expectedRows) throws Exception {
+        List<Object> rows = readQBitRows(columnType, nRows, fromHex(columnDataHex));
+
+        Assert.assertEquals(rows.size(), nRows, label);
+        for (int r = 0; r < nRows; r++) {
+            Object vector = ((BinaryStreamReader.ArrayValue) rows.get(r)).getArray();
+            if (isDouble) {
+                Assert.assertEquals((double[]) vector, (double[]) expectedRows[r], label + " row " + r);
+            } else {
+                Assert.assertEquals((float[]) vector, (float[]) expectedRows[r], label + " row " + r);
+            }
+        }
+    }
+
+    // Int8 and strided QBit(element_type, dimension, stride) column payloads captured from ClickHouse 26.10. A strided
+    // column has the bit planes of each stride group in turn, each plane ceil(stride / 8) bytes per row.
+    @DataProvider(name = "qbitNativeInt8AndStridedGoldenBytes")
+    public static Object[][] qbitNativeInt8AndStridedGoldenBytes() {
+        float[] f32Row0 = new float[16];
+        float[] f32Row1 = new float[16];
+        byte[] int8Strided = new byte[16];
+        for (int j = 0; j < 16; j++) {
+            f32Row0[j] = j;
+            f32Row1[j] = j + 100;
+            int8Strided[j] = (byte) (j - 8);
+        }
+        return new Object[][] {
+                {"Int8 dim 5 (8 bit planes)", "QBit(Int8, 5)", 1, "0a06060606060605",
+                        new Object[] {new byte[] {1, -2, 127, -128, 0}}},
+                {"Int8 dim 16 stride 8 (2 groups)", "QBit(Int8, 16, 8)", 1, "fffffffffff0ccaa0000000000f0ccaa",
+                        new Object[] {int8Strided}},
+                {"Float32 dim 16 stride 8, two rows (2 groups, column-major slicing)", "QBit(Float32, 16, 8)", 2,
+                        "0000fcff020002000200020002ff0200f2ffc8ffa00000f0000f00cc00aa0000000000000000"
+                                + "00000000000000000000000000000000000000000000000000000000ffff000000000000000000ff"
+                                + "ff0000fff0ffccf0aa0f000f00cc00aa000000000000000000000000000000000000000000000000"
+                                + "00000000000000000000",
+                        new Object[] {f32Row0, f32Row1}},
+        };
+    }
+
+    @Test(dataProvider = "qbitNativeInt8AndStridedGoldenBytes")
+    public void testReadQBitNativeDecodesInt8AndStridedGoldenBytes(String label, String columnType, int nRows,
+            String columnDataHex, Object[] expectedRows) throws Exception {
+        List<Object> rows = readQBitRows(columnType, nRows, fromHex(columnDataHex));
+
+        Assert.assertEquals(rows.size(), nRows, label);
+        for (int r = 0; r < nRows; r++) {
+            Assert.assertEquals(((BinaryStreamReader.ArrayValue) rows.get(r)).getArray(), expectedRows[r],
+                    label + " row " + r);
+        }
+    }
+
+    // Strides that the server does not allow: one that does not divide the dimension, and ones that are smaller
+    // than the dimension and not a multiple of 8.
+    @DataProvider(name = "qbitStridesNotAllowed")
+    public static Object[][] qbitStridesNotAllowed() {
+        return new Object[][] {
+                {"QBit(Float32, 12, 8)"},
+                {"QBit(Float32, 4, 2)"},
+                {"QBit(Int8, 16, 4)"},
+                {"QBit(Float64, 24, 12)"},
+        };
+    }
+
+    @Test(dataProvider = "qbitStridesNotAllowed")
+    public void testReadQBitNativeRejectsStrideThatServerDoesNotAllow(String columnType) throws IOException {
+        // The block has enough zero bytes for every plane, so only the stride check can fail the read.
+        byte[] block = qbitBlock(columnType, 1, new byte[4096]);
+        ClientException ex = Assert.expectThrows(ClientException.class, () -> nativeReader(block));
+        Assert.assertTrue(ex.getMessage().contains("stride"), columnType + ": " + ex.getMessage());
+    }
+
+    @Test
+    public void testReadQBitNativeDecodesSpecialFloatValues() throws Exception {
+        // NaN, +Inf, -Inf and -0.0 must survive the bit-plane transpose bit-for-bit.
+        float[] vector = (float[]) ((BinaryStreamReader.ArrayValue) readQBitRows("QBit(Float32, 4)", 1,
+                fromHex("0c07070707070707070100000000000000000000000000000000000000000000")).get(0)).getArray();
+
+        float[] expected = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -0.0f};
+        Assert.assertEquals(vector.length, expected.length);
+        for (int j = 0; j < expected.length; j++) {
+            Assert.assertEquals(Float.floatToRawIntBits(vector[j]), Float.floatToRawIntBits(expected[j]),
+                    "element " + j);
+        }
+    }
+
+    @Test
+    public void testReadQBitNativeRejectsIntOverflowPlaneSize() throws IOException {
+        // nRows * ceil(dimension/8) per bit plane must not overflow a 32-bit int; the reader rejects it
+        // before allocating or reading, so an empty stream is sufficient (200000 -> 25000 bytes/plane,
+        // 90000 rows -> 2_250_000_000 bytes > Integer.MAX_VALUE).
+        byte[] block = qbitBlock("QBit(Float32, 200000)", 90000, new byte[0]);
+        ClientException ex = Assert.expectThrows(ClientException.class, () -> nativeReader(block));
+        Assert.assertTrue(ex.getMessage().contains("too large"),
+                "Expected an overflow rejection message, got: " + ex.getMessage());
+    }
+
     // QBit shapes the Native reader cannot decode: inside a Tuple, Map or multi-level Array, in LowCardinality,
     // with an element type other than Int8, BFloat16, Float32 and Float64, or with a stride that ClickHouse does
     // not allow (it must divide the dimension, and be a multiple of 8 when it is smaller than the dimension). Each
@@ -345,6 +476,31 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
         return new NativeFormatReader(new ByteArrayInputStream(block),
                 new QuerySettings().setUseTimeZone("UTC"),
                 new BinaryStreamReader.CachingByteBufferAllocator());
+    }
+
+    /**
+     * @return a Native block with one QBit column {@code vec} of {@code nRows} rows and the given column payload
+     */
+    private static byte[] qbitBlock(String columnType, int nRows, byte[] columnData) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(out, 1); // one column
+        BinaryStreamUtils.writeVarInt(out, nRows);
+        BinaryStreamUtils.writeString(out, "vec");
+        BinaryStreamUtils.writeString(out, columnType);
+        out.write(columnData);
+        return out.toByteArray();
+    }
+
+    /**
+     * @return the values of all rows of the QBit column {@code vec}, read from a {@link #qbitBlock}
+     */
+    private static List<Object> readQBitRows(String columnType, int nRows, byte[] columnData) throws IOException {
+        NativeFormatReader reader = nativeReader(qbitBlock(columnType, nRows, columnData));
+        List<Object> rows = new ArrayList<>();
+        while (reader.next() != null) {
+            rows.add(reader.readValue("vec"));
+        }
+        return rows;
     }
 
     private static byte[] nativeBlockHeader(String columnName, String columnType) throws IOException {

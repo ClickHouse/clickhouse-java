@@ -68,6 +68,9 @@ public class DataTypeGeneratorsTest {
                 {map(string(), array(uint8())), mapValue, "map('k', [1, 2])"},
                 {variant(int8(), string()), new VariantValue(string(), "a"), "'a'"},
                 {variant(int8(), string()), null, "NULL"},
+                {qbit(int8(), 3, 0), Arrays.asList((byte) 1, (byte) -2, (byte) 3), "[1, -2, 3]"},
+                {qbit(bfloat16(), 2, 0), Arrays.asList(1f, -0f),
+                        "[reinterpretAsFloat32(toUInt32(1065353216)), reinterpretAsFloat32(toUInt32(2147483648))]"},
         };
     }
 
@@ -136,6 +139,10 @@ public class DataTypeGeneratorsTest {
                         "'2020-01-01'"},
                 {ambiguousVariant(int8(), int16()), new VariantValue(int8(), (byte) -1), "-1", "-1"},
                 {variant(int8(), string()), null, "\\N", "NULL"},
+                {qbit(float64(), 3, 0), Arrays.asList(1.5, -0d, Double.NaN), "[1.5,-0,nan]", "[1.5,-0,nan]"},
+                {qbit(bfloat16(), 2, 0), Arrays.asList(Float.intBitsToFloat(0x7F7F0000), 3.140625f),
+                        "[3.3895314e38,3.140625]", "[3.3895314e38,3.140625]"},
+                {nullable(qbit(float32(), 2, 0)), null, "\\N", "NULL"},
         };
     }
 
@@ -164,6 +171,8 @@ public class DataTypeGeneratorsTest {
                 {variant(uuid(), array(string())), "Variant(UUID, Array(String))"},
                 {ambiguousVariant(int32(), lowCardinality(string()), string()),
                         "Variant(Int32, LowCardinality(String), String)"},
+                {qbit(float32(), 16, 8), "QBit(Float32, 16, 8)"},
+                {array(nullable(qbit(bfloat16(), 4, 0))), "Array(Nullable(QBit(BFloat16, 4)))"},
         };
     }
 
@@ -209,6 +218,9 @@ public class DataTypeGeneratorsTest {
                 {enumNearMax16(), new Object[] {"v-32768", "v-129", "v-128", "v127", "v128", "v32767"}},
                 {array(int8()), new Object[] {Collections.emptyList(), Collections.singletonList(Byte.MIN_VALUE)}},
                 {nothing(), new Object[] {null}},
+                {bfloat16(), new Object[] {Float.NaN, -0f, Float.POSITIVE_INFINITY, Float.intBitsToFloat(0x7F7F0000)}},
+                {qbit(int8(), 5, 0), new Object[] {Arrays.asList((byte) -128, (byte) -127, (byte) -126, (byte) -125,
+                        (byte) -124), Arrays.asList((byte) 127, (byte) -128, (byte) -127, (byte) -126, (byte) -125)}},
         };
     }
 

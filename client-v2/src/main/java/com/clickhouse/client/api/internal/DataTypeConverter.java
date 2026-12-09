@@ -1,6 +1,7 @@
 package com.clickhouse.client.api.internal;
 
 import com.clickhouse.client.api.ClickHouseException;
+import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.DataTypeUtils;
 import com.clickhouse.client.api.data_formats.internal.StringValue;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
@@ -101,6 +102,52 @@ public class DataTypeConverter {
      */
     public String qbitToString(Object value, ClickHouseColumn column) {
         return arrayToString(value, column);
+    }
+
+    /**
+     * Converts the vector of a {@code QBit(element_type, dimension)} value to a {@code float[]} or a
+     * {@code double[]}, for {@code getFloatArray} and {@code getDoubleArray}. Each element is converted like
+     * {@code getFloat} and {@code getDouble} convert a number: an {@code Int8}, {@code BFloat16} or {@code Float32}
+     * element is widened exactly, and a {@code Float64} element is rounded to the nearest {@code float}.
+     *
+     * @param vector        value of a {@code QBit} column: an array value, a Java array or a list of numbers
+     * @param componentType {@code float.class} or {@code double.class}
+     * @return the vector as a Java array of the component type; the Java array of the value when it has that type
+     * @throws ClientException when the value is not a vector of numbers, or when a finite element is out of the
+     *         {@code float} range
+     */
+    public Object qbitToPrimitiveArray(Object vector, Class<?> componentType) {
+        Object array = vector instanceof BinaryStreamReader.ArrayValue
+                ? ((BinaryStreamReader.ArrayValue) vector).getArray() : vector;
+        if (array instanceof List<?>) {
+            array = ((List<?>) array).toArray();
+        }
+        if (array == null || !array.getClass().isArray()) {
+            throw new ClientException("Value is not a QBit vector: " + vector);
+        }
+        if (array.getClass().getComponentType() == componentType) {
+            return array;
+        }
+        int length = Array.getLength(array);
+        Object result = Array.newInstance(componentType, length);
+        for (int i = 0; i < length; i++) {
+            Object element = Array.get(array, i);
+            if (!(element instanceof Number)) {
+                throw new ClientException("Element " + i + " of the QBit vector is not a number: " + element);
+            }
+            Number number = (Number) element;
+            if (componentType == double.class) {
+                Array.setDouble(result, i, number.doubleValue());
+            } else {
+                float value = number.floatValue();
+                if (Float.isInfinite(value) && !Double.isInfinite(number.doubleValue())) {
+                    throw new ClientException("Element " + i + " of the QBit vector is out of the float range: "
+                            + number);
+                }
+                Array.setFloat(result, i, value);
+            }
+        }
+        return result;
     }
 
     public String stringToString(Object bytesOrString, ClickHouseColumn column) {

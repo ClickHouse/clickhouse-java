@@ -108,6 +108,10 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         if (TIME_TYPE.matcher(type).find() && serverVersion.check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
         }
+        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(type);
+        if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
+            throw new SkipException(type + " requires ClickHouse " + qbitVersion + "+");
+        }
         DataTypeGenerator generator = GenerateTestDataSet.parseType(type);
         TestDataSet dataSet = TestDataSet.of(generator);
         String name = getClass().getSimpleName().isEmpty() ? getSubjectName() : getClass().getSimpleName();

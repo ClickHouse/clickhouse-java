@@ -179,6 +179,7 @@ public final class DataSetPojoGenerator {
             case MultiPolygon:
                 return double[][][][].class;
             case Array:
+            case QBit:
             case Tuple:
             case Nested:
                 return List.class;
