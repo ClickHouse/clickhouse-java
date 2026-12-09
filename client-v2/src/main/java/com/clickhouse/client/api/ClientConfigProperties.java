@@ -5,7 +5,6 @@ import com.clickhouse.client.api.data_formats.internal.AbstractBinaryFormatReade
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.internal.CompressedBlockOutputStream;
 import com.clickhouse.client.api.internal.ConfigDescription;
-import com.clickhouse.client.api.internal.SensitiveConfig;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.internal.WorkloadIdentitySupport;
 import com.clickhouse.data.ClickHouseDataType;
@@ -15,7 +14,6 @@ import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
 
-import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -53,7 +51,6 @@ public enum ClientConfigProperties {
     USER("user", String.class, "default"),
 
     @ConfigDescription("Password for authentication.")
-    @SensitiveConfig
     PASSWORD("password", String.class),
 
     /**
@@ -166,7 +163,6 @@ public enum ClientConfigProperties {
     PROXY_USER("proxy_user", String.class),
 
     @ConfigDescription("Password for authentication with the HTTP proxy server.")
-    @SensitiveConfig
     PROXY_PASSWORD("proxy_password", String.class),
 
     @ConfigDescription("Maximum time in milliseconds that the client waits for the result of a blocking operation, for "
@@ -184,11 +180,9 @@ public enum ClientConfigProperties {
     SSL_KEY_STORE("ssl_key_store", String.class),
 
     @ConfigDescription("Password of the trust store file.")
-    @SensitiveConfig
     SSL_KEY_STORE_PASSWORD("key_store_password",  String.class),
 
     @ConfigDescription("File path or PEM content of the private key of the client certificate.")
-    @SensitiveConfig
     SSL_KEY("ssl_key",  String.class),
 
     @ConfigDescription("File path or PEM content of the CA certificate that the client uses to verify the server "
@@ -222,7 +216,6 @@ public enum ClientConfigProperties {
     CLIENT_NETWORK_BUFFER_SIZE("client_network_buffer_size", Integer.class, "300000"),
 
     @ConfigDescription("Access token for authentication. The client sends it as is in the HTTP Authorization header.")
-    @SensitiveConfig
     ACCESS_TOKEN("access_token", String.class),
 
     @ConfigDescription("Uses the client certificate (sslcert) for authentication with the server.")
@@ -264,7 +257,6 @@ public enum ClientConfigProperties {
 
     @ConfigDescription("Bearer token for authentication. The client sends it in the HTTP Authorization header after the "
             + "Bearer prefix.")
-    @SensitiveConfig
     BEARERTOKEN_AUTH ("bearer_token", String.class),
     /**
      * Indicates that data provided for write operation is compressed by application.
@@ -394,9 +386,18 @@ public enum ClientConfigProperties {
 
     private final List<String> choices;
 
-    private static final Set<ClientConfigProperties> DEPRECATED = annotatedWith(Deprecated.class);
+    /**
+     * The constants that have the {@link Deprecated} annotation. A plain set, not reflection, so that
+     * {@link #isDeprecated()} also works in a native image.
+     */
+    private static final Set<ClientConfigProperties> DEPRECATED = Collections.unmodifiableSet(EnumSet.of(PRODUCT_NAME));
 
-    private static final Set<ClientConfigProperties> SENSITIVE = annotatedWith(SensitiveConfig.class);
+    /**
+     * The properties whose value is a secret. Add a new property here when its value can be a password, a token or a
+     * private key.
+     */
+    private static final Set<ClientConfigProperties> SENSITIVE = Collections.unmodifiableSet(EnumSet.of(PASSWORD,
+            PROXY_PASSWORD, SSL_KEY_STORE_PASSWORD, SSL_KEY, ACCESS_TOKEN, BEARERTOKEN_AUTH));
 
     ClientConfigProperties(String key, Class<?> valueType) {
         this(key, valueType, null);
@@ -476,19 +477,6 @@ public enum ClientConfigProperties {
         return Collections.unmodifiableList(names);
     }
 
-    private static Set<ClientConfigProperties> annotatedWith(Class<? extends Annotation> annotation) {
-        Set<ClientConfigProperties> properties = EnumSet.noneOf(ClientConfigProperties.class);
-        for (ClientConfigProperties property : values()) {
-            try {
-                if (ClientConfigProperties.class.getField(property.name()).isAnnotationPresent(annotation)) {
-                    properties.add(property);
-                }
-            } catch (NoSuchFieldException e) {
-                throw new IllegalStateException("No field for the constant " + property.name(), e);
-            }
-        }
-        return Collections.unmodifiableSet(properties);
-    }
 
     public static final String HTTP_HEADER_PREFIX = "http_header_";
 
@@ -612,10 +600,13 @@ public enum ClientConfigProperties {
      *     {@code custom_}). The key is reported also when {@link #IGNORE_UNKNOWN_CONFIG_KEY} is {@code true};</li>
      *     <li>its value cannot be converted to the value type of its constant ({@link #parseValue(String)});</li>
      *     <li>it is {@link #SSL_CONTEXT}: a string value cannot be an {@code SSLContext};</li>
-     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty.</li>
+     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty or {@code null}.</li>
      * </ul>
-     * A {@code null} value is not checked. Rules that combine more than one property, for example the authentication
-     * options or SSL material together with an {@code SSLContext}, are not checked.
+     * The {@code null} value of another property is not checked. Rules that combine more than one property, for
+     * example the authentication options or SSL material together with an {@code SSLContext}, are not checked.
+     * {@link Client.Builder#build()} and the transport also check some values that {@link #parseValue(String)}
+     * accepts, for example a negative timeout, or a {@link #PROXY_TYPE} other than {@code HTTP} or {@code SOCKS}.
+     * This method does not report such values.
      *
      * @param configMap configuration properties, by key
      * @return an unmodifiable map from the key of each property that has a problem to a description of the problem,

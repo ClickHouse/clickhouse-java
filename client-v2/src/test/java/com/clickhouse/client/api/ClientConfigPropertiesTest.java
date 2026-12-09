@@ -2,6 +2,7 @@ package com.clickhouse.client.api;
 
 
 import com.clickhouse.client.api.enums.SSLMode;
+import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.data.ClickHouseFormat;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -210,9 +211,20 @@ public class ClientConfigPropertiesTest {
             }
         }
         Assert.assertEquals(deprecated, EnumSet.of(ClientConfigProperties.PRODUCT_NAME));
+        for (ClientConfigProperties property : ClientConfigProperties.values()) {
+            Assert.assertEquals(property.isDeprecated(), isAnnotatedDeprecated(property), property.name());
+        }
         Assert.assertEquals(sensitive, EnumSet.of(ClientConfigProperties.PASSWORD, ClientConfigProperties.PROXY_PASSWORD,
                 ClientConfigProperties.SSL_KEY_STORE_PASSWORD, ClientConfigProperties.SSL_KEY,
                 ClientConfigProperties.ACCESS_TOKEN, ClientConfigProperties.BEARERTOKEN_AUTH));
+    }
+
+    private static boolean isAnnotatedDeprecated(ClientConfigProperties property) {
+        try {
+            return ClientConfigProperties.class.getField(property.name()).isAnnotationPresent(Deprecated.class);
+        } catch (NoSuchFieldException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static Map<String, String> config(String... keysAndValues) {
@@ -226,45 +238,54 @@ public class ClientConfigPropertiesTest {
     @DataProvider(name = "configMaps")
     public static Object[][] configMaps() {
         return new Object[][]{
-                // config, keys with a problem, parseConfigMap throws, Client.Builder.build() throws
+                // config, keys with a problem, exception of parseConfigMap, Client.Builder.build() throws
                 {config("connection_timeout", "1000", "clickhouse_setting_max_threads", "2", "http_header_X_TEST", "a",
                         "custom_x", "1", "ssl_mode", "trust", "compression.method", "lz4",
                         "http_use_basic_auth", "yes", "socket_timeout", null),
-                        Collections.emptyList(), false, false},
-                {config("no_such_option", "1"), Collections.singletonList("no_such_option"), true, true},
+                        Collections.emptyList(), null, false},
+                {config("no_such_option", "1"), Collections.singletonList("no_such_option"),
+                        ClientMisconfigurationException.class, true},
                 {config("no_such_option", "1", "ignore_unknown_config_key", "true"),
-                        Collections.singletonList("no_such_option"), false, false},
-                {config("socket_timeout", "abc"), Collections.singletonList("socket_timeout"), true, true},
-                {config("connection_ttl", "1.5"), Collections.singletonList("connection_ttl"), true, true},
-                {config("ssl_mode", "none"), Collections.singletonList("ssl_mode"), true, true},
-                {config("compression.method", "gzip"), Collections.singletonList("compression.method"), true, true},
+                        Collections.singletonList("no_such_option"), null, false},
+                {config("socket_timeout", "abc"), Collections.singletonList("socket_timeout"),
+                        NumberFormatException.class, true},
+                {config("connection_ttl", "1.5"), Collections.singletonList("connection_ttl"),
+                        NumberFormatException.class, true},
+                {config("ssl_mode", "none"), Collections.singletonList("ssl_mode"), IllegalArgumentException.class, true},
+                {config("compression.method", "gzip"), Collections.singletonList("compression.method"),
+                        IllegalArgumentException.class, true},
                 {config("use_time_zone", "Mars/Olympus_Mons", "use_server_time_zone", "false"),
-                        Collections.singletonList("use_time_zone"), true, true},
+                        Collections.singletonList("use_time_zone"), ValidationUtils.SettingsValidationException.class,
+                        true},
                 {config("client_retry_on_failures", "NoSuchCause"),
-                        Collections.singletonList("client_retry_on_failures"), true, true},
+                        Collections.singletonList("client_retry_on_failures"), IllegalArgumentException.class, true},
                 {config("type_hint_mapping", "UInt64=no.such.Class"), Collections.singletonList("type_hint_mapping"),
-                        true, true},
-                {config("client_id_metadata", "a:b=c"), Collections.singletonList("client_id_metadata"), true, true},
-                {config("ssl_context", "x"), Collections.singletonList("ssl_context"), false, true},
+                        ClientMisconfigurationException.class, true},
+                {config("client_id_metadata", "a:b=c"), Collections.singletonList("client_id_metadata"),
+                        ClientMisconfigurationException.class, true},
+                {config("ssl_context", "x"), Collections.singletonList("ssl_context"), null, true},
                 {config("custom_settings_prefix", "", "no_such_option", "1"),
-                        Arrays.asList("custom_settings_prefix", "no_such_option"), true, true},
+                        Arrays.asList("custom_settings_prefix", "no_such_option"), ClientException.class, true},
+                {config("custom_settings_prefix", null), Collections.singletonList("custom_settings_prefix"),
+                        ClientException.class, false},
                 {config("custom_settings_prefix", "my_", "my_x", "1", "custom_x", "1"),
-                        Collections.singletonList("custom_x"), true, true},
+                        Collections.singletonList("custom_x"), ClientMisconfigurationException.class, true},
                 {config("socket_timeout", "abc", "no_such_option", "1", "ssl_mode", "foo"),
-                        Arrays.asList("no_such_option", "socket_timeout", "ssl_mode"), true, true},
+                        Arrays.asList("no_such_option", "socket_timeout", "ssl_mode"), NumberFormatException.class, true},
         };
     }
 
     @Test(groups = {"unit"}, dataProvider = "configMaps")
-    public void testValidateConfigMap(Map<String, String> config, List<String> problemKeys, boolean parseThrows,
-                                      boolean buildThrows) {
+    public void testValidateConfigMap(Map<String, String> config, List<String> problemKeys,
+                                      Class<? extends Exception> parseException, boolean buildThrows) {
         Map<String, String> problems = ClientConfigProperties.validateConfigMap(config);
         Assert.assertEquals(new ArrayList<>(problems.keySet()), problemKeys);
         problems.forEach((key, problem) -> Assert.assertFalse(problem.trim().isEmpty(), "Problem of " + key));
         Assert.expectThrows(UnsupportedOperationException.class, () -> problems.put("a", "b"));
 
-        if (parseThrows) {
-            Assert.expectThrows(RuntimeException.class, () -> ClientConfigProperties.parseConfigMap(config));
+        if (parseException != null) {
+            Exception e = Assert.expectThrows(Exception.class, () -> ClientConfigProperties.parseConfigMap(config));
+            Assert.assertEquals(e.getClass(), parseException);
         } else {
             ClientConfigProperties.parseConfigMap(config);
         }
