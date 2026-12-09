@@ -34,6 +34,10 @@ final class ReaderKnownIssues {
     private static final String TIME = "Time(64\\(\\d\\))?";
     private static final String GEO = "Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon";
     private static final String VARIANT = "(Ambiguous)?Variant\\(.*";
+    /** numbers wider than one byte */
+    private static final String WIDE_NUMBERS = "U?Int(16|32|64|128|256)|" + FLOATS + "|Decimal.*";
+    /** decimals with a non-zero scale */
+    private static final String FRACTION_DECIMALS = "Decimal(\\(\\d+, [1-9]\\d*\\)|(32|64|128|256)\\([1-9]\\d*\\))";
     private static final ClickHouseFormat[] ROW_BINARY_FORMATS = {RowBinary, RowBinaryWithNames,
             RowBinaryWithNamesAndTypes};
     private static final String NATIVE_COMPOSITES = "LowCardinality\\(.*|Array\\((Nullable|Array|LowCardinality).*"
@@ -58,14 +62,14 @@ final class ReaderKnownIssues {
                     .types("(LowCardinality\\()?(String|FixedString\\(\\d+\\))\\)?")),
             inVariant(KnownIssue.of(WRONG_EXCEPTION, "integer overflow in a Variant is not wrapped into "
                     + "ClientException").throwing(ArithmeticException.class).accessors(BYTE, SHORT, INTEGER, LONG)
-                    .types(NUMBERS + "|" + ENUMS)),
+                    .types("UInt8|" + WIDE_NUMBERS + "|Enum16.*")),
             inVariant(KnownIssue.of(WRONG_EXCEPTION, "NaN and infinity in a Variant are not wrapped into "
                     + "ClientException").throwing(NumberFormatException.class).accessors(BIG_DECIMAL).types(FLOATS)),
             inVariant(KnownIssue.of(WRONG_EXCEPTION, "getInet4Address of a Variant does not wrap the error for an "
                     + "IPv6 address that is not IPv4-mapped").throwing(IllegalArgumentException.class)
                     .accessors(INET4_ADDRESS).types("IPv6")),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "integer accessors of a Variant truncate fractions and wrap "
-                    + "overflowing values").accessors(BYTE, SHORT, INTEGER, LONG, BIG_INTEGER).types(NUMBERS)),
+                    + "overflowing values").accessors(BYTE, SHORT, INTEGER, LONG, BIG_INTEGER).types(WIDE_NUMBERS)),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getBoolean of a Variant returns true for any number other "
                     + "than 0 and false for any string other than 'true'").accessors(BOOLEAN)),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getFloat of a Variant returns infinity for values out of the "
@@ -73,7 +77,7 @@ final class ReaderKnownIssues {
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum8 of a Variant truncates Enum16 values")
                     .accessors(ENUM8).types("Enum16.*")),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getTuple of a Variant returns geo values as arrays")
-                    .accessors(TUPLE).types(GEO)),
+                    .accessors(TUPLE).types("Ring|LineString|Polygon|MultiLineString|MultiPolygon")),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getLocalTime of a Variant wraps Time values that are negative "
                     + "or 24 hours and more").accessors(LOCAL_TIME).types(TIME)),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getLocalDate of a Variant returns the date of a Time value, "
@@ -88,12 +92,13 @@ final class ReaderKnownIssues {
             inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant formats geo values and tuples of two Float64 "
                     + "with Double.toString, for example (0.0,0.0)").accessors(STRING)
                     .types(GEO + "|Tuple\\(Float64, Float64\\)")),
+            // after the geo entry: next to a Point alternative a Tuple(Float64, Float64) is formatted as a geo value
             inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant writes arrays and tuples as Java arrays, "
                     + "without quotes and with ', ' between elements, for example [a, b]").accessors(STRING)
                     .types("Array\\(.*|Tuple\\(.*")),
             inVariant(KnownIssue.of(WRONG_VALUE, "getString of a Variant is Java toString() of other values, for "
                     + "example 0.0, 1970-01-01T00:00Z[UTC], /0.0.0.0 and {a=1}").accessors(STRING)
-                    .types(FLOATS + "|" + DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|Map\\(.*")),
+                    .types(FLOATS + "|" + FRACTION_DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|Map\\(.*")),
             inVariant(KnownIssue.of(WRONG_VALUE, "getBigInteger of a Variant converts large values through long")
                     .accessors(BIG_INTEGER).types(FLOATS + "|Decimal\\(38, 0\\)")),
             inVariant(KnownIssue.of(WRONG_VALUE, "negative Time64 values with a fraction in a Variant add the "

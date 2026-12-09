@@ -117,14 +117,15 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         dropTable(table);
         client.execute(dataSet.getCreateTableSql(table, getClusterName()), commandSettings(settings))
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
-        if (generator.getType().startsWith("Variant(")) {
-            Assert.assertEquals(client.getTableSchema(table).getColumnByName(VALUE_COLUMN).getNestedColumns().size(),
-                    ClickHouseColumn.of(VALUE_COLUMN, generator.getType()).getNestedColumns().size(),
-                    "The server merged alternatives of " + type + " that are the same type");
-        }
-        client.execute(dataSet.getInsertSql(table), commandSettings(settings))
-                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
         try {
+            if (generator.getType().startsWith("Variant(")) {
+                Assert.assertEquals(
+                        client.getTableSchema(table).getColumnByName(VALUE_COLUMN).getNestedColumns().size(),
+                        ClickHouseColumn.of(VALUE_COLUMN, generator.getType()).getNestedColumns().size(),
+                        "The server merged alternatives of " + type + " that are the same type");
+            }
+            client.execute(dataSet.getInsertSql(table), commandSettings(settings))
+                    .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
             Map<String, DeviationSummary> deviations = readAndVerify(dataSet, table, settings);
             testedTypes.add(type);
             List<String> failures = new ArrayList<>();
