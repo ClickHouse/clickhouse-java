@@ -1517,6 +1517,39 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         };
     }
 
+    /**
+     * Stream of {@code data} in whole frames of 2 bytes, as {@code AudioInputStream} does: a read with room for less
+     * than one frame returns 0, also at the end of the stream.
+     */
+    private static InputStream frameStream(byte[] data) {
+        return new ByteArrayInputStream(data) {
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                int frames = length - length % 2;
+                return frames == 0 ? 0 : super.read(buffer, offset, frames);
+            }
+        };
+    }
+
+    /**
+     * Reader of {@code text} in whole frames of 2 characters: a read with room for less than one frame returns 0,
+     * also at the end of the text.
+     */
+    private static Reader frameReader(String text) {
+        Reader reader = endingReader(text, () -> -1);
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                int frames = length - length % 2;
+                return frames == 0 ? 0 : reader.read(buffer, offset, frames);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
     private static int injectedReadFailure() {
         throw new IllegalStateException("injected read failure");
     }
@@ -1542,6 +1575,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setNCharacterStream(long)", (StreamBinder) s -> s.setNCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
                 {"setClob(long)", (StreamBinder) s -> s.setClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
                 {"setNClob(long)", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
+                {"setBlob(long) frames", (StreamBinder) s -> s.setBlob(1, frameStream("abcd".getBytes(StandardCharsets.UTF_8)), 4L), "61626364"},
+                {"setClob(long) frames", (StreamBinder) s -> s.setClob(1, frameReader("abcd"), 4L), "61626364"},
                 {"setClob", (StreamBinder) s -> s.setClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
                 {"setNClob", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
                 {"setObject InputStream", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8)), "C5BCC3B3C58277"},
@@ -1574,6 +1609,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setClob longer than length", (StreamBinder) s -> s.setClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setNClob longer than length", (StreamBinder) s -> s.setNClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setBlob longer than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 6L), "07000"},
+                {"setBlob longer than length, frames", (StreamBinder) s -> s.setBlob(1, frameStream("abcdef".getBytes(StandardCharsets.UTF_8)), 4L), "07000"},
+                {"setClob longer than length, frames", (StreamBinder) s -> s.setClob(1, frameReader("abcdef"), 4L), "07000"},
+                {"setNClob longer than length, frames", (StreamBinder) s -> s.setNClob(1, frameReader("abcdef"), 4L), "07000"},
                 {"setBlob shorter than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 8L), "07000"},
                 {"setNClob shorter than length", (StreamBinder) s -> s.setNClob(1, new StringReader("ab"), 3L), "07000"},
                 {"setBinaryStream read failure", (StreamBinder) s -> s.setBinaryStream(1, new InputStream() {

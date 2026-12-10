@@ -1082,7 +1082,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     private BinaryStreamValue readLob(int parameterIndex, InputStream x, long length) throws SQLException {
         BinaryStreamValue value = readBinary(parameterIndex, x, length);
         if (value != null) {
-            checkNoDataAfterLength(parameterIndex, length, inputStreamRead(x), new byte[1]);
+            checkNoDataAfterLength(parameterIndex, length, inputStreamRead(x), byte[]::new);
         }
         return value;
     }
@@ -1098,7 +1098,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         if (chars == null) {
             return null;
         }
-        checkNoDataAfterLength(parameterIndex, length, x::read, new char[1]);
+        checkNoDataAfterLength(parameterIndex, length, x::read, char[]::new);
         return new String(chars);
     }
 
@@ -1270,24 +1270,34 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
 
     /**
      * Checks that a stream has no more data after the {@code length} that was read from it. It reads one more byte or
-     * character. Reads that return 0 are repeated, as in
+     * character. A read that returns 0 is repeated with room for the stream buffer size, because a stream can return
+     * 0 when the room is less than one frame. Then reads that return 0 are repeated, as in
      * {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)}.
      *
-     * @param buffer array of length 1 for the read
+     * @param newArray makes an array of a given length, for the reads
      * @throws SQLException when the stream has more data, or cannot be read
      */
-    private static <T> void checkNoDataAfterLength(int parameterIndex, long length, StreamRead<T> source, T buffer)
-            throws SQLException {
+    private <T> void checkNoDataAfterLength(int parameterIndex, long length, StreamRead<T> source,
+                                            IntFunction<T> newArray) throws SQLException {
+        int streamBufferSize = getStreamBufferSize();
         try {
-            for (int zeroReads = 0; zeroReads < MAX_ZERO_READS_IN_A_ROW; zeroReads++) {
-                int readCount = source.read(buffer, 0, 1);
-                if (readCount > 1 || readCount < -1) {
-                    throw new IOException("The stream returned " + readCount + " for a read of at most 1");
+            int readSize = 1;
+            T buffer = newArray.apply(readSize);
+            int zeroReads = 0;
+            while (zeroReads < MAX_ZERO_READS_IN_A_ROW) {
+                int readCount = source.read(buffer, 0, readSize);
+                if (readCount > readSize || readCount < -1) {
+                    throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
                 } else if (readCount == -1) {
                     return;
-                } else if (readCount == 1) {
+                } else if (readCount > 0) {
                     throw new SQLException("The stream of parameter " + parameterIndex + " is longer than its length "
                             + length, ExceptionUtils.SQL_STATE_SQL_ERROR);
+                } else if (readSize < streamBufferSize) {
+                    readSize = streamBufferSize;
+                    buffer = newArray.apply(readSize);
+                } else {
+                    zeroReads++;
                 }
             }
         } catch (IOException | RuntimeException e) {
