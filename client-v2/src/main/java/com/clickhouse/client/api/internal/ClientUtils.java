@@ -15,6 +15,10 @@ public final class ClientUtils {
 
     private static final int ROOT_CAUSE_SEARCH_DEPTH = 16;
 
+    private static final String[] READ_STATEMENT_KEYWORDS = {
+            "SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXISTS", "EXPLAIN"
+    };
+
     private ClientUtils() {}
 
     public static boolean isNotBlank(String str) {
@@ -96,6 +100,149 @@ public final class ClientUtils {
             current = current.getCause();
         }
         return null;
+    }
+
+    /**
+     * Tells whether a SQL text is one statement that the client recognizes as a read. Such a statement is safe to
+     * send again after a fault in which the server can have run it already.
+     * <p>
+     * A read starts with {@code SELECT}, {@code WITH}, {@code SHOW}, {@code DESCRIBE}, {@code DESC}, {@code EXISTS}
+     * or {@code EXPLAIN}, after comments and opening parentheses. It has no {@code INSERT}, which can follow a
+     * {@code WITH} clause, no {@code PARALLEL WITH}, which runs the statements that it combines, and no second
+     * statement. Words in string literals, quoted identifiers and comments are not checked. Text that this method
+     * cannot read with certainty (an unclosed quote or comment, a heredoc, or a {@code #} that does not start a
+     * comment) is not a read.
+     *
+     * @param sql - SQL text, can be {@code null}
+     * @return {@code true} if {@code sql} is one read statement, {@code false} otherwise or if {@code sql} is
+     * {@code null}
+     */
+    public static boolean isReadStatement(String sql) {
+        if (sql == null) {
+            return false;
+        }
+        final int length = sql.length();
+        boolean first = true;
+        boolean afterParallel = false;
+        boolean statementEnded = false;
+        int i = 0;
+        while (i < length) {
+            char c = sql.charAt(i);
+            char next = i + 1 < length ? sql.charAt(i + 1) : 0;
+            if (Character.isWhitespace(c)) {
+                i++;
+            } else if ((c == '-' && next == '-') || (c == '#' && (next == ' ' || next == '!'))) {
+                i = skipLineComment(sql, i + 2);
+            } else if (c == '/' && next == '*') {
+                i = skipBlockComment(sql, i);
+                if (i < 0) {
+                    return false;
+                }
+            } else if (statementEnded) {
+                return false;
+            } else if (c == ';') {
+                statementEnded = true;
+                i++;
+            } else if (isWordPart(c)) {
+                int start = i;
+                while (i < length && isWordPart(sql.charAt(i))) {
+                    i++;
+                }
+                int wordLength = i - start;
+                if (first) {
+                    if (!isOneOf(sql, start, wordLength, READ_STATEMENT_KEYWORDS)) {
+                        return false;
+                    }
+                    first = false;
+                } else if (isWord(sql, start, wordLength, "INSERT")
+                        || (afterParallel && isWord(sql, start, wordLength, "WITH"))) {
+                    return false;
+                }
+                afterParallel = isWord(sql, start, wordLength, "PARALLEL");
+            } else if (first && c != '(') {
+                return false;
+            } else if (c == '\'' || c == '"' || c == '`') {
+                i = skipQuoted(sql, i, c);
+                if (i < 0) {
+                    return false;
+                }
+                afterParallel = false;
+            } else if (c == '$' || c == '#') {
+                return false;
+            } else {
+                afterParallel = false;
+                i++;
+            }
+        }
+        return !first;
+    }
+
+    private static boolean isWordPart(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80;
+    }
+
+    private static boolean isWord(String sql, int start, int length, String word) {
+        return length == word.length() && sql.regionMatches(true, start, word, 0, length);
+    }
+
+    private static boolean isOneOf(String sql, int start, int length, String[] words) {
+        for (String word : words) {
+            if (isWord(sql, start, length, word)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int skipLineComment(String sql, int from) {
+        int end = sql.indexOf('\n', from);
+        return end < 0 ? sql.length() : end + 1;
+    }
+
+    /** Returns the index after the comment that starts at {@code start}, or -1 if it is not closed. Comments nest. */
+    private static int skipBlockComment(String sql, int start) {
+        int depth = 0;
+        int i = start;
+        while (i + 1 < sql.length()) {
+            char c = sql.charAt(i);
+            char next = sql.charAt(i + 1);
+            if (c == '/' && next == '*') {
+                depth++;
+                i += 2;
+            } else if (c == '*' && next == '/') {
+                depth--;
+                i += 2;
+                if (depth == 0) {
+                    return i;
+                }
+            } else {
+                i++;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Returns the index after the quoted text that starts at {@code start}, or -1 if it is not closed. A backslash
+     * escapes the next character, and a doubled quote is a quote.
+     */
+    private static int skipQuoted(String sql, int start, char quote) {
+        int i = start + 1;
+        while (i < sql.length()) {
+            char c = sql.charAt(i);
+            if (c == '\\') {
+                i += 2;
+            } else if (c == quote) {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == quote) {
+                    i += 2;
+                } else {
+                    return i + 1;
+                }
+            } else {
+                i++;
+            }
+        }
+        return -1;
     }
 
     /**

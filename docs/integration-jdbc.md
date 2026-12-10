@@ -885,6 +885,8 @@ public void safeAsyncInsert(Connection conn) throws SQLException {
 Most operations retried by the JDBC driver are **network-level failures** — for example, timeouts, connection drops, and intermediate transport errors.  
 The underlying Java Client (`client-v2`) already implements robust automatic retry logic for such network and transient issues, so in almost all cases **explicit retry logic in application code is unnecessary**.
 
+Exception: after a lost response (`NoHttpResponse`, or `SocketTimeout` when it is in `client_retry_on_failures`), the server can have run the statement already. The driver sends a statement again after such a failure only when it is a read (`SELECT`, `WITH ... SELECT`, `SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`). For an `INSERT`, `ALTER`, `CREATE` or another write, also in `executeBatch`, you get the `SQLException`: check the result on the server before you run the statement again.
+
 Some server-side errors, however, may also be transient and suitable for retry, depending on the use case:
 
 - **Execution timeout errors**: If a query fails due to a timeout (e.g., server-side `max_execution_time` or too aggressive timeout settings), the operation may be retried with adjusted settings or after a backoff delay.
@@ -892,7 +894,7 @@ Some server-side errors, however, may also be transient and suitable for retry, 
 - **Server overloads or resource spikes**: Very occasionally, a server might return a retryable error indicating temporary overload; review the exception chain for details.
 
 > **Best Practice:**  
-> - Trust the client's network retry strategy for network or I/O failures.
+> - Trust the client's network retry strategy for network or I/O failures of reads. For a write that fails with a lost response, check what the server stored before you run it again.
 > - For retrying queries after **server-side errors**, examine the exception code and context to determine whether a retry makes sense — especially for timeouts, schema mismatches, or temporary overloads.
 > - Avoid blanket retries of all `SQLException`s, since some are non-retriable (invalid SQL, authentication failure, etc.), and indiscriminate retrying can produce duplicate writes if idempotency is not ensured.
 

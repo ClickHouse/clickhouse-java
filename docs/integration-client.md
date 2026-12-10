@@ -699,6 +699,8 @@ The `Client` has built-in support for retrying requests that fail due to *transi
 
 **Stale Connection:** when connection in the pool is not used for a long time server can close it and next request that uses such a connection will fail. Usually it is `NoHttpResponse` error. Use `ClientFaultCause.NoHttpResponse` to retry on such errors. Usually TCP keepalive doesn't solve the problem because TCP will not check connection in hours and OS configuration would be needed to change this time period.
 
+**Statements that are not reads are not sent again after a lost response.** A `NoHttpResponse` or `SocketTimeout` failure does not tell the client whether the server ran the request. So `query`, `queryStream` and `execute` send a statement again after such a failure only when the client recognizes it as one read statement (`SELECT`, `WITH ... SELECT`, `SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`, with no `PARALLEL WITH`). For other statements, for example `INSERT ... VALUES`, `INSERT ... SELECT`, `ALTER` or `CREATE`, the caller gets the failure: check the result on the server before you run the statement again. `queryStream` reads the statement from its `queryDescription` (give the SQL template). The insert methods send their data again; see [the insert retry caveat](#errors--how-to-handle-them-1).
+
 **Configuring Retries:**
 
 | Property                  | Builder Method                         | Purpose                                                    |

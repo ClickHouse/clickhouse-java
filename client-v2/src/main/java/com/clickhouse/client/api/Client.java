@@ -971,6 +971,9 @@ public class Client implements AutoCloseable {
          * Sets list of causes that should be retried on.
          * Default {@code [NoHttpResponse, ConnectTimeout, ConnectionRequestTimeout, ServerRetryable]}
          * Use {@link ClientFaultCause#None} to disable retries.
+         * After {@code NoHttpResponse} or {@code SocketTimeout}, the server can have run the request already, so
+         * {@code query} and {@code execute} send a statement again only when the client recognizes it as a read
+         * statement. The insert methods send their data again.
          *
          * @param causes - list of causes
          * @return
@@ -1997,6 +2000,10 @@ public class Client implements AutoCloseable {
      * SQL query.</li>
      * <li>If specified in both, the format that wins depends on the server version: a server before v26.8 uses the
      * format from the {@code sqlQuery}, a server since v26.8 uses the format from the {@code settings}.</li>
+     * <li>After a fault in which no response came ({@code NoHttpResponse}, {@code SocketTimeout}), the server can
+     * have run the statement already. The client sends it again only when it recognizes it as a read statement
+     * ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS}, {@code EXPLAIN}). The
+     * caller gets the fault for other statements, for example {@code INSERT}, {@code ALTER} or {@code CREATE}.</li>
      * </ul>
      *
      * @param sqlQuery - complete SQL query.
@@ -2024,13 +2031,16 @@ public class Client implements AutoCloseable {
 
         return queryInternal(sqlQuery, requestSettings,
                 endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
-                null);
+                null, ClientUtils.isReadStatement(sqlQuery));
     }
 
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
      * Use this when the SQL request body is large (for example a batched {@code INSERT ... VALUES} statement) to avoid
-     * building the full SQL text as one {@link String} in memory.
+     * building the full SQL text as one {@link String} in memory. The client does not see the statement, so it does
+     * not send the request again after a fault in which no response came ({@code NoHttpResponse},
+     * {@code SocketTimeout}): the server can have run it already. To allow it for a read statement, use
+     * {@link #queryStream(String, DataStreamWriter, QuerySettings)} with the SQL template as the description.
      *
      * @param sqlWriter writer that emits the UTF-8 SQL request body
      * @param settings  query operation settings (optional)
@@ -2042,8 +2052,13 @@ public class Client implements AutoCloseable {
 
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
+     * After a fault in which no response came ({@code NoHttpResponse}, {@code SocketTimeout}), the server can have run
+     * the statement already. The client sends the request again only when it recognizes {@code queryDescription} as a
+     * read statement ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS},
+     * {@code EXPLAIN}).
      *
-     * @param queryDescription optional short SQL template or description for diagnostics and spans
+     * @param queryDescription optional short SQL template or description for diagnostics and spans. The SQL template
+     *                         also lets the client send a read statement again after such a fault.
      * @param sqlWriter        writer that emits the UTF-8 SQL request body
      * @param settings         query operation settings (optional)
      * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
@@ -2060,13 +2075,14 @@ public class Client implements AutoCloseable {
                     sqlWriter.onOutput(out);
                     out.close();
                 }),
-                sqlWriter);
+                sqlWriter, ClientUtils.isReadStatement(queryDescription));
     }
 
     private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
                                                            QuerySettings requestSettings,
                                                            Function<Endpoint, TransportRequest> requestFactory,
-                                                           DataStreamWriter retryCallback) {
+                                                           DataStreamWriter retryCallback,
+                                                           boolean readStatement) {
         applyFormatSpecificSettings(requestSettings);
         ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
         // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
@@ -2113,7 +2129,8 @@ public class Client implements AutoCloseable {
                             ClientUtils.quietClose(transportResp, LOG);
                             String msg = requestExMsg("Query", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
                             lastException = httpClientHelper.wrapException(msg, e, requestSettings.getQueryId());
-                            if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(requestSettings.getQueryId())) {
+                            if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings(), readStatement)
+                                    && requestIsNotCancelled(requestSettings.getQueryId())) {
                                 if (i < maxAttempts) {
                                     metricsRecorder.recordQueryRetry(requestSettings, lastException);
                                     selectedEndpoint = nodeSelector.getNextAliveNode(selectedEndpoint);

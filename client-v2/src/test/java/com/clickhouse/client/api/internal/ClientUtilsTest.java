@@ -144,6 +144,52 @@ public class ClientUtilsTest {
         Assert.assertNull(ClientUtils.findCause(first, ServerException.class, 10));
     }
 
+    @Test(groups = {"unit"}, dataProvider = "isReadStatement")
+    public void testIsReadStatement(String sql, boolean expected) {
+        Assert.assertEquals(ClientUtils.isReadStatement(sql), expected, sql);
+    }
+
+    @DataProvider(name = "isReadStatement")
+    public static Object[][] isReadStatementData() {
+        return new Object[][]{
+                {"SELECT 1", true},
+                {"select count() FROM t WHERE query LIKE '%INSERT%'", true},
+                {"  \n(SELECT 1) UNION ALL (SELECT 2);  ", true},
+                {"WITH x AS (SELECT 1) SELECT * FROM x", true},
+                {"SHOW TABLES", true},
+                {"DESCRIBE TABLE t", true},
+                {"desc t", true},
+                {"EXISTS TABLE t", true},
+                {"EXPLAIN SELECT 1", true},
+                {"-- INSERT INTO t\nSELECT 1", true},
+                {"# note\nSELECT 1", true},
+                {"/* a /* nested */ INSERT */ SELECT 1", true},
+                {"SELECT 'it''s', 'a\\'b', \"INSERT\", `PARALLEL WITH` FROM t", true},
+                {"SELECT 1 /* PARALLEL */ WITH TOTALS", true},
+                {"SELECT {p:String}", true},
+                {"SELECT insert_quorum FROM t", true},
+                {"INSERT INTO t VALUES (1)", false},
+                {"ALTER TABLE t UPDATE v = v + 1 WHERE 1", false},
+                {"CREATE TABLE t (id Int32) ENGINE = Memory", false},
+                {"OPTIMIZE TABLE t", false},
+                {"SET max_threads = 1", false},
+                {"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", false},
+                {"EXPLAIN SYNTAX INSERT INTO t VALUES (1)", false},
+                {"SELECT 1 PARALLEL WITH CREATE TABLE t2 (id Int32) ENGINE = Memory", false},
+                {"SELECT 1 PARALLEL/* c */WITH SELECT 2", false},
+                {"SELECT 1; INSERT INTO t VALUES (1)", false},
+                {"WITH $$ ' $$ AS x INSERT INTO t SELECT x", false},
+                {"SELECT 'unclosed", false},
+                {"SELECT 1 /* unclosed", false},
+                {"SELECT #1", false},
+                {"/* SELECT */ INSERT INTO t VALUES (1)", false},
+                {"'SELECT'", false},
+                {"", false},
+                {"  -- only a comment", false},
+                {null, false},
+        };
+    }
+
     @Test(groups = {"unit"})
     public void testFindCauseInvalidArguments() {
         Throwable throwable = new RuntimeException();
