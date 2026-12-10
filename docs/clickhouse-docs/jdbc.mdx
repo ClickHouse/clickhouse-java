@@ -179,13 +179,15 @@ Recommendations:
 
 The property `clickhouse_setting_session_id` (in the connection properties or in the JDBC URL) sets a ClickHouse session for the connection. The server runs only one query at a time in a session.
 
-After a socket timeout (the property `socket_timeout`, or `Connection#setNetworkTimeout`), the server continues the query. A query that sends no data before it ends, for example an aggregation, runs to its end. Until then, each statement with the same session ID fails with a `SQLException` with the error code `373` (`SESSION_IS_LOCKED`), also in a new connection. After a timeout of `Connection#setNetworkTimeout`, the driver closes the connection.
+After a socket timeout (the property `socket_timeout`, or `Connection#setNetworkTimeout`), the server continues the query. A query that sends no data before it ends, for example an aggregation, runs to its end. Until then, each statement with the same session ID fails with a `SQLException` with the error code `373` (`SESSION_IS_LOCKED`), also in a new connection.
 
 To stop a long query of a session, use these methods. By default, they stop the query on the server:
 - `Statement#setQueryTimeout` sets the server setting `max_execution_time`: the server stops the query at the limit, and the session is free. With `async=true`, the driver applies the query timeout only on the client, and the session stays locked as after a socket timeout.
 - `Statement#cancel()` sends `KILL QUERY` for the query of the statement in a request without the session. When the query stops, the session is free.
 
-Keep the socket timeout longer than the query timeout. After a timeout of the property `socket_timeout`, `Statement#cancel()` of the same statement frees the session. After a timeout of `Connection#setNetworkTimeout`, the driver closes the connection. Then, to free the session, send `KILL QUERY` for the query ID (`StatementImpl#getLastQueryId()`) from a connection without the session.
+Keep the socket timeout longer than the query timeout. To free the session after a socket timeout:
+- If the connection is open, call `Statement#cancel()` of the same statement.
+- If `Connection#setNetworkTimeout` was called on the connection, the driver closes the connection after a socket timeout, also when the property `socket_timeout` set the timeout. Then send `KILL QUERY ... SYNC` for the query ID (`StatementImpl#getLastQueryId()`) from a connection without the session.
 
 ### Client Identification {#client-identification}
 
