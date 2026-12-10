@@ -103,15 +103,16 @@ public final class ClientUtils {
     }
 
     /**
-     * Tells whether a SQL text is one statement that the client recognizes as a read. Such a statement is safe to
-     * send again after a fault in which the server can have run it already.
+     * Tells whether a SQL text is one statement that the client recognizes as a read. The client sends such a
+     * statement again after a fault in which the server can have run it already.
      * <p>
      * A read starts with {@code SELECT}, {@code WITH}, {@code SHOW}, {@code DESCRIBE}, {@code DESC}, {@code EXISTS}
      * or {@code EXPLAIN}, after comments and opening parentheses. It has no {@code INSERT}, which can follow a
      * {@code WITH} clause, no {@code PARALLEL WITH}, which runs the statements that it combines, and no second
      * statement. Words in string literals, quoted identifiers and comments are not checked. Text that this method
-     * cannot read with certainty (an unclosed quote or comment, a heredoc, or a {@code #} that does not start a
-     * comment) is not a read.
+     * cannot read with certainty (an unclosed quote or comment, a heredoc, a {@code #} that does not start a
+     * comment, or a non-ASCII character outside quotes and comments, which the server can read as a space or a
+     * quote) is not a read.
      *
      * @param sql - SQL text, can be {@code null}
      * @return {@code true} if {@code sql} is one read statement, {@code false} otherwise or if {@code sql} is
@@ -129,9 +130,10 @@ public final class ClientUtils {
         while (i < length) {
             char c = sql.charAt(i);
             char next = i + 1 < length ? sql.charAt(i + 1) : 0;
-            if (Character.isWhitespace(c)) {
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B') {
                 i++;
-            } else if ((c == '-' && next == '-') || (c == '#' && (next == ' ' || next == '!'))) {
+            } else if ((c == '-' && next == '-') || (c == '/' && next == '/')
+                    || (c == '#' && (next == ' ' || next == '!'))) {
                 i = skipLineComment(sql, i + 2);
             } else if (c == '/' && next == '*') {
                 i = skipBlockComment(sql, i);
@@ -143,6 +145,8 @@ public final class ClientUtils {
             } else if (c == ';') {
                 statementEnded = true;
                 i++;
+            } else if (c >= 0x80) {
+                return false;
             } else if (isWordPart(c)) {
                 int start = i;
                 while (i < length && isWordPart(sql.charAt(i))) {
@@ -178,7 +182,7 @@ public final class ClientUtils {
     }
 
     private static boolean isWordPart(char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80;
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
     }
 
     private static boolean isWord(String sql, int start, int length, String word) {

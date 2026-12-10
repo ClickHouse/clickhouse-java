@@ -3,12 +3,15 @@ package com.clickhouse.client;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.ClientFaultCause;
+import com.clickhouse.client.api.ConnectionInitiationException;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.data.ClickHouseFormat;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.github.tomakehurst.wiremock.http.Fault;
+import org.apache.hc.core5.http.NoHttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testng.Assert;
@@ -222,6 +225,56 @@ public class ClientFailoverTest extends BaseIntegrationTest {
                 .setPassword(ClickHouseServerForTest.getPassword())
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .build();
+    }
+
+    /**
+     * The primary endpoint closes every connection with no response. A write statement is not sent to the backup
+     * node, because the primary can have run it, but the primary is quarantined, so the next statement goes to the
+     * backup node.
+     */
+    @Test(groups = {"integration"})
+    public void testWriteAfterNoResponseQuarantinesEndpointWithoutFailover() throws Exception {
+        if (isCloud()) {
+            return; // mocked server
+        }
+
+        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
+        WireMockServer mockServer = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        mockServer.start();
+        mockServer.stubFor(WireMock.post(WireMock.anyUrl())
+                .willReturn(WireMock.aResponse().withFault(Fault.EMPTY_RESPONSE)));
+        try (Client adminClient = new Client.Builder()
+                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), false)
+                .setUsername("default")
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
+                .build();
+             Client client = new Client.Builder()
+                .addEndpoint("http://localhost:" + mockServer.port())
+                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), false)
+                .setUsername("default")
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
+                .build()) {
+            adminClient.execute("DROP TABLE IF EXISTS failover_no_response_test").get(10, TimeUnit.SECONDS).close();
+            adminClient.execute("CREATE TABLE failover_no_response_test (val UInt32) ORDER BY ()")
+                    .get(10, TimeUnit.SECONDS).close();
+            waitForTableOnAllReplicas(adminClient, "failover_no_response_test");
+
+            ConnectionInitiationException e = Assert.expectThrows(ConnectionInitiationException.class,
+                    () -> client.execute("INSERT INTO failover_no_response_test VALUES (1)")
+                            .get(10, TimeUnit.SECONDS).close());
+            Assert.assertTrue(e.getCause() instanceof NoHttpResponseException, String.valueOf(e.getCause()));
+            client.execute("INSERT INTO failover_no_response_test VALUES (2)").get(10, TimeUnit.SECONDS).close();
+
+            List<GenericRecord> rows = adminClient.queryAll("SELECT val FROM failover_no_response_test");
+            Assert.assertEquals(rows.size(), 1);
+            Assert.assertEquals(rows.get(0).getInteger("val"), Integer.valueOf(2));
+            mockServer.verify(1, WireMock.postRequestedFor(WireMock.anyUrl()));
+            adminClient.execute("DROP TABLE IF EXISTS failover_no_response_test").get(10, TimeUnit.SECONDS).close();
+        } finally {
+            mockServer.stop();
+        }
     }
 
     @Test(groups = {"integration"})

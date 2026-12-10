@@ -2031,7 +2031,7 @@ public class Client implements AutoCloseable {
 
         return queryInternal(sqlQuery, requestSettings,
                 endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
-                null, ClientUtils.isReadStatement(sqlQuery));
+                null);
     }
 
     /**
@@ -2057,8 +2057,10 @@ public class Client implements AutoCloseable {
      * read statement ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS},
      * {@code EXPLAIN}).
      *
-     * @param queryDescription optional short SQL template or description for diagnostics and spans. The SQL template
-     *                         also lets the client send a read statement again after such a fault.
+     * @param queryDescription optional short SQL template or description for diagnostics and spans. The client reads
+     *                         the kind of statement from it, so give the SQL template, not a label: a label that
+     *                         starts with a read keyword (for example "Select rows to copy") would let the client
+     *                         send any statement again.
      * @param sqlWriter        writer that emits the UTF-8 SQL request body
      * @param settings         query operation settings (optional)
      * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
@@ -2075,14 +2077,17 @@ public class Client implements AutoCloseable {
                     sqlWriter.onOutput(out);
                     out.close();
                 }),
-                sqlWriter, ClientUtils.isReadStatement(queryDescription));
+                sqlWriter);
     }
 
-    private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
+    /**
+     * @param statement the SQL of {@code query} or the description of {@code queryStream}: the span reports it, and
+     *                  the client sends the request again after a lost response only if it is a read statement
+     */
+    private CompletableFuture<QueryResponse> queryInternal(String statement,
                                                            QuerySettings requestSettings,
                                                            Function<Endpoint, TransportRequest> requestFactory,
-                                                           DataStreamWriter retryCallback,
-                                                           boolean readStatement) {
+                                                           DataStreamWriter retryCallback) {
         applyFormatSpecificSettings(requestSettings);
         ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
         // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
@@ -2098,7 +2103,7 @@ public class Client implements AutoCloseable {
         final int maxAttempts = Math.max(maxRetries, endpoints.size() - 1);
         // Started on the calling thread so that the span joins the caller's ambient trace even when
         // the operation itself runs on the shared operation executor.
-        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, sqlForSpan, endpoints.get(0)));
+        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, statement, endpoints.get(0)));
         Supplier<QueryResponse> responseSupplier = () -> {
                 long startTime = System.nanoTime();
                 // Selecting some node
@@ -2129,8 +2134,15 @@ public class Client implements AutoCloseable {
                             ClientUtils.quietClose(transportResp, LOG);
                             String msg = requestExMsg("Query", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
                             lastException = httpClientHelper.wrapException(msg, e, requestSettings.getQueryId());
-                            if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings(), readStatement)
+                            if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings())
                                     && requestIsNotCancelled(requestSettings.getQueryId())) {
+                                if (!httpClientHelper.shouldRetry(e, requestSettings.getAllSettings(),
+                                        ClientUtils.isReadStatement(statement))) {
+                                    // The server can have run the statement: it is not sent again, but the
+                                    // endpoint is quarantined as for a retry.
+                                    nodeSelector.getNextAliveNode(selectedEndpoint);
+                                    throw lastException;
+                                }
                                 if (i < maxAttempts) {
                                     metricsRecorder.recordQueryRetry(requestSettings, lastException);
                                     selectedEndpoint = nodeSelector.getNextAliveNode(selectedEndpoint);
