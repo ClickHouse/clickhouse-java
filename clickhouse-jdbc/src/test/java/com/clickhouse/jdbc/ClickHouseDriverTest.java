@@ -67,12 +67,11 @@ public class ClickHouseDriverTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = "integration", dataProvider = "testGsonJsonParserFactoryWithShadedJarDP")
-    public void testGsonJsonParserFactoryWithShadedJar(String directory, String suffix) throws Exception {
-        if (isCloud()) {
-            return;
-        }
-
-        File jar = findShadedJar(directory, suffix);
+    public void testGsonJsonParserFactoryWithShadedJar(String jarProperty) throws Exception {
+        String jarPath = System.getProperty(jarProperty);
+        Assert.assertNotNull(jarPath, "System property " + jarProperty + " is not set: run the test with mvn verify");
+        File jar = new File(jarPath);
+        Assert.assertTrue(jar.isFile(), "No shaded jar " + jar.getAbsolutePath() + ": run the package phase first");
         try (JarFile jarFile = new JarFile(jar)) {
             List<String> entries = Collections.list(jarFile.entries()).stream()
                     .map(JarEntry::getName).collect(Collectors.toList());
@@ -96,7 +95,9 @@ public class ClickHouseDriverTest extends JdbcIntegrationTest {
             properties.setProperty("password", ClickHouseServerForTest.getPassword());
             properties.setProperty(ClientConfigProperties.INPUT_OUTPUT_FORMAT.getKey(), "JSONEachRow");
             properties.setProperty(DriverProperties.JSON_PARSER_FACTORY.getKey(), factoryName);
-            try (Connection conn = driver.connect("jdbc:clickhouse://" + getServerAddress(ClickHouseProtocol.HTTP), properties);
+            String url = "jdbc:ch:" + (isCloud() ? "" : "http://")
+                    + ClickHouseServerForTest.getClickHouseAddress(ClickHouseProtocol.HTTP, false);
+            try (Connection conn = driver.connect(url, properties);
                  Statement stmt = conn.createStatement();
                  ResultSet rs = stmt.executeQuery("SELECT 1 AS num, 'test' AS str")) {
                 Assert.assertTrue(rs.next());
@@ -113,17 +114,9 @@ public class ClickHouseDriverTest extends JdbcIntegrationTest {
     @DataProvider
     public static Object[][] testGsonJsonParserFactoryWithShadedJarDP() {
         return new Object[][] {
-                {"target", "-all.jar"},
-                {"target/bundle", "-all-dependencies.jar"},
+                {"clickhouse.jdbc.allJar"},
+                {"clickhouse.jdbc.allDependenciesJar"},
         };
-    }
-
-    private static File findShadedJar(String directory, String suffix) {
-        File dir = new File(System.getProperty("basedir", "."), directory);
-        File[] jars = dir.listFiles((d, name) -> name.startsWith("clickhouse-jdbc-") && name.endsWith(suffix));
-        Assert.assertNotNull(jars, "No directory " + dir.getAbsolutePath() + ": run the package phase first");
-        Assert.assertEquals(jars.length, 1, "Shaded jars *" + suffix + " in " + dir.getAbsolutePath());
-        return jars[0];
     }
 
     private static URL codeSource(Class<?> clazz) {

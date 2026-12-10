@@ -305,6 +305,13 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- shaded jars of this build, made in the package phase -->
+                        <clickhouse.jdbc.allJar>${project.build.directory}/${project.artifactId}-${project.version}-all.jar</clickhouse.jdbc.allJar>
+                        <clickhouse.jdbc.allDependenciesJar>${project.build.directory}/bundle/${project.artifactId}-${project.version}-all-dependencies.jar</clickhouse.jdbc.allDependenciesJar>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
