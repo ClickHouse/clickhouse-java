@@ -3,6 +3,9 @@
 #
 # Usage: scripts/build.sh [<extra Maven arguments for the shim build>...]
 #
+# The extra arguments are Maven options, or goals and phases that run after
+# `package` (for example `install` or `jar:test-jar`).
+#
 # 1. Installs the modules that the shim uses (clickhouse-jdbc and the modules
 #    that it needs: jdbc-v2, client-v2, clickhouse-data, ...) from the current
 #    source into the local Maven repository, without their tests. Set
@@ -34,7 +37,8 @@ if [[ "${SKIP_CLIENT_INSTALL:-0}" != "1" ]]; then
   (cd "${REPO_DIR}" && mvn "${mvn_args[@]}" -DskipTests -Dmaven.javadoc.skip=true -pl clickhouse-jdbc -am install)
 fi
 echo "Building the shim against clickhouse-java ${revision}" >&2
-# clean, before the extra goals: an incremental build does not compile the shim
-# again against the new modules, and when the shim classes did not change, the
-# shade step gets the fat jar of the last build with its old module classes.
-mvn "${mvn_args[@]}" -f "${RUNNER_DIR}/pom.xml" -Dclickhouse-java.version="${revision}" clean "$@" package
+# clean first: an incremental build does not compile the shim again against the
+# new modules, and when the shim classes did not change, the shade step gets the
+# fat jar of the last build with its old module classes. The extra goals come
+# after package, so that they get the classes and the jar of this build.
+mvn "${mvn_args[@]}" -f "${RUNNER_DIR}/pom.xml" -Dclickhouse-java.version="${revision}" clean package "$@"
