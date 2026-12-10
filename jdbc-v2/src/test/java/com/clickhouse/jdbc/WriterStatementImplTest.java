@@ -3,6 +3,7 @@ package com.clickhouse.jdbc;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
+import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.SqlParserFacade;
 import org.testng.Assert;
@@ -1698,6 +1699,19 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 (s, i) -> s.setObject(i, s.getConnection().createArrayOf(elementType, elements), JDBCType.ARRAY),
                 (s, i) -> s.setArray(i, s.getConnection().createArrayOf(elementType, elements)));
         assertWriterStoresRows(type, new Properties(), binders, expected);
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterStoresTextOfSqlArrayForStringColumn() throws Exception {
+        java.sql.Array array = new com.clickhouse.jdbc.types.Array(ClickHouseColumn.of("v", "Int32"),
+                new Integer[] {1, 2}) {
+            @Override
+            public String toString() {
+                return "[1,2]";
+            }
+        };
+        assertWriterStoresRows("String", new Properties(),
+                Arrays.asList((s, i) -> s.setObject(i, array), (s, i) -> s.setObject(i, array, Types.VARCHAR)), "[1,2]");
     }
 
     /**

@@ -634,16 +634,19 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         writer.setValue(parameterIndex, column == null ? value : timeTicks(column, value));
     }
 
+    private boolean hasColumn(int parameterIndex) {
+        return parameterIndex >= 1 && parameterIndex <= tableSchema.getColumns().size();
+    }
+
     /**
      * @return the column of the parameter (inside {@code SimpleAggregateFunction}) when its type is {@code Time} or
      *         {@code Time64}, or {@code null}
      */
     private ClickHouseColumn timeColumn(int parameterIndex) {
-        List<ClickHouseColumn> columns = tableSchema.getColumns();
-        if (parameterIndex < 1 || parameterIndex > columns.size()) {
+        if (!hasColumn(parameterIndex)) {
             return null;
         }
-        ClickHouseColumn column = columns.get(parameterIndex - 1);
+        ClickHouseColumn column = tableSchema.getColumns().get(parameterIndex - 1);
         while (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
             column = column.getNestedColumns().get(0);
         }
@@ -720,7 +723,8 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
-        if (x instanceof Array) {
+        // a String column stores the text of a java.sql.Array, as before
+        if (x instanceof Array && !(hasColumn(parameterIndex) && isStringColumn(parameterIndex))) {
             setArray(parameterIndex, (Array) x);
             return;
         }
