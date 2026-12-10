@@ -16,12 +16,22 @@ public class ClickHouseEnum implements Serializable {
             return EMPTY;
         }
 
-        Enum<?>[] constants = clazz.getEnumConstants();
+        // a constant with a class body is an instance of an anonymous subclass of the enum,
+        // and getEnumConstants() returns null for that subclass
+        Class<?> enumClass = clazz;
+        while (!enumClass.isEnum() && enumClass.getSuperclass() != null) {
+            enumClass = enumClass.getSuperclass();
+        }
+
+        Enum<?>[] constants = (Enum<?>[]) enumClass.getEnumConstants();
+        if (constants == null) {
+            return EMPTY;
+        }
         int size = constants.length;
         String[] names = new String[size];
         int[] values = new int[size];
         int i = 0;
-        for (Enum<?> e : clazz.getEnumConstants()) {
+        for (Enum<?> e : constants) {
             names[i] = e.name();
             values[i] = e.ordinal();
             i++;
