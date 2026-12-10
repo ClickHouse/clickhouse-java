@@ -115,7 +115,8 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             this.tableSchema = new TableSchema(tableSchema.getTableName(), tableSchema.getQuery(),
                     tableSchema.getDatabaseName(), insertColumns);
         } else {
-            this.tableSchema = tableSchema;
+            this.tableSchema = new TableSchema(tableSchema.getTableName(), tableSchema.getQuery(),
+                    tableSchema.getDatabaseName(), tableSchema.getInsertableColumns());
         }
         try {
             resetWriter();

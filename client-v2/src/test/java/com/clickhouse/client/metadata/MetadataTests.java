@@ -21,6 +21,8 @@ import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -64,6 +66,27 @@ public class MetadataTests extends BaseIntegrationTest {
             Assert.assertEquals(tableSchema.getColumnByName("rowId").getDataType(), ClickHouseDataType.Int32);
         } finally {
             client.execute("DROP DATABASE IF EXISTS " + db + onCluster()).get().close();
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testGetInsertableColumns() throws Exception {
+        String table = "test_get_insertable_columns";
+        try {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
+            client.execute("CREATE TABLE " + table + onCluster() + " (id Int32, m Int64 MATERIALIZED id * 2,"
+                    + " a Int64 ALIAS id * 3, e Int64 EPHEMERAL id * 4, d Int32 DEFAULT 7, tail String) ORDER BY ()")
+                    .get().close();
+            TableSchema schema = client.getTableSchema(table);
+
+            List<String> insertable = new ArrayList<>();
+            for (ClickHouseColumn column : schema.getInsertableColumns()) {
+                insertable.add(column.getColumnName());
+            }
+            Assert.assertEquals(insertable, Arrays.asList("id", "d", "tail"));
+            Assert.assertEquals(schema.getColumns().size(), 6);
+        } finally {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
         }
     }
 
