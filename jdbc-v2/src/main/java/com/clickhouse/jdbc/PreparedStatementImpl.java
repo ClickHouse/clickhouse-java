@@ -1147,7 +1147,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
 
     /**
      * Checks the index of a stream parameter before the stream is read, so that a wrong index leaves the stream
-     * unread. This class does nothing here; a subclass that checks the index when the value is set overrides it.
+     * unread. This class does nothing here; {@link StreamingPreparedStatementImpl} overrides it with its index check.
      */
     void checkStreamParameterIndex(int parameterIndex) throws SQLException {
     }
