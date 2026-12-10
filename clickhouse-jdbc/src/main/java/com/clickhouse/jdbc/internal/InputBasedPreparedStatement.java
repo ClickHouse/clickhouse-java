@@ -2,6 +2,7 @@ package com.clickhouse.jdbc.internal;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.Date;
@@ -56,7 +57,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
 
     private int counter;
     private ClickHousePipedOutputStream stream;
-    private ByteArrayOutputStream rowBytes;
+    private RowBuffer rowBytes;
     private ClickHouseOutputStream rowOutput;
 
     protected InputBasedPreparedStatement(ClickHouseConnectionImpl connection, ClickHouseRequest<?> request,
@@ -381,18 +382,20 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 }
             }
         }
-        // the actual write to the processor
         if (bufferRows) {
             writeBufferedRow(processor);
-        } else {
-            for (int i = 0, len = values.length; i < len; i++) {
-                ClickHouseValue val = values[i];
-                try {
-                    processor.write(val);
-                } catch (IOException e) {
-                    // should not happen
-                    throw SqlExceptionUtils.handle(e);
-                }
+            counter++;
+            clearParameters();
+            return;
+        }
+        // the actual write to the processor
+        for (int i = 0, len = values.length; i < len; i++) {
+            ClickHouseValue val = values[i];
+            try {
+                processor.write(val);
+            } catch (IOException e) {
+                // should not happen
+                throw SqlExceptionUtils.handle(e);
             }
         }
         counter++;
@@ -401,7 +404,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
 
     private ClickHouseOutputStream getRowOutput() {
         if (rowOutput == null) {
-            rowBytes = new ByteArrayOutputStream();
+            rowBytes = new RowBuffer(getConfig().getWriteBufferSize());
             rowOutput = ClickHouseOutputStream.of(rowBytes);
         }
         return rowOutput;
@@ -425,8 +428,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             }
             rowOutput.flush();
             copying = true;
-            rowBytes.writeTo(stream);
-            rowBytes.reset();
+            rowBytes.moveTo(stream);
             written = true;
         } catch (IOException | RuntimeException e) {
             if (i < values.length) {
@@ -436,6 +438,13 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             throw new SQLException("Failed to add the row to the batch, so the batch is cleared",
                     SQL_STATE_CLIENT_ERROR, e);
         } finally {
+            if (!written) {
+                // the processor can have read a value only once (for example an Enumeration in a Tuple), so the
+                // parameters that it read must be set again
+                for (int j = 0, last = Math.min(i, values.length - 1); j <= last; j++) {
+                    flags[j] = false;
+                }
+            }
             if (copying && !written) {
                 // part of the row can be in the stream already
                 clearBatch();
@@ -444,6 +453,24 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 rowOutput = null;
                 rowBytes = null;
                 resetDataProcessor();
+            }
+        }
+    }
+
+    private static final class RowBuffer extends ByteArrayOutputStream {
+        private final int maxRetained;
+
+        RowBuffer(int maxRetained) {
+            this.maxRetained = maxRetained;
+        }
+
+        // writes the row to the output and empties the buffer; a buffer that grew for a large row is not kept for
+        // the rest of the batch
+        void moveTo(OutputStream output) throws IOException {
+            output.write(buf, 0, count);
+            count = 0;
+            if (buf.length > maxRetained) {
+                buf = new byte[32];
             }
         }
     }
