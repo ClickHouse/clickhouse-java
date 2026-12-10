@@ -21,6 +21,8 @@ import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -64,6 +66,47 @@ public class MetadataTests extends BaseIntegrationTest {
             Assert.assertEquals(tableSchema.getColumnByName("rowId").getDataType(), ClickHouseDataType.Int32);
         } finally {
             client.execute("DROP DATABASE IF EXISTS " + db + onCluster()).get().close();
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testGetInsertableColumns() throws Exception {
+        String table = "test_get_insertable_columns";
+        try {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
+            client.execute("CREATE TABLE " + table + onCluster() + " (id Int32, m Int64 MATERIALIZED id * 2,"
+                    + " a Int64 ALIAS id * 3, e Int64 EPHEMERAL id * 4, d Int32 DEFAULT 7, tail String) ORDER BY ()")
+                    .get().close();
+            TableSchema schema = client.getTableSchema(table);
+
+            List<String> insertable = new ArrayList<>();
+            for (ClickHouseColumn column : schema.getInsertableColumns()) {
+                insertable.add(column.getColumnName());
+            }
+            Assert.assertEquals(insertable, Arrays.asList("id", "d", "tail"));
+            Assert.assertEquals(schema.getColumns().size(), 6);
+        } finally {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testGetTableSchemaSkipsSubcolumnsAndVirtualColumns() throws Exception {
+        String table = "test_get_table_schema_subcolumns";
+        try (Client subcolumnsClient = newClient().serverSetting("describe_include_subcolumns", "1")
+                .serverSetting("describe_include_virtual_columns", "1").build()) {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
+            client.execute("CREATE TABLE " + table + onCluster() + " (id Int32, n Nullable(String),"
+                    + " t Tuple(a Int32, b String), nn Nested(a Int32, b String)) ORDER BY ()").get().close();
+            TableSchema schema = subcolumnsClient.getTableSchema(table);
+
+            List<String> names = new ArrayList<>();
+            for (ClickHouseColumn column : schema.getColumns()) {
+                names.add(column.getColumnName());
+            }
+            Assert.assertEquals(names, Arrays.asList("id", "n", "t", "nn.a", "nn.b"));
+        } finally {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
         }
     }
 

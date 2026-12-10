@@ -98,6 +98,8 @@ public abstract class SqlParserFacade {
             stmt.setTable(tableName);
             stmt.setInsertWithSelect(parsedStmt.containsKeyword("SELECT") && (parsedStmt.getStatementType() == StatementType.INSERT));
             stmt.setAssignValuesGroups(parsedStmt.getValueGroups());
+            stmt.setInsertColumnList(parsedStmt.getStatementType() == StatementType.INSERT
+                    && parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_START) != null);
 
             Integer startIndex = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_VALUES_START);
             Integer endIndexValue = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_VALUES_END);

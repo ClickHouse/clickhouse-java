@@ -462,7 +462,8 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
              * RowBinary can be used when
              * - INSERT INTO t (c1, c2) VALUES (?, ?)
              * - INSERT INTO t VALUES (?, ?, ?)
-             * - number of arguments matches schema or column list
+             * - with no column list, the number of arguments matches the columns that such an INSERT
+             *   takes (not MATERIALIZED, ALIAS or EPHEMERAL columns)
              * RowBinary cannot be used when
              * - INSERT INTO t VALUES (now(), ?, ?) !# there is a function in the values
              * - INSERT INTO t VALUES (1, ?, ? + 1) !# there is a literal or an expression in the values
@@ -476,7 +477,10 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
                     && !parsedStatement.isUseFunction()
                     && table != null && !ClickHouseSqlStatement.DEFAULT_TABLE.equals(table)) {
                 TableSchema tableSchema = client.getTableSchema(table, schema);
-                return new WriterStatementImpl(this, sql, tableSchema, parsedStatement);
+                if (parsedStatement.hasInsertColumnList()
+                        || parsedStatement.getArgCount() == tableSchema.getInsertableColumns().size()) {
+                    return new WriterStatementImpl(this, sql, tableSchema, parsedStatement);
+                }
             }
         }
         if (config.isFlagSet(DriverProperties.STREAMING_PREPARED_STATEMENT)) {

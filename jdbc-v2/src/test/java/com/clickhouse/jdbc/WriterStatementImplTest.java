@@ -110,7 +110,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         try (Connection connection = getJdbcConnection(properties);
-             PreparedStatement stmt = connection.prepareStatement("INSERT INTO system.numbers VALUES (?, ?)")) {
+             PreparedStatement stmt = connection.prepareStatement("INSERT INTO system.numbers VALUES (?)")) {
             Assert.assertTrue(stmt instanceof WriterStatementImpl);
 
             SQLException e = Assert.expectThrows(SQLException.class,
@@ -1372,6 +1372,211 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     Assert.assertEquals(rs.getInt("a"), 7);
                     Assert.assertEquals(rs.getInt("b"), 20);
                     Assert.assertEquals(rs.getObject("c"), 30);
+                    Assert.assertFalse(rs.next());
+                }
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "tablesWithComputedColumns")
+    Object[][] tablesWithComputedColumns() {
+        String[] computedColumns = {"x Int64 MATERIALIZED id * 2", "x Int64 ALIAS id * 2", "x Int64 EPHEMERAL id * 2"};
+        List<Object[]> rows = new ArrayList<>();
+        for (String computed : computedColumns) {
+            for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+                rows.add(new Object[]{parser.name(),
+                        "id Int32, " + computed + ", name String, note Nullable(String), d Int32 DEFAULT 7", 7});
+            }
+            rows.add(new Object[]{SqlParserFacade.SQLParser.JAVACC.name(),
+                    "id Int32, name String, note Nullable(String), d Int32 DEFAULT 7, " + computed, 7});
+            rows.add(new Object[]{SqlParserFacade.SQLParser.JAVACC.name(),
+                    "id Int32, " + computed + ", name String, note Nullable(String), d Nullable(Int32)", null});
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "tablesWithComputedColumns")
+    public void testInsertWithoutColumnListSkipsComputedColumns(String parser, String columns, Integer nullD)
+            throws SQLException {
+        String table = "bt_writer_computed_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (" + columns + ") ORDER BY ()");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 1);
+                    ps.setString(2, "hello");
+                    ps.setString(3, "n");
+                    ps.setInt(4, 5);
+                    ps.addBatch();
+                    ps.setInt(1, 2);
+                    ps.setString(2, "world");
+                    ps.setNull(3, Types.VARCHAR);
+                    ps.setNull(4, Types.INTEGER);
+                    ps.addBatch();
+                    Assert.assertEquals(ps.executeBatch(), new int[]{1, 1});
+                }
+
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, name, note, d FROM " + table + " ORDER BY id")) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), 1);
+                    Assert.assertEquals(rs.getString(2), "hello");
+                    Assert.assertEquals(rs.getString(3), "n");
+                    Assert.assertEquals(rs.getInt(4), 5);
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), 2);
+                    Assert.assertEquals(rs.getString(2), "world");
+                    Assert.assertNull(rs.getString(3));
+                    Assert.assertEquals(rs.getObject(4), nullD);
+                    Assert.assertFalse(rs.next());
+                }
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "placeholderCountMismatches")
+    Object[][] placeholderCountMismatches() {
+        Object[][] statements = {
+                {"INSERT INTO %s VALUES (?, ?, ?, ?, ?)", new Object[]{1, 99L, "x", "n", 5}},
+                {"INSERT INTO %s VALUES (?, ?, ?)", new Object[]{1, "x", "n"}},
+        };
+        List<Object[]> rows = new ArrayList<>();
+        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+            for (Object[] statement : statements) {
+                rows.add(new Object[]{parser.name(), statement[0], statement[1]});
+            }
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "placeholderCountMismatches")
+    public void testInsertWithWrongPlaceholderCountUsesSqlPath(String parser, String sqlTemplate, Object[] params)
+            throws SQLException {
+        String table = "bt_writer_count_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, x Int64 MATERIALIZED id * 2, name String,"
+                        + " note Nullable(String), d Int32 DEFAULT 7) ORDER BY ()");
+            }
+
+            try {
+                String sql = String.format(sqlTemplate, table);
+                try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                    Assert.assertFalse(ps instanceof WriterStatementImpl,
+                            "A placeholder count other than the insertable column count must use the SQL path: " + sql);
+                    for (int i = 0; i < params.length; i++) {
+                        ps.setObject(i + 1, params[i]);
+                    }
+                    Assert.assertThrows(SQLException.class, ps::executeUpdate);
+                }
+
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT count() FROM " + table)) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), 0);
+                }
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testInsertWithoutColumnListIgnoresDescribeSubcolumns() throws SQLException {
+        String table = "bt_writer_subcolumns_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        properties.setProperty(DriverProperties.serverSetting("describe_include_subcolumns"), "1");
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table
+                        + " (n Nullable(UInt8), m UInt8 MATERIALIZED ifNull(n, 0)) ORDER BY ()");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 41);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT n, m FROM " + table)) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), 41);
+                    Assert.assertEquals(rs.getInt(2), 41);
+                    Assert.assertFalse(rs.next());
+                }
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "sqlParserBackends")
+    Object[][] sqlParserBackends() {
+        List<Object[]> rows = new ArrayList<>();
+        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+            rows.add(new Object[]{parser.name()});
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "sqlParserBackends")
+    public void testInsertWithColumnListKeepsWriter(String parser) throws SQLException {
+        String table = "bt_writer_ephemeral_list_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table
+                        + " (id Int32, x Int32 EPHEMERAL 0, a Int32, b Int32) ORDER BY ()");
+            }
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO " + table + " (id, x, a, b) VALUES (?, ?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 1);
+                    ps.setInt(2, 5);
+                    ps.setInt(3, 10);
+                    ps.setInt(4, 20);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, a, b FROM " + table)) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), 1);
+                    Assert.assertEquals(rs.getInt(2), 10);
+                    Assert.assertEquals(rs.getInt(3), 20);
                     Assert.assertFalse(rs.next());
                 }
             } finally {

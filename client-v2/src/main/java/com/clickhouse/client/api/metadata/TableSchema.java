@@ -50,6 +50,23 @@ public class TableSchema {
         return columns;
     }
 
+    /**
+     * Returns the columns that an {@code INSERT} with no column list takes, in table order: the columns with no
+     * default expression and the {@code DEFAULT} columns. {@code MATERIALIZED}, {@code ALIAS} and {@code EPHEMERAL}
+     * columns are not in the list, because such an {@code INSERT} takes no value for them.
+     *
+     * @return unmodifiable list of columns
+     */
+    public List<ClickHouseColumn> getInsertableColumns() {
+        ImmutableList.Builder<ClickHouseColumn> insertable = ImmutableList.builder();
+        for (ClickHouseColumn column : columns) {
+            if (!column.hasDefault() || column.getDefaultValue() == ClickHouseColumn.DefaultValue.DEFAULT) {
+                insertable.add(column);
+            }
+        }
+        return insertable.build();
+    }
+
     public String getDatabaseName() {
         return databaseName;
     }

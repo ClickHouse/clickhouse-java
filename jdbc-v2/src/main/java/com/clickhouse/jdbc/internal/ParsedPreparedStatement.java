@@ -16,6 +16,8 @@ public final class ParsedPreparedStatement {
 
     private String[] insertColumns;
 
+    private boolean insertColumnList;
+
     private boolean useFunction;
 
     private boolean hasErrors;
@@ -72,6 +74,18 @@ public final class ParsedPreparedStatement {
 
     public void setInsertColumns(String[] insertColumns) {
         this.insertColumns = insertColumns;
+    }
+
+    /**
+     * Returns whether the INSERT has a column list, also when the parser does not give its columns
+     * ({@link #getInsertColumns()} returns {@code null}).
+     */
+    public boolean hasInsertColumnList() {
+        return insertColumnList || insertColumns != null;
+    }
+
+    public void setInsertColumnList(boolean insertColumnList) {
+        this.insertColumnList = insertColumnList;
     }
 
     public String getTable() {

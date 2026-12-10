@@ -653,8 +653,8 @@ public void readSpecialTypes(ResultSet rs) throws SQLException {
 ### PreparedStatement internals
 
 [`ConnectionImpl#prepareStatement`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/ConnectionImpl.java) selects how the `?` values are sent:
-- [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) sends the rows in RowBinary format. The driver uses it only when `beta.row_binary_for_simple_insert=true` and the statement is an `INSERT INTO <table> [(columns)] VALUES (?, ...)` with one `VALUES` list of only `?` values, into a table (not a table function).
-- [`PreparedStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/PreparedStatementImpl.java) puts the `?` values into the SQL text on the client side. The driver uses it for all other statements: `SELECT`, `INSERT ... SELECT`, a literal, a function or an expression in `VALUES`, more than one `VALUES` list.
+- [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) sends the rows in RowBinary format. The driver uses it only when `beta.row_binary_for_simple_insert=true` and the statement is an `INSERT INTO <table> [(columns)] VALUES (?, ...)` with one `VALUES` list of only `?` values, into a table (not a table function), and, with no column list, the number of `?` is the number of columns that an `INSERT` with no column list takes (not the `MATERIALIZED`, `ALIAS` and `EPHEMERAL` columns).
+- [`PreparedStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/PreparedStatementImpl.java) puts the `?` values into the SQL text on the client side. The driver uses it for all other statements: `SELECT`, `INSERT ... SELECT`, a literal, a function or an expression in `VALUES`, more than one `VALUES` list, no column list and a number of `?` that is not that number of columns.
 
 The same rule applies to `executeBatch()`.
 
