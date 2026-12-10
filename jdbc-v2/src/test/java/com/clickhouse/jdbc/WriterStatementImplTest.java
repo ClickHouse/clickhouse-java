@@ -1624,6 +1624,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
     @DataProvider(name = "timeOfDayValues")
     public static Object[][] timeOfDayValues() {
         Time time = Time.valueOf("13:14:15");
+        Time timeWithMillis = new Time(time.getTime() + 123);
         Time utcTimeWithMillis = new Time(47_655_123L);
         Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
         LocalTime nanos = LocalTime.of(13, 14, 15, 123_456_789);
@@ -1641,8 +1642,10 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"Time64(3)", (ValueBinder) (s, i) -> s.setTime(i, utcTimeWithMillis, utc), "13:14:15.123"},
                 {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, nanos, JDBCType.TIME), "13:14:15.123"},
                 {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, 47_655_123L), "13:14:15.123"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, timeWithMillis), "13:14:15.000"},
                 {"Nullable(Time64(6))", (ValueBinder) (s, i) -> s.setObject(i, time), "13:14:15.000000"},
                 {"Time64(9)", (ValueBinder) (s, i) -> s.setObject(i, nanos), "13:14:15.123456789"},
+                {"String", (ValueBinder) (s, i) -> s.setTime(i, time), "13:14:15"},
                 {"String", (ValueBinder) (s, i) -> s.setObject(i, Time.valueOf("13:14:00")), "13:14:00"},
         };
     }

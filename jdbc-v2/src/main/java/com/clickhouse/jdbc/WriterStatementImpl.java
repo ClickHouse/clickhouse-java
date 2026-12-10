@@ -727,8 +727,8 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         if (x instanceof Time || x instanceof LocalTime) {
             ClickHouseColumn column = timeColumn(parameterIndex);
             if (column != null) {
-                LocalTime value = x instanceof Time
-                        ? DataTypeUtils.toLocalTime((Time) x, defaultCalendar.getTimeZone()) : (LocalTime) x;
+                // the same conversion as the SQL path
+                LocalTime value = x instanceof Time ? ((Time) x).toLocalTime() : (LocalTime) x;
                 writer.setValue(parameterIndex, timeTicks(column, value));
                 return;
             }
