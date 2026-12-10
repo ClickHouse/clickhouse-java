@@ -108,8 +108,8 @@ public final class ClientUtils {
      * <p>
      * A read starts with {@code SELECT}, {@code WITH}, {@code SHOW}, {@code DESCRIBE}, {@code DESC}, {@code EXISTS}
      * or {@code EXPLAIN}, after comments and opening parentheses. It has no {@code INSERT INTO}, which can follow a
-     * {@code WITH} clause (except after {@code EXPLAIN AST} and {@code EXPLAIN SYNTAX}, which only parse the
-     * statement; other kinds of {@code EXPLAIN} build the pipeline of an insert), no {@code PARALLEL WITH}, which
+     * {@code WITH} clause (except after {@code EXPLAIN AST} and {@code EXPLAIN SYNTAX}, which do not build the pipeline
+     * of an insert; other kinds of {@code EXPLAIN} build it and can create its sinks), no {@code PARALLEL WITH}, which
      * runs the statements that it combines, and no second statement. Words in string literals, quoted identifiers
      * and comments are not checked. Text that this method
      * cannot read with certainty (an unclosed quote or comment, a heredoc, a {@code #} that does not start a
