@@ -90,6 +90,25 @@ public class MetadataTests extends BaseIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" })
+    public void testGetTableSchemaSkipsSubcolumns() throws Exception {
+        String table = "test_get_table_schema_subcolumns";
+        try (Client subcolumnsClient = newClient().serverSetting("describe_include_subcolumns", "1").build()) {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
+            client.execute("CREATE TABLE " + table + onCluster() + " (id Int32, n Nullable(String),"
+                    + " t Tuple(a Int32, b String)) ORDER BY ()").get().close();
+            TableSchema schema = subcolumnsClient.getTableSchema(table);
+
+            List<String> names = new ArrayList<>();
+            for (ClickHouseColumn column : schema.getColumns()) {
+                names.add(column.getColumnName());
+            }
+            Assert.assertEquals(names, Arrays.asList("id", "n", "t"));
+        } finally {
+            client.execute("DROP TABLE IF EXISTS " + table + onCluster()).get().close();
+        }
+    }
+
     private void prepareDataSet(String tableName) {
 
         try {

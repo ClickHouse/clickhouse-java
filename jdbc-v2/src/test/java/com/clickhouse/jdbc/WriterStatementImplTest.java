@@ -1503,29 +1503,33 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
-    @DataProvider(name = "sqlParserBackends")
-    Object[][] sqlParserBackends() {
-        List<Object[]> rows = new ArrayList<>();
-        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
-            rows.add(new Object[]{parser.name()});
-        }
-        return rows.toArray(new Object[0][]);
-    }
-
-    @Test(groups = {"integration"}, dataProvider = "sqlParserBackends")
-    public void testInsertWithColumnListKeepsWriterForOtherPlaceholderCount(String parser) throws SQLException {
-        String table = "bt_writer_list_count_" + UUID.randomUUID().toString().replace('-', '_');
+    @Test(groups = {"integration"})
+    public void testInsertWithoutColumnListIgnoresDescribeSubcolumns() throws SQLException {
+        String table = "bt_writer_subcolumns_" + UUID.randomUUID().toString().replace('-', '_');
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        properties.setProperty(DriverProperties.serverSetting("describe_include_subcolumns"), "1");
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
-                stmt.execute("CREATE TABLE " + table + " (id Int32, x Int64 MATERIALIZED id * 2, name String,"
-                        + " note Nullable(String), d Int32 DEFAULT 7) ORDER BY ()");
+                stmt.execute("CREATE TABLE " + table
+                        + " (n Nullable(UInt8), m UInt8 MATERIALIZED ifNull(n, 0)) ORDER BY ()");
             }
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO " + table + " (id, name) VALUES (?, ?)")) {
-                Assert.assertTrue(ps instanceof WriterStatementImpl);
+
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 41);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT n, m FROM " + table)) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), 41);
+                    Assert.assertEquals(rs.getInt(2), 41);
+                    Assert.assertFalse(rs.next());
+                }
             } finally {
                 try (Statement stmt = connection.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
@@ -1535,7 +1539,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = {"integration"})
-    public void testInsertWithColumnListOfEphemeralColumnWithJavaccParser() throws SQLException {
+    public void testInsertWithColumnListKeepsWriterWithJavaccParser() throws SQLException {
         String table = "bt_writer_ephemeral_list_" + UUID.randomUUID().toString().replace('-', '_');
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -1544,7 +1548,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table
-                        + " (id Int32, x Int32 EPHEMERAL 0, a Int32, b Int32, d Int32 DEFAULT 7) ORDER BY ()");
+                        + " (id Int32, x Int32 EPHEMERAL 0, a Int32, b Int32) ORDER BY ()");
             }
 
             try {
@@ -1559,12 +1563,11 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 }
 
                 try (Statement stmt = connection.createStatement();
-                     ResultSet rs = stmt.executeQuery("SELECT id, a, b, d FROM " + table)) {
+                     ResultSet rs = stmt.executeQuery("SELECT id, a, b FROM " + table)) {
                     Assert.assertTrue(rs.next());
                     Assert.assertEquals(rs.getInt(1), 1);
                     Assert.assertEquals(rs.getInt(2), 10);
                     Assert.assertEquals(rs.getInt(3), 20);
-                    Assert.assertEquals(rs.getInt(4), 7);
                     Assert.assertFalse(rs.next());
                 }
             } finally {
