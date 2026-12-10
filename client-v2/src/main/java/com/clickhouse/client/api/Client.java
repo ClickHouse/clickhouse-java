@@ -2194,11 +2194,20 @@ public class Client implements AutoCloseable {
 
     /**
      * Tells whether a request is one read statement. The server puts a {@code query} URL parameter (a server setting
-     * named {@code query}) before the body, so such a request is not a read.
+     * named {@code query}) before the body, so such a request is not a read. The server can read that parameter in any
+     * letter case, so the name is compared without case.
      */
     private static boolean isReadRequest(String statement, QuerySettings requestSettings) {
-        return ClientUtils.isReadStatement(statement)
-                && !requestSettings.getAllSettings().containsKey(ClientConfigProperties.serverSetting("query"));
+        if (!ClientUtils.isReadStatement(statement)) {
+            return false;
+        }
+        String prefix = ClientConfigProperties.SERVER_SETTING_PREFIX;
+        for (String key : requestSettings.getAllSettings().keySet()) {
+            if (key.startsWith(prefix) && key.substring(prefix.length()).equalsIgnoreCase("query")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

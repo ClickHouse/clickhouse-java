@@ -719,11 +719,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
             client.query(selectSql).get(30, TimeUnit.SECONDS).close();
             return null;
         };
-        ThrowingFunction<Client, Void> selectWithQueryParameter = (client) -> {
-            client.query(selectSql, new QuerySettings().serverSetting("query", "INSERT INTO t"))
-                    .get(30, TimeUnit.SECONDS).close();
-            return null;
-        };
         StringBuilder longSelect = new StringBuilder("SELECT 1 /*");
         while (longSelect.length() <= 64 * 1024) {
             longSelect.append(" padding");
@@ -746,10 +741,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         NoHttpResponseException.class},
                 {longSelectSql, queryStreamOp("SELECT ?", longSelectSql), noResponse, null,
                         NoHttpResponseException.class},
-                {selectSql, selectWithQueryParameter, noResponse, null, NoHttpResponseException.class},
+                {selectSql, querySettingOp(selectSql, "query", "INSERT INTO t"), noResponse, null, NoHttpResponseException.class},
+                {selectSql, querySettingOp(selectSql, "Query", "INSERT INTO t"), noResponse, null, NoHttpResponseException.class},
+                {selectSql, querySettingOp(selectSql, "QUERY", "INSERT INTO t"), noResponse, null, NoHttpResponseException.class},
                 {insertSql, executeInsert, timeout, ClientFaultCause.SocketTimeout, SocketTimeoutException.class},
                 {selectSql, querySelect, noResponse, null, null},
                 {selectSql, queryStreamOp(null, selectSql), noResponse, null, null},
+                {selectSql, querySettingOp(selectSql, "use_query_cache", "1"), noResponse, null, null},
                 {selectSql, querySelect, timeout, ClientFaultCause.SocketTimeout, null},
                 {insertSql, executeInsert, serverRetryable, null, null},
                 {"1\n", insertData, noResponse, null, null},
@@ -759,6 +757,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
     private static ThrowingFunction<Client, Void> executeOp(String sql) {
         return (client) -> {
             client.execute(sql).get(30, TimeUnit.SECONDS).close();
+            return null;
+        };
+    }
+
+    private static ThrowingFunction<Client, Void> querySettingOp(String sql, String settingName, String value) {
+        return (client) -> {
+            client.query(sql, new QuerySettings().serverSetting(settingName, value))
+                    .get(30, TimeUnit.SECONDS).close();
             return null;
         };
     }
