@@ -470,6 +470,7 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
                 assertEquals(rs.getInt("ORDINAL_POSITION"), colIndex + 1);
                 assertEquals(rs.getInt("NULLABLE"), columnNullable.get(colIndex) ? DatabaseMetaData.attributeNullable : DatabaseMetaData.attributeNoNulls);
                 assertEquals(rs.getString("IS_NULLABLE"), columnNullable.get(colIndex) ? "YES" : "NO");
+                assertEquals(rs.getBoolean("IS_NULLABLE"), (boolean) columnNullable.get(colIndex));
 
                 Integer decimalDigits = columnDecimalDigits.get(colIndex);
                 if (decimalDigits != null) {
