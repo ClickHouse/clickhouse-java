@@ -41,6 +41,7 @@ import java.util.Calendar;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.IntFunction;
@@ -190,13 +191,26 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         InsertSettings settings = new InsertSettings();
         settings.setQueryId(setLastQueryID(settings.getQueryId()));
 
-        try (InsertResponse response = queryTimeout == 0 ?
-                connection.getClient().insert(tableSchema.getTableName(),in, writer.getFormat(), settings).get()
-                : connection.getClient().insert(tableSchema.getTableName(),in, writer.getFormat(), settings).get(queryTimeout, TimeUnit.SECONDS)) {
-            updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
-            lastQueryId = response.getQueryId();
+        CompletableFuture<InsertResponse> future = null;
+        try {
+            future = connection.getClient().insert(tableSchema.getTableName(), in, writer.getFormat(), settings);
+            InsertResponse response = queryTimeout == 0 ? future.get()
+                    : future.get(queryTimeout, TimeUnit.SECONDS);
+            try {
+                updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
+                lastQueryId = response.getQueryId();
+            } finally {
+                closeQuietly(response);
+            }
         } catch (Exception e) {
+            if (isTimeoutOrInterrupted(e)) {
+                // Same leak as StatementImpl (#3540): close the response if the insert
+                // completes later in the background.
+                closeResponseOnTimeout(future);
+                restoreInterruptFlag(e);
+            }
             handleSocketTimeoutException(e);
+            throwOnExecutionTimeout(e, settings.getQueryId());
             throw ExceptionUtils.toSqlState(e);
         } finally {
             try {

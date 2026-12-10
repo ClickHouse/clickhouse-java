@@ -324,12 +324,14 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         QuerySettings mergedSettings = QuerySettings.merge(settings, new QuerySettings());
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         QueryResponse response = null;
+        CompletableFuture<QueryResponse> future = null;
         try {
             lastStatementSql = sqlForState;
+            future = queryExecutor.execute(mergedSettings);
             if (queryTimeout == 0) {
-                response = queryExecutor.execute(mergedSettings).get();
+                response = future.get();
             } else {
-                response = queryExecutor.execute(mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
+                response = future.get(queryTimeout, TimeUnit.SECONDS);
             }
 
             ClickHouseFormatReader reader;
@@ -382,6 +384,13 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                     LOG.debug("Failed to close response after exception", ex);
                 }
             }
+            if (response == null && isTimeoutOrInterrupted(e)) {
+                // Timed out (or interrupted) while the request is still in flight: the future
+                // completes later in the background, and its response must be closed then or
+                // the pooled connection leaks (#3540).
+                closeResponseOnTimeout(future);
+                restoreInterruptFlag(e);
+            }
             handleSocketTimeoutException(e);
             onResultSetClosed(null);
             throwOnExecutionTimeout(e, mergedSettings.getQueryId());
@@ -392,6 +401,69 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
     protected void handleSocketTimeoutException(Exception e) {
         if (e.getCause() instanceof SocketTimeoutException || e instanceof SocketTimeoutException) {
             this.connection.onNetworkTimeout();
+        }
+    }
+
+    /**
+     * Whether the exception (or its cause) is a timed-get {@link TimeoutException} or an
+     * {@link InterruptedException} from {@code future.get(queryTimeout, TimeUnit.SECONDS)}.
+     * In both cases the underlying request may still be running in the background.
+     */
+    static boolean isTimeoutOrInterrupted(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof TimeoutException || t instanceof InterruptedException) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Restores the interrupt flag when the timed wait was interrupted, so callers can still
+     * observe that the current thread was interrupted. No-op otherwise.
+     */
+    static void restoreInterruptFlag(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+    }
+
+    /**
+     * Closes a response that arrives after a query timeout / interruption (#3540). The future
+     * is still running in the background; when it completes normally later, its response is
+     * closed so the pooled connection goes back to the pool instead of leaking. Close errors
+     * are swallowed (logged at debug). This does not stop the server-side query.
+     *
+     * @param future the dropped future, may be {@code null} if it was never created
+     */
+    static <T extends AutoCloseable> void closeResponseOnTimeout(CompletableFuture<T> future) {
+        if (future == null) {
+            return;
+        }
+        future.whenComplete((response, error) -> {
+            if (response != null) {
+                closeQuietly(response);
+            }
+        });
+    }
+
+    static void closeQuietly(AutoCloseable closeable) {
+        if (closeable == null) {
+            return;
+        }
+        try {
+            closeable.close();
+        } catch (Exception ex) {
+            LOG.debug("Failed to close response", ex);
         }
     }
 
@@ -426,11 +498,22 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = parseJdbcEscapeSyntax(sql);
         int updateCount = 0;
-        try (QueryResponse response = queryTimeout == 0 ? connection.getClient().query(lastStatementSql, mergedSettings).get()
-                : connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
-            updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
-            lastQueryId = response.getQueryId();
+        CompletableFuture<QueryResponse> future = null;
+        try {
+            future = connection.getClient().query(lastStatementSql, mergedSettings);
+            QueryResponse response = queryTimeout == 0 ? future.get()
+                    : future.get(queryTimeout, TimeUnit.SECONDS);
+            try {
+                updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
+                lastQueryId = response.getQueryId();
+            } finally {
+                closeQuietly(response);
+            }
         } catch (Exception e) {
+            if (isTimeoutOrInterrupted(e)) {
+                closeResponseOnTimeout(future);
+                restoreInterruptFlag(e);
+            }
             handleSocketTimeoutException(e);
             throwOnExecutionTimeout(e, mergedSettings.getQueryId());
             throw ExceptionUtils.toSqlState(e);
@@ -450,12 +533,22 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = sqlTemplate;
         long updateCount = 0;
-        try (QueryResponse response = queryTimeout == 0
-                ? connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get()
-                : connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
-            updateCount = Math.max(0L, response.getWrittenRows());
-            lastQueryId = response.getQueryId();
+        CompletableFuture<QueryResponse> future = null;
+        try {
+            future = connection.getClient().queryStream(lastStatementSql, writer, mergedSettings);
+            QueryResponse response = queryTimeout == 0 ? future.get()
+                    : future.get(queryTimeout, TimeUnit.SECONDS);
+            try {
+                updateCount = Math.max(0L, response.getWrittenRows());
+                lastQueryId = response.getQueryId();
+            } finally {
+                closeQuietly(response);
+            }
         } catch (Exception e) {
+            if (isTimeoutOrInterrupted(e)) {
+                closeResponseOnTimeout(future);
+                restoreInterruptFlag(e);
+            }
             handleSocketTimeoutException(e);
             throwOnExecutionTimeout(e, mergedSettings.getQueryId());
             throw ExceptionUtils.toSqlState(e);
