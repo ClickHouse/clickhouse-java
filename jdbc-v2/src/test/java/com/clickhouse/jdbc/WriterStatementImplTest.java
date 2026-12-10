@@ -1538,12 +1538,21 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
-    public void testInsertWithColumnListKeepsWriterWithJavaccParser() throws SQLException {
+    @DataProvider(name = "sqlParserBackends")
+    Object[][] sqlParserBackends() {
+        List<Object[]> rows = new ArrayList<>();
+        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+            rows.add(new Object[]{parser.name()});
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "sqlParserBackends")
+    public void testInsertWithColumnListKeepsWriter(String parser) throws SQLException {
         String table = "bt_writer_ephemeral_list_" + UUID.randomUUID().toString().replace('-', '_');
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), SqlParserFacade.SQLParser.JAVACC.name());
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {

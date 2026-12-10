@@ -24,7 +24,7 @@ public class TableSchemaParser {
                 p.clear();
                 if (!line.trim().isEmpty()) {
                     p.load(new StringReader(line.replaceAll("\t", "\n")));
-                    if ("1".equals(p.getProperty("is_subcolumn"))) {
+                    if ("1".equals(p.getProperty("is_subcolumn")) || "1".equals(p.getProperty("is_virtual"))) {
                         continue;
                     }
                     final String columnName = p.getProperty("name");
