@@ -313,4 +313,43 @@ public class JDBCDateTimeTests extends JdbcIntegrationTest {
             }
         }
     }
+
+    @Test(groups = {"integration"})
+    public void testNullDateAndTimeSetters() throws Exception {
+        for (String writer : new String[] {"false", "true"}) {
+            Properties p = new Properties();
+            p.setProperty("beta.row_binary_for_simple_insert", writer);
+            try (Connection c = getJdbcConnection(p);
+                 Statement stmt = c.createStatement()) {
+                stmt.execute("CREATE OR REPLACE TABLE t_null_date_time (id Int32, d Nullable(Date), ts Nullable(DateTime), tm Nullable(Time)) ENGINE = Memory");
+
+                try (PreparedStatement ps = c.prepareStatement("INSERT INTO t_null_date_time VALUES (?, ?, ?, ?)")) {
+                    ps.setInt(1, 1);
+                    ps.setDate(2, null);
+                    ps.setTimestamp(3, null);
+                    ps.setTime(4, null);
+                    ps.executeUpdate();
+                }
+
+                try (PreparedStatement ps = c.prepareStatement("INSERT INTO t_null_date_time VALUES (?, ?, ?, ?)")) {
+                    ps.setInt(1, 2);
+                    ps.setDate(2, null, Calendar.getInstance());
+                    ps.setTimestamp(3, null, Calendar.getInstance());
+                    ps.setTime(4, null, Calendar.getInstance());
+                    ps.executeUpdate();
+                }
+
+                try (ResultSet rs = stmt.executeQuery("SELECT id, d, ts, tm FROM t_null_date_time ORDER BY id")) {
+                    while (rs.next()) {
+                        Assert.assertNull(rs.getDate(2));
+                        Assert.assertTrue(rs.wasNull());
+                        Assert.assertNull(rs.getTimestamp(3));
+                        Assert.assertTrue(rs.wasNull());
+                        Assert.assertNull(rs.getTime(4));
+                        Assert.assertTrue(rs.wasNull());
+                    }
+                }
+            }
+        }
+    }
 }
