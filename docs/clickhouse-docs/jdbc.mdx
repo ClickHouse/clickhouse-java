@@ -183,9 +183,9 @@ After a socket timeout (the property `socket_timeout`, or `Connection#setNetwork
 
 To stop a long query of a session, use these methods. By default, they stop the query on the server:
 - `Statement#setQueryTimeout` sets the server setting `max_execution_time`: the server stops the query at the limit, and the session is free. With `async=true`, the driver applies the query timeout only on the client, and the session stays locked as after a socket timeout.
-- `Statement#cancel()` sends `KILL QUERY` for the query of the statement in a request without the session. The next statement of the session runs at once.
+- `Statement#cancel()` sends `KILL QUERY` for the query of the statement in a request without the session. When the query stops, the session is free.
 
-Keep the socket timeout longer than the query timeout.
+Keep the socket timeout longer than the query timeout. After a timeout of the property `socket_timeout`, `Statement#cancel()` of the same statement frees the session. After a timeout of `Connection#setNetworkTimeout`, the driver closes the connection. Then, to free the session, send `KILL QUERY` for the query ID (`StatementImpl#getLastQueryId()`) from a connection without the session.
 
 ### Client Identification {#client-identification}
 

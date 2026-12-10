@@ -325,23 +325,30 @@ querySettings.logComment("some-comment");
 
 ### Sessions {#sessions}
 
-A ClickHouse [HTTP session](/concepts/features/connect-to-clickhouse/protocols/http) keeps the `SET` settings and the temporary tables of its queries. `Client.Builder#setSessionId` sets the session ID for all operations of the client, and `QuerySettings#setSessionId` sets it for one operation. The server runs only one query at a time in a session: a query that starts while another query of the session runs fails with `ServerException` code `373` (`SESSION_IS_LOCKED`).
+A ClickHouse [HTTP session](/concepts/features/connect-to-clickhouse/protocols/http) keeps the `SET` settings and the temporary tables of its queries. `Client.Builder#setSessionId` sets the session ID for all operations of the client. `QuerySettings#setSessionId` sets it for one operation. The server runs only one query at a time in a session. A query that starts while another query of the session runs fails with `ServerException` code `373` (`SESSION_IS_LOCKED`).
 
-A socket timeout (`Client.Builder#setSocketTimeout`, `Client#setNetworkTimeout`, `QuerySettings#setNetworkTimeout`) and `Client#cancelTransportRequest` stop the request on the client only. The server continues the query until it ends, or until it fails to send data to the closed connection. Thus, a query that sends no data before it ends (for example, an aggregation) runs to its end, and until then, each query of the session fails with `SESSION_IS_LOCKED`. The setting `cancel_http_readonly_queries_on_client_close` does not change this: the server applies it only to queries with `readonly` > 0, and the client sends the queries with `POST`.
+These ways to stop an operation stop the request on the client only:
+- a socket timeout (`Client.Builder#setSocketTimeout`, `Client#setNetworkTimeout`, `QuerySettings#setNetworkTimeout`);
+- `Client#cancelTransportRequest`;
+- with `Client.Builder#useAsyncRequests(true)`, a timeout on the returned `CompletableFuture`, also the timeout of `Client.Builder#setExecutionTimeout`.
 
-To free the session at once, stop the query on the server with `KILL QUERY` in an operation without the session (`QuerySettings#clearSession`). A `KILL QUERY` in the session fails with `SESSION_IS_LOCKED` too. The query must have a query ID that the application knows (`QuerySettings#setQueryId`):
+The server continues the query until it ends, or until it fails to send data to the closed connection. Thus, a query that sends no data before it ends (for example, an aggregation) runs to its end. Until then, each query of the session fails with `SESSION_IS_LOCKED`. The server applies the setting `cancel_http_readonly_queries_on_client_close` only to queries with `readonly` > 0. The client sends the queries with `POST`, so with the default `readonly=0`, the setting has no effect.
+
+To free the session, stop the query on the server with `KILL QUERY ... SYNC`. Send it in an operation without the session (`QuerySettings#clearSession`): a `KILL QUERY` in the session fails with `SESSION_IS_LOCKED` too. The query must have a query ID that the application knows (`QuerySettings#setQueryId`):
 
 ```java showLineNumbers
 QuerySettings noSession = new QuerySettings().clearSession();
-try (QueryResponse response = client.query("KILL QUERY WHERE query_id = {id:String}",
+try (QueryResponse response = client.query("KILL QUERY WHERE query_id = {id:String} SYNC",
         Collections.singletonMap("id", queryId), noSession).get()) {
     // the server stopped the query: the session is free
 }
 ```
 
-When the query already ended, servers 26.11 and later return `NOTHING_TO_KILL` (code `785`) for this `KILL QUERY` (setting `kill_throw_if_noop`, see [KILL](/reference/statements/kill)). `KILL QUERY` stops only the queries of the server that gets it: behind a load balancer, it must go to the server of the session.
+- `SYNC` makes `KILL QUERY` wait until the query stops. Without it, the next query of the session can still fail.
+- When the query already ended, servers 26.11 and later return `NOTHING_TO_KILL` (code `785`). See the setting `kill_throw_if_noop` in [KILL](/reference/statements/kill).
+- `KILL QUERY` stops only the queries of the server that gets it. Behind a load balancer, use `KILL QUERY ON CLUSTER <cluster>`. It does not return `NOTHING_TO_KILL`.
 
-Or set a server limit that is shorter than the socket timeout, with `QuerySettings#setMaxExecutionTime` (in seconds). The server stops the query at the limit with `TIMEOUT_EXCEEDED` (code `159`), and the session is free.
+You can also set a server limit that is shorter than the socket timeout: `QuerySettings#setMaxExecutionTime` (in seconds). The server stops the query at the limit with `TIMEOUT_EXCEEDED` (code `159`), and the session is free.
 
 ### Server Settings {#server-settings}
 
@@ -2091,7 +2098,7 @@ Java client provides configuration options to set up failover and retry behavior
 |-------------------------|---------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | failover                | `0`     | Maximum number of times a failover can happen for a request. Zero or a negative value means no failover. Failover sends the failed request to a different node (according to the load-balancing policy) in order to recover from failover. |
 | retry                   | `0`     | Maximum number of times retry can happen for a request. Zero or a negative value means no retry. Retry sends a request to the same node and only if the ClickHouse server returns the `NETWORK_ERROR` error code                               |
-| repeat_on_session_lock  | `true`  | Whether to repeat execution when the session is locked until timed out(according to `session_timeout` or `connect_timeout`). The failed request is repeated if the ClickHouse server returns the `SESSION_IS_LOCKED` error code. After a `socket_timeout`, the server continues the query and the session stays locked until the query ends: when the wait ends before that (the default is `connect_timeout`, `5000` ms, when `session_timeout` is not set), the next query of the session fails with `SESSION_IS_LOCKED` |
+| repeat_on_session_lock  | `true`  | Whether to repeat execution when the session is locked until timed out(according to `session_timeout` or `connect_timeout`). The failed request is repeated if the ClickHouse server returns the `SESSION_IS_LOCKED` error code. After a `socket_timeout`, the server continues the query, and the session stays locked until the query ends. When `session_timeout` is `0` (the default), the client repeats for at most `connect_timeout` (default `5000` ms). If the query runs longer, the next query fails with `SESSION_IS_LOCKED`. To free the session, send `KILL QUERY ... SYNC` for the query ID in a request without the session (`ClickHouseRequest#clearSession()`) |
 
 ### Adding custom HTTP headers {#v1-adding-custom-http-headers}
 
