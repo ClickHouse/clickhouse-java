@@ -4,6 +4,7 @@ import com.clickhouse.client.api.DataTypeUtils;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.data_formats.internal.InetAddressConverter;
 import com.clickhouse.client.api.data_formats.internal.StringValue;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.Tuple;
@@ -673,6 +674,13 @@ public class JdbcUtils {
      */
     public static String convertToStringLiteral(byte[] bytes) {
         int len = bytes != null ? bytes.length : 0;
+        if (len == 0) {
+            return EMPTY_STRING_EXPR;
+        }
+        if (isValidUtf8(bytes)) {
+            return '\'' + SQLUtils.escapeSingleQuotes(new String(bytes, StandardCharsets.UTF_8)) + '\'';
+        }
+
         StringBuilder literal = new StringBuilder(len + 2);
         literal.append('\'');
         int i = 0;
@@ -699,6 +707,22 @@ public class JdbcUtils {
             }
         }
         return literal.append('\'').toString();
+    }
+
+    private static boolean isValidUtf8(byte[] bytes) {
+        int i = 0;
+        while (i < bytes.length) {
+            if (bytes[i] >= 0) {
+                i++;
+            } else {
+                int sequenceLength = utf8SequenceLength(bytes, i, bytes.length);
+                if (sequenceLength == 0) {
+                    return false;
+                }
+                i += sequenceLength;
+            }
+        }
+        return true;
     }
 
     /**

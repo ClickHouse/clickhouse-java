@@ -1482,17 +1482,43 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         };
     }
 
-    private static Reader brokenReader(IntSupplier read) {
+    /**
+     * Stream of {@code data} whose reads after the data return {@code end} (a count, or an exception).
+     */
+    private static InputStream endingStream(byte[] data, IntSupplier end) {
+        return new ByteArrayInputStream(data) {
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                return pos < count ? super.read(buffer, offset, length) : end.getAsInt();
+            }
+        };
+    }
+
+    /**
+     * Reader of {@code text} whose reads after the text return {@code end} (a count, or an exception).
+     */
+    private static Reader endingReader(String text, IntSupplier end) {
+        StringReader reader = new StringReader(text);
+        int[] left = {text.length()};
         return new Reader() {
             @Override
-            public int read(char[] buffer, int offset, int length) {
-                return read.getAsInt();
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                if (left[0] == 0) {
+                    return end.getAsInt();
+                }
+                int readCount = reader.read(buffer, offset, Math.min(length, left[0]));
+                left[0] -= readCount;
+                return readCount;
             }
 
             @Override
             public void close() {
             }
         };
+    }
+
+    private static int injectedReadFailure() {
+        throw new IllegalStateException("injected read failure");
     }
 
     @DataProvider(name = "streamSetterValues")
@@ -1502,6 +1528,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setBinaryStream(long) prefix", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 3L), "C5BCC3"},
                 {"setBinaryStream(long) not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8), 3L), "00FF80"},
                 {"setBinaryStream not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
+                {"setBinaryStream ends with -2", (StreamBinder) s -> s.setBinaryStream(1, endingStream(TURTLE_UTF8, () -> -2)), "C5BCC3B3C58277"},
+                {"setBlob(long) ends with -2", (StreamBinder) s -> s.setBlob(1, endingStream(TURTLE_UTF8, () -> -2), 7L), "C5BCC3B3C58277"},
                 {"setBinaryStream invalid UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(INVALID_UTF8)), "C5BCC3C0AFEDA080275CF541"},
                 {"setBinaryStream(long) zero length", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 0L), ""},
                 {"setBinaryStream(long) null", (StreamBinder) s -> s.setBinaryStream(1, null, 3L), null},
@@ -1554,10 +1582,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                         throw new IOException("injected read failure");
                     }
                 }), "07000"},
-                {"setCharacterStream unchecked read failure", (StreamBinder) s -> s.setCharacterStream(1, brokenReader(() -> {
-                    throw new IllegalStateException("injected read failure");
-                })), "07000"},
-                {"setCharacterStream read returns -2", (StreamBinder) s -> s.setCharacterStream(1, brokenReader(() -> -2)), "07000"},
+                {"setBinaryStream unchecked read failure", (StreamBinder) s -> s.setBinaryStream(1, endingStream(new byte[0], AbstractPreparedStatementTest::injectedReadFailure)), "07000"},
+                {"setCharacterStream unchecked read failure", (StreamBinder) s -> s.setCharacterStream(1, endingReader("", AbstractPreparedStatementTest::injectedReadFailure)), "07000"},
+                {"setCharacterStream read returns -2", (StreamBinder) s -> s.setCharacterStream(1, endingReader("", () -> -2)), "07000"},
+                {"setBlob unchecked read failure after the length", (StreamBinder) s -> s.setBlob(1, endingStream(TURTLE_UTF8, AbstractPreparedStatementTest::injectedReadFailure), 7L), "07000"},
+                {"setClob read returns -2 after the length", (StreamBinder) s -> s.setClob(1, endingReader("abc", () -> -2), 3L), "07000"},
                 {"setCharacterStream negative length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), -1L), "HY000"},
                 {"setBinaryStream null with negative length", (StreamBinder) s -> s.setBinaryStream(1, null, -1), "HY000"},
                 {"setBinaryStream length too large", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), (long) Integer.MAX_VALUE), "HY000"},
@@ -1597,25 +1626,24 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
-    @Test(groups = {"integration"})
-    public void testBinaryStreamIsSentAsStringLiteral() throws Exception {
+    @DataProvider(name = "binaryStreamLiterals")
+    public static Object[][] binaryStreamLiterals() {
         byte[] large = new byte[150 * 1024];
         Arrays.fill(large, (byte) 'a');
-        try (Connection conn = getJdbcConnection()) {
-            try (PreparedStatement stmt = conn.prepareStatement("SELECT length(?)")) {
-                stmt.setBinaryStream(1, new ByteArrayInputStream(large), large.length);
-                try (ResultSet rs = stmt.executeQuery()) {
-                    assertTrue(rs.next());
-                    assertEquals(rs.getInt(1), large.length);
-                }
-            }
-            try (PreparedStatement stmt = conn.prepareStatement(
-                    "SELECT getSetting('log_comment') SETTINGS log_comment = ?")) {
-                stmt.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8));
-                try (ResultSet rs = stmt.executeQuery()) {
-                    assertTrue(rs.next());
-                    assertEquals(rs.getString(1), "żółw");
-                }
+        return new Object[][] {
+                {"SELECT toString(length(?))", large, String.valueOf(large.length)},
+                {"SELECT getSetting('log_comment') SETTINGS log_comment = ?", TURTLE_UTF8, "żółw"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "binaryStreamLiterals")
+    public void testBinaryStreamIsSentAsStringLiteral(String sql, byte[] value, String expected) throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setBinaryStream(1, new ByteArrayInputStream(value), value.length);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(rs.getString(1), expected);
             }
         }
     }

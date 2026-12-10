@@ -281,7 +281,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE)));
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, null)));
     }
 
     @Override
@@ -293,7 +293,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, length)));
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, (long) length)));
     }
 
     @Override
@@ -304,7 +304,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, null));
     }
 
     @Override
@@ -327,7 +327,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE)));
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, null)));
     }
 
     @Override

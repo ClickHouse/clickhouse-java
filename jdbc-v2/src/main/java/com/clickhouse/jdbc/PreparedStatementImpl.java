@@ -288,7 +288,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readText(parameterIndex, x, length));
+        setParameterValue(parameterIndex, readText(parameterIndex, x, (long) length));
     }
 
     @Override
@@ -312,7 +312,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType);
-        setObjectValue(parameterIndex, x, Long.MAX_VALUE);
+        setObjectValue(parameterIndex, x, null);
     }
 
     @Override
@@ -320,7 +320,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType);
-        setObjectValue(parameterIndex, x, scaleOrLength);
+        setObjectValue(parameterIndex, x, (long) scaleOrLength);
     }
 
     @Override
@@ -328,20 +328,20 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        setObjectValue(parameterIndex, x, Long.MAX_VALUE);
+        setObjectValue(parameterIndex, x, null);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        setObjectValue(parameterIndex, x, scaleOrLength);
+        setObjectValue(parameterIndex, x, (long) scaleOrLength);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
-        setObjectValue(parameterIndex, x, Long.MAX_VALUE);
+        setObjectValue(parameterIndex, x, null);
     }
 
     @Override
@@ -639,43 +639,43 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readText(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readBinary(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, null));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readText(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readText(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readText(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readBinary(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, null));
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readText(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
@@ -1016,9 +1016,9 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      * Sets the value of a {@code setObject} method. The text of an {@code InputStream} or a {@code Reader} is read as
      * {@link #setAsciiStream(int, InputStream, long)} and {@link #setCharacterStream(int, Reader, long)} read it.
      *
-     * @param length length of a stream value, or {@link Long#MAX_VALUE} to read the stream to its end
+     * @param length length of a stream value, or {@code null} to read the stream to its end
      */
-    private void setObjectValue(int parameterIndex, Object x, long length) throws SQLException {
+    private void setObjectValue(int parameterIndex, Object x, Long length) throws SQLException {
         if (x instanceof InputStream) {
             setParameterValue(parameterIndex, readText(parameterIndex, (InputStream) x, length));
         } else if (x instanceof Reader) {
@@ -1031,9 +1031,10 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     /**
      * Reads the text of an ASCII or Unicode stream parameter: at most {@code length} bytes, decoded as UTF-8.
      *
+     * @param length number of bytes, or {@code null} to read the stream to its end
      * @return the text, or {@code null} when {@code x} is {@code null}
      */
-    private String readText(int parameterIndex, InputStream x, long length) throws SQLException {
+    private String readText(int parameterIndex, InputStream x, Long length) throws SQLException {
         byte[] utf8 = readStream(parameterIndex, x, length);
         return utf8 == null ? null : new String(utf8, StandardCharsets.UTF_8);
     }
@@ -1041,9 +1042,10 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     /**
      * Reads the text of a character stream parameter: at most {@code length} characters.
      *
+     * @param length number of characters, or {@code null} to read the stream to its end
      * @return the text, or {@code null} when {@code x} is {@code null}
      */
-    private String readText(int parameterIndex, Reader x, long length) throws SQLException {
+    private String readText(int parameterIndex, Reader x, Long length) throws SQLException {
         char[] chars = readStream(parameterIndex, x, length);
         return chars == null ? null : new String(chars);
     }
@@ -1063,9 +1065,10 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     /**
      * Reads the bytes of a binary stream parameter: at most {@code length} bytes.
      *
+     * @param length number of bytes, or {@code null} to read the stream to its end
      * @return the bytes, or {@code null} when {@code x} is {@code null}
      */
-    private BinaryStreamValue readBinary(int parameterIndex, InputStream x, long length) throws SQLException {
+    private BinaryStreamValue readBinary(int parameterIndex, InputStream x, Long length) throws SQLException {
         byte[] bytes = readStream(parameterIndex, x, length);
         return bytes == null ? null : new BinaryStreamValue(bytes);
     }
@@ -1079,7 +1082,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     private BinaryStreamValue readLob(int parameterIndex, InputStream x, long length) throws SQLException {
         BinaryStreamValue value = readBinary(parameterIndex, x, length);
         if (value != null) {
-            checkNoDataAfterLength(parameterIndex, length, x::read, new byte[1]);
+            checkNoDataAfterLength(parameterIndex, length, inputStreamRead(x), new byte[1]);
         }
         return value;
     }
@@ -1120,22 +1123,36 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      * Reads the bytes of a stream parameter, as {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)}
      * says.
      *
+     * @param length number of bytes, or {@code null} to read the stream to its end
      * @return the bytes, or {@code null} when {@code x} is {@code null}
      */
-    byte[] readStream(int parameterIndex, InputStream x, long length) throws SQLException {
-        checkStreamLength(parameterIndex, length);
-        return x == null ? null : readStream(parameterIndex, length, x::read, byte[]::new, Arrays::copyOf);
+    byte[] readStream(int parameterIndex, InputStream x, Long length) throws SQLException {
+        long limit = checkStreamLength(parameterIndex, length);
+        return x == null ? null : readStream(parameterIndex, limit, inputStreamRead(x), byte[]::new, Arrays::copyOf);
     }
 
     /**
      * Reads the characters of a character stream parameter, as
      * {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)} says.
      *
+     * @param length number of characters, or {@code null} to read the stream to its end
      * @return the characters, or {@code null} when {@code x} is {@code null}
      */
-    char[] readStream(int parameterIndex, Reader x, long length) throws SQLException {
-        checkStreamLength(parameterIndex, length);
-        return x == null ? null : readStream(parameterIndex, length, x::read, char[]::new, Arrays::copyOf);
+    char[] readStream(int parameterIndex, Reader x, Long length) throws SQLException {
+        long limit = checkStreamLength(parameterIndex, length);
+        return x == null ? null : readStream(parameterIndex, limit, x::read, char[]::new, Arrays::copyOf);
+    }
+
+    /**
+     * Reads an {@code InputStream} as {@link InputStream#read(byte[], int, int)} does, and returns -1 for each
+     * negative count: an {@code InputStream} that returns another negative count is at its end, as for
+     * {@link java.io.InputStreamReader}. A {@code Reader} that returns a count less than -1 fails.
+     */
+    private static StreamRead<byte[]> inputStreamRead(InputStream x) {
+        return (buffer, offset, max) -> {
+            int readCount = x.read(buffer, offset, max);
+            return readCount < 0 ? -1 : readCount;
+        };
     }
 
     /**
@@ -1212,18 +1229,23 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     }
 
     /**
-     * @param length number of bytes or characters of the stream, or {@link Long#MAX_VALUE} for a stream with no length
+     * @param length number of bytes or characters of the stream, or {@code null} for a stream with no length
+     * @return {@code length}, or {@link Long#MAX_VALUE} for a stream with no length
      * @throws SQLException when the length is negative, or larger than the largest value that the driver can read
      */
-    private static void checkStreamLength(int parameterIndex, long length) throws SQLException {
+    private static long checkStreamLength(int parameterIndex, Long length) throws SQLException {
+        if (length == null) {
+            return Long.MAX_VALUE;
+        }
         if (length < 0) {
             throw new SQLException("Stream length cannot be negative: " + length + " (parameter " + parameterIndex
                     + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
-        if (length > MAX_STREAM_VALUE_LENGTH && length != Long.MAX_VALUE) {
+        if (length > MAX_STREAM_VALUE_LENGTH) {
             throw new SQLException("Stream length " + length + " is larger than " + MAX_STREAM_VALUE_LENGTH
                     + " (parameter " + parameterIndex + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
+        return length;
     }
 
     /**

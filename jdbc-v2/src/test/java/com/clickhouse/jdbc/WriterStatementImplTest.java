@@ -372,6 +372,22 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             public void close() {
             }
         };
+        InputStream uncheckedFailingStream = new InputStream() {
+            @Override
+            public int read() {
+                throw new IllegalStateException("injected read failure");
+            }
+        };
+        Reader minusTwoReader = new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) {
+                return -2;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
         return new Object[][] {
                 {"setBinaryStream shorter than length", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, utf8Stream("ab"), 3L), "07000"},
                 {"setCharacterStream shorter than length", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, reader("ab"), 3L), "07000"},
@@ -387,6 +403,9 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"setCharacterStream returns more than requested above buffer size", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, overReadReader(), 10000L), "07000"},
                 {"setBinaryStream with no length returns more than requested", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, overReadStream()), "07000"},
                 {"setCharacterStream with no length returns more than requested", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, overReadReader()), "07000"},
+                {"setBinaryStream unchecked read failure", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, uncheckedFailingStream), "07000"},
+                {"setCharacterStream returns less than -1", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, minusTwoReader), "07000"},
+                {"setBinaryStream length too large", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, utf8Stream("ab"), (long) Integer.MAX_VALUE), "HY000"},
         };
     }
 
