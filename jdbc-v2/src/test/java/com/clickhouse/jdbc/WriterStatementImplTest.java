@@ -406,6 +406,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"setBinaryStream unchecked read failure", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, uncheckedFailingStream), "07000"},
                 {"setCharacterStream returns less than -1", (ParameterSetter) (s, i, v) -> s.setCharacterStream(i, minusTwoReader), "07000"},
                 {"setBinaryStream length too large", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, utf8Stream("ab"), (long) Integer.MAX_VALUE), "HY000"},
+                {"setBinaryStream length Long.MAX_VALUE", (ParameterSetter) (s, i, v) -> s.setBinaryStream(i, utf8Stream("ab"), Long.MAX_VALUE), "HY000"},
         };
     }
 

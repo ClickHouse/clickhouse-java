@@ -1590,6 +1590,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setCharacterStream negative length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), -1L), "HY000"},
                 {"setBinaryStream null with negative length", (StreamBinder) s -> s.setBinaryStream(1, null, -1), "HY000"},
                 {"setBinaryStream length too large", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), (long) Integer.MAX_VALUE), "HY000"},
+                {"setBinaryStream length Long.MAX_VALUE", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), Long.MAX_VALUE), "HY000"},
+                {"setBlob length Long.MAX_VALUE", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), Long.MAX_VALUE), "HY000"},
         };
     }
 
