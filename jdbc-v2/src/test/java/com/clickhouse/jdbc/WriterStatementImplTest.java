@@ -1312,19 +1312,14 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     stmt.execute("CREATE TABLE " + String.format(table, suffix) + " (id Int32) ORDER BY ()");
                 }
 
-                if (expectInsert) {
-                    try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                        Assert.assertEquals(ps instanceof WriterStatementImpl, expectWriter, sql);
-                        ps.setInt(1, 7);
+                try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                    Assert.assertEquals(ps instanceof WriterStatementImpl, expectWriter, sql);
+                    ps.setInt(1, 7);
+                    if (expectInsert) {
                         Assert.assertEquals(ps.executeUpdate(), 1, sql);
+                    } else {
+                        Assert.expectThrows(SQLException.class, ps::executeUpdate);
                     }
-                } else {
-                    Assert.expectThrows(Exception.class, () -> {
-                        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                            ps.setInt(1, 7);
-                            ps.executeUpdate();
-                        }
-                    });
                 }
 
                 for (int i = 0; i < tables.length; i++) {
