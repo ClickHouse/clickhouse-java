@@ -48,8 +48,10 @@ import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -408,6 +410,36 @@ public class HttpAPIClientHelperTest {
     @Test(dataProvider = "serverTimeoutExceededRetryCases")
     public void testShouldRetryServerTimeoutExceeded(List<ClientFaultCause> retryCauses, Throwable ex,
                                                      boolean expectedRetry) {
+        HttpAPIClientHelper helper = HttpAPIClientHelperFactory.newHelper(new HashMap<>(), LZ4Factory.fastestInstance());
+        Map<String, Object> requestSettings = new HashMap<>();
+        if (retryCauses != null) {
+            requestSettings.put(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(), retryCauses);
+        }
+        assertEquals(helper.shouldRetry(ex, requestSettings), expectedRetry);
+    }
+
+    @DataProvider(name = "unresolvableEndpointRetryCases")
+    public static Object[][] unresolvableEndpointRetryCases() {
+        List<ClientFaultCause> connectTimeoutOnly = Collections.singletonList(ClientFaultCause.ConnectTimeout);
+        List<ClientFaultCause> socketTimeoutOnly = Collections.singletonList(ClientFaultCause.SocketTimeout);
+        return new Object[][]{
+                {connectTimeoutOnly, new UnknownHostException("unresolvable.invalid"), true},
+                {connectTimeoutOnly, new NoRouteToHostException("no route to host"), true},
+                {connectTimeoutOnly, new RuntimeException("transport failure", new UnknownHostException("unresolvable.invalid")), true},
+                {connectTimeoutOnly, new RuntimeException("transport failure", new NoRouteToHostException("no route to host")), true},
+                {socketTimeoutOnly, new UnknownHostException("unresolvable.invalid"), false},
+                {socketTimeoutOnly, new NoRouteToHostException("no route to host"), false},
+        };
+    }
+
+    /**
+     * {@link HttpAPIClientHelper#shouldRetry} treats an unresolvable host and a host with no route
+     * like a refused connection: when ConnectTimeout is a retry cause, both exceptions (directly
+     * and as the cause of another exception) must retry, so the endpoint gets quarantined.
+     */
+    @Test(dataProvider = "unresolvableEndpointRetryCases")
+    public void testShouldRetryUnresolvableEndpoint(List<ClientFaultCause> retryCauses, Throwable ex,
+                                                    boolean expectedRetry) {
         HttpAPIClientHelper helper = HttpAPIClientHelperFactory.newHelper(new HashMap<>(), LZ4Factory.fastestInstance());
         Map<String, Object> requestSettings = new HashMap<>();
         if (retryCauses != null) {

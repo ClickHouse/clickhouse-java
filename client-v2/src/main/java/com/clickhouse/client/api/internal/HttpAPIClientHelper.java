@@ -1194,8 +1194,12 @@ public class HttpAPIClientHelper {
 
         if (ex instanceof ConnectException
                 || ex instanceof ConnectTimeoutException
+                || ex instanceof UnknownHostException
+                || ex instanceof NoRouteToHostException
                 || ex.getCause() instanceof ConnectException
-                || ex.getCause() instanceof ConnectTimeoutException) {
+                || ex.getCause() instanceof ConnectTimeoutException
+                || ex.getCause() instanceof UnknownHostException
+                || ex.getCause() instanceof NoRouteToHostException) {
             return retryCauses.contains(ClientFaultCause.ConnectTimeout);
         }
 
