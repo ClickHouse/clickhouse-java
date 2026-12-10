@@ -13,18 +13,23 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 
 import com.clickhouse.client.ClickHouseConfig;
 import com.clickhouse.client.ClickHouseRequest;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataProcessor;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseDataStreamFactory;
+import com.clickhouse.data.ClickHouseOutputStream;
 import com.clickhouse.data.ClickHousePipedOutputStream;
+import com.clickhouse.data.ClickHouseSerializer;
 import com.clickhouse.data.ClickHouseUtils;
 import com.clickhouse.data.ClickHouseValue;
 import com.clickhouse.data.ClickHouseValues;
@@ -45,7 +50,9 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
     private final ClickHouseValue[] values;
     private final ClickHouseParameterMetaData paramMetaData;
     private final boolean[] flags;
+    private final int[] fixedStringColumns;
 
+    private ClickHouseSerializer[] fixedStringSerializers;
     private int counter;
     private ClickHousePipedOutputStream stream;
 
@@ -78,10 +85,34 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 connection.getTypeMap());
         flags = new boolean[size];
 
+        int[] indexes = new int[size];
+        int count = 0;
+        for (int j = 0; j < size; j++) {
+            if (hasFixedString(this.columns[j])) {
+                indexes[count++] = j;
+            }
+        }
+        fixedStringColumns = Arrays.copyOf(indexes, count);
+
         counter = 0;
         // it's important to make sure the queue has unlimited length
         stream = ClickHouseDataStreamFactory.getInstance().createPipedOutputStream(config.getWriteBufferSize(), 0,
                 config.getSocketTimeout());
+    }
+
+    private static boolean hasFixedString(ClickHouseColumn column) {
+        Deque<ClickHouseColumn> stack = new ArrayDeque<>();
+        stack.push(column);
+        while (!stack.isEmpty()) {
+            ClickHouseColumn c = stack.pop();
+            if (c.getDataType() == ClickHouseDataType.FixedString) {
+                return true;
+            }
+            for (ClickHouseColumn nested : c.getNestedColumns()) {
+                stack.push(nested);
+            }
+        }
+        return false;
     }
 
     protected void ensureParams() throws SQLException {
@@ -342,6 +373,25 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                     throw SqlExceptionUtils.clientError(ClickHouseUtils.format(
                             "Cannot set null to non-nullable column #%d [%s]", i + 1, col));
                 }
+            }
+        }
+        // the serializer rejects a FixedString value longer than the column, but each value that the
+        // processor writes stays in the stream: check the values first, so that a rejected row is not
+        // written in part
+        if (fixedStringSerializers == null) {
+            ClickHouseSerializer[] serializers = new ClickHouseSerializer[fixedStringColumns.length];
+            for (int i = 0, len = serializers.length; i < len; i++) {
+                serializers[i] = processor.getSerializer(getConfig(), columns[fixedStringColumns[i]]);
+            }
+            fixedStringSerializers = serializers;
+        }
+        for (int i = 0, len = fixedStringColumns.length; i < len; i++) {
+            int idx = fixedStringColumns[i];
+            try {
+                fixedStringSerializers[i].serialize(values[idx], ClickHouseOutputStream.empty());
+            } catch (IOException | RuntimeException e) {
+                throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
+                        idx + 1, columns[idx], e.getMessage()), e);
             }
         }
         // the actual write to the processor
