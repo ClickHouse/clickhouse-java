@@ -38,7 +38,9 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.IntFunction;
@@ -54,6 +56,13 @@ import org.slf4j.LoggerFactory;
 public class WriterStatementImpl extends PreparedStatementImpl implements PreparedStatement {
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
+
+    /**
+     * Column types that take a {@code String} value: text types, and types that hold a {@code String} as it is.
+     */
+    private static final Set<ClickHouseDataType> STRING_VALUE_TYPES = EnumSet.of(
+            ClickHouseDataType.String, ClickHouseDataType.FixedString, ClickHouseDataType.Enum8,
+            ClickHouseDataType.Enum16, ClickHouseDataType.JSON, ClickHouseDataType.Dynamic, ClickHouseDataType.Variant);
 
     /**
      * Default maximum size of the read buffer of the stream setters, in bytes or characters.
@@ -131,6 +140,24 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         out = new ByteArrayOutputStream();
         writer = new RowBinaryFormatWriter(out, tableSchema, tableSchema.hasDefaults() ?
                 ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary);
+    }
+
+    /**
+     * The writer knows the column types, so it does not cast a {@code String} to another type: a {@code String} is
+     * written only to a column of a type in {@link #STRING_VALUE_TYPES}. Values of a matching type are the
+     * responsibility of the application.
+     */
+    private void checkValueType(int parameterIndex, Object value) throws SQLException {
+        List<ClickHouseColumn> columns = tableSchema.getColumns();
+        if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
+            ClickHouseColumn column = columns.get(parameterIndex - 1);
+            // The value type of an AggregateFunction is the type of its argument, but its value is a state.
+            if (column.isAggregateFunction() || !STRING_VALUE_TYPES.contains(column.getValueDataType())) {
+                throw new SQLException("Cannot convert a String value to " + column.getOriginalTypeName()
+                        + " for column '" + column.getColumnName() + "' (parameter " + parameterIndex + ")",
+                        ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+            }
+        }
     }
 
     @Override
@@ -246,6 +273,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setString(parameterIndex, x);
     }
 
@@ -638,6 +666,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, value);
         writer.setString(parameterIndex, value);
     }
 
@@ -665,6 +694,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
                 return;
             }
         }
+        checkValueType(parameterIndex, x);
         writer.setValue(parameterIndex, x);
     }
 

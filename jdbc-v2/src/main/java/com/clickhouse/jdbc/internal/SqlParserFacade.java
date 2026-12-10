@@ -299,7 +299,7 @@ public abstract class SqlParserFacade {
          */
         static void assumeFunctionInValuesListOfRecoveredParseTree(ParsedPreparedStatement stmt) {
             if (stmt.isInsert()) {
-                LOG.debug("Assuming a function in the values list of an insert into {} that could not be parsed without errors",
+                LOG.trace("Assuming a function in the values list of an insert into {} that could not be parsed without errors",
                         stmt.getTable());
                 stmt.setUseFunction(true);
             }
@@ -321,7 +321,8 @@ public abstract class SqlParserFacade {
         private static class ParserErrorListener extends BaseErrorListener {
             @Override
             public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line, int charPositionInLine, String msg, RecognitionException e) {
-                LOG.debug("SQL syntax error at line: " + line + ", pos: " + charPositionInLine + ", " + msg);
+                // The message is not logged: it quotes the tokens of the statement.
+                LOG.debug("SQL syntax error at line: {}, pos: {}", line, charPositionInLine);
             }
         }
 
@@ -604,7 +605,7 @@ public abstract class SqlParserFacade {
         }
     }
 
-    private static void parseParameters(String originalQuery, ParsedPreparedStatement stmt) {
+    public static void parseParameters(String originalQuery, ParsedPreparedStatement stmt) {
         int len = originalQuery.length();
         for (int i = 0; i < len; i++) {
             char ch = originalQuery.charAt(i);

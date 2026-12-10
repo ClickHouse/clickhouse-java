@@ -24,6 +24,7 @@ import java.util.Random;
  * <li>Point - {@code double[]}, Ring and LineString - {@code double[][]}, Polygon and MultiLineString -
  * {@code double[][][]}, MultiPolygon - {@code double[][][][]}</li>
  * <li>Array, Tuple and Nested - {@code List}, Map - {@code LinkedHashMap}, NULL - {@code null}</li>
+ * <li>Variant - {@link VariantValue} with the alternative and its value as above</li>
  * </ul>
  */
 public interface DataTypeGenerator {
@@ -63,6 +64,18 @@ public interface DataTypeGenerator {
      *         element: strings are quoted, {@code NULL} for {@code null}; a byte string like {@link #toTsv}
      */
     String toQuotedText(Object value);
+
+    /**
+     * Type of the value in an {@code INSERT}: the column type, or for a {@code Variant} the type of the alternative
+     * that holds the value. {@link TestDataSet#getInsertSql} reads values of another type than the column type
+     * with that type and casts them to the column type.
+     *
+     * @param value one of the generated values
+     * @return type of {@link #toSqlLiteral} for the value
+     */
+    default String getInsertType(Object value) {
+        return getType();
+    }
 
     /**
      * @return server settings required to create or insert into a column of this type

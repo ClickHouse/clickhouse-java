@@ -1006,6 +1006,7 @@ client.register(ArticleViewEvent.class, client.getTableSchema(TABLE_NAME));
 Complete examples code is stored in the repo in a 'example` [folder](https://github.com/ClickHouse/clickhouse-java/tree/main/examples):
 
 - [client-v2](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/client-v2) - main set of examples.
+- [client-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/client-v2-json-processors) - example of how to read `JSONEachRow` results with Jackson and Gson (see [Reading JSONEachRow](#reading-jsoneachrow)).
 - [demo-spring-service](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/demo-spring-service) - example of how to use the client and the JDBC driver in a Spring Boot application, with observability.
 - [demo-kotlin-service](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/demo-kotlin-service) - example of how to use the client in Ktor (Kotlin) application.
 
@@ -1020,6 +1021,119 @@ can be used with any other custom reader implementation. `QueryResponse` also pr
 (no data is loaded into memory) and utilises `GenericRecord` to access data.
 
 **Note:** streaming approach requires fast read otherwise it may cause server write timeout because data is read directly from the network stream.
+
+### Reading JSONEachRow {#reading-jsoneachrow}
+
+<Note>
+The `JSONEachRow` reader is in beta. Its API and its behavior can change in a later release.
+</Note>
+
+`JSONEachRowFormatReader` reads a [`JSONEachRow`](/reference/formats/JSON/JSONEachRow) response one row at a time. It has the same accessors as `ClickHouseBinaryFormatReader`, because both implement `ClickHouseFormatReader`.
+
+The client does not include a JSON library. It gives only an interface to a JSON library: a `JsonParserFactory` creates a `JsonParser`, and the parser reads the response with the library. The client has two factories: `JacksonJsonParserFactory` for Jackson and `GsonJsonParserFactory` for Gson. Your application adds Jackson or Gson as a dependency (see [Setup of the reader](#jsoneachrow-setup)), or implements `JsonParserFactory` for a different library.
+
+#### Use cases {#jsoneachrow-use-cases}
+
+- **Read `JSON` values as objects of the JSON library.** `readValue(...)` returns a value of a `JSON`, `Map`, `Array` or `Tuple` column as the `Map` and `List` objects that the library made. Code that already uses these objects does not have to parse a string again.
+- **Convert values to the classes of your application.** Extend the factory to give the library the configuration of your application (Jackson modules and features, Gson type adapters and number policy). Then convert a value with the same library, for example `mapper.convertValue(payload, Payload.class)` (Jackson) or `gson.fromJson(gson.toJsonTree(payload), Payload.class)` (Gson). The [examples](#jsoneachrow-examples) do this with a `JSON` column.
+- **Use the JSON library that your application already has.** The client does not add a second JSON library to the classpath.
+- **Read `JSON` values through JDBC.** With the connection properties `jdbc_json_parser_factory` and `format=JSONEachRow`, `ResultSet.getObject(...)` returns a `JSON` column as a `Map` of the library (see [JSONEachRow Result Sets](/integrations/language-clients/java/jdbc#jsoneachrow)).
+
+When you need the server column types, or an accessor that the `JSONEachRow` reader does not support (see [Limitations](#jsoneachrow-limitations)), use a binary format and `client.newBinaryFormatReader(response)`.
+
+#### Setup of the reader {#jsoneachrow-setup}
+
+Add the JSON library of your factory to the application. `client-v2` declares Jackson and Gson as `provided` dependencies, so your build does not get them through the client. Without the library, the constructor of the factory fails with `NoClassDefFoundError`.
+
+Take the dependency lines for Maven or Gradle and the latest version from the official repository of the library:
+
+- `JacksonJsonParserFactory`: [Jackson databind 2.x](https://github.com/FasterXML/jackson-databind/tree/2.x) (`com.fasterxml.jackson.core:jackson-databind`). It needs version 2.11 or a later 2.x version. It does not work with Jackson 3 (`tools.jackson.core`), because Jackson 3 uses different package names.
+- `GsonJsonParserFactory`: [Gson](https://github.com/google/gson) (`com.google.code.gson:gson`). It needs version 2.8.9 or later.
+
+Then set the format `JSONEachRow` in the query settings, and give the reader a parser of the factory for each response. The reader and the factories are in the package `com.clickhouse.client.api.data_formats`, and `ClickHouseFormat` is in `com.clickhouse.data`.
+
+```java
+JsonParserFactory parserFactory = new GsonJsonParserFactory();
+QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.JSONEachRow);
+
+try (QueryResponse response = client.query("SELECT id, price, payload FROM orders", settings).get();
+     JSONEachRowFormatReader reader = new JSONEachRowFormatReader(
+             parserFactory.createJsonParser(response.getInputStream()))) {
+    while (reader.next() != null) {
+        long id = reader.getLong("id");
+        BigDecimal price = reader.getBigDecimal("price");
+        Map<String, Object> payload = reader.readValue("payload"); // JSON column
+    }
+}
+```
+
+Set the format in the settings: `QuerySettings#setFormat(ClickHouseFormat.JSONEachRow)` or the client option `format`. On ClickHouse 26.8+, the format header of the client wins over a `FORMAT` clause in the SQL. Then a `FORMAT JSONEachRow` clause alone gives a `RowBinaryWithNamesAndTypes` response, and the reader fails. `client.newBinaryFormatReader(response)` does not accept a `JSONEachRow` response and throws `IllegalArgumentException`.
+
+To use a different JSON library, implement `JsonParserFactory`:
+
+- `createJsonParser(InputStream)` returns a `JsonParser` for one response.
+- `nextRow()` of the parser returns the next row as a `Map<String, Object>`, or `null` at the end of the stream.
+- The map keeps the keys in the order of the JSON object (for example a `LinkedHashMap`). The reader takes the column order from the keys of the first row.
+- A JSON array is a `java.util.List`, a JSON object is a `Map`, and a JSON number is a `Number`. The accessors of the reader expect these classes.
+- `JsonParser` is `AutoCloseable`. `close()` of the reader calls `close()` of the parser.
+
+#### Responsibilities {#jsoneachrow-responsibilities}
+
+The reader does not parse JSON. The work is divided as follows:
+
+- **The JSON library parses the stream.** The factory creates one parser for each response, and the parser reads one row at a time.
+- **The parser decides the Java class of each value**, for example `Integer`, `Double` or `BigDecimal`. The reader does not change it. To change it, extend the factory and override `createMapper()` (Jackson) or `customize(GsonBuilder)` (Gson).
+- **The server settings decide if a number is a JSON number or a string** (see [Numbers](#jsoneachrow-numbers)).
+- **The reader gives the rows and the accessors.** It reads only `JSONEachRow`. It takes the column names from the keys of the first row, and a minimal schema from the Java classes of the values of the first row. The schema does not have the server column types. A column whose first value is `null` gets the type `String`.
+
+#### Examples {#jsoneachrow-examples}
+
+The repository has two examples that you can run. Each example creates a table with a `JSON` column `payload` and inserts rows. Then it reads the table four times: with `JacksonJsonParserFactory`, with `GsonJsonParserFactory`, and with a subclass of each factory. The subclasses change the settings of the library and convert `payload` to a `Payload` class. The examples need JDK 17 and a build of the client from the repository (see "Requirements" in the README of each example).
+
+- [client-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/client-v2-json-processors) ([`ClientV2JsonProcessorsExample.java`](https://github.com/ClickHouse/clickhouse-java/blob/main/examples/client-v2-json-processors/src/main/java/com/clickhouse/examples/client_v2/json_processors/ClientV2JsonProcessorsExample.java)): the client, with `QuerySettings#setFormat` and `JSONEachRowFormatReader`.
+- [jdbc-v2-json-processors](https://github.com/ClickHouse/clickhouse-java/tree/main/examples/jdbc-v2-json-processors) ([`JdbcV2JsonProcessorsExample.java`](https://github.com/ClickHouse/clickhouse-java/blob/main/examples/jdbc-v2-json-processors/src/main/java/com/clickhouse/examples/jdbc_v2/json_processors/JdbcV2JsonProcessorsExample.java)): the JDBC driver, with the connection properties `jdbc_json_parser_factory` and `format`.
+
+The design of the reader is in [client-v2-json-support.md](https://github.com/ClickHouse/clickhouse-java/blob/main/docs/client-v2-json-support.md).
+
+#### Numbers {#jsoneachrow-numbers}
+
+The Java class of a number depends on the parser factory and on the JSON value, not on the column type:
+
+| JSON value | `JacksonJsonParserFactory` | `GsonJsonParserFactory` |
+|------------|----------------------------|-------------------------|
+| Integer, for example `5` or `18446744073709551615` | `Integer`, `Long` or `BigInteger`: the smallest class that holds the value | `BigDecimal` |
+| Number with a fraction or an exponent, for example `0.1` | `Double` | `BigDecimal` |
+| String, for example `"18446744073709551615"` | `String` | `String` |
+
+The server removes the trailing zeros of a `Decimal` value ([`output_format_decimal_trailing_zeros`](/reference/settings/formats/output-format#output_format_decimal_trailing_zeros) is `0`), so `1.00` is the JSON integer `1`.
+
+**`Decimal` values with Jackson.** By default, the server writes `Decimal` values as JSON numbers ([`output_format_json_quote_decimals`](/reference/settings/formats/output-format#output_format_json_quote_decimals) is `0`). `JacksonJsonParserFactory` makes a `Double` of each value that has a fraction. A value with more than 15 significant digits can lose precision, and no error occurs: `toDecimal128('12345678901234567890.12', 2)` becomes `1.2345678901234567E19`. `getBigDecimal(...)` cannot restore the lost digits. To get exact values, do one of these steps:
+
+- Use `GsonJsonParserFactory`. It reads all numbers as `BigDecimal`.
+- Set the server setting `output_format_json_quote_decimals=1`. The server then writes `Decimal` values as strings, and `getBigDecimal(...)` returns the exact value. `getDouble(...)` on such a column fails with `ClassCastException`. Do not also set `json_disable_number_quoting`, because it sets `output_format_json_quote_decimals=0`.
+- Extend `JacksonJsonParserFactory` and enable `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS`. Then each number with a fraction is a `BigDecimal`, also in a `Float32` or `Float64` column.
+
+```java
+public class BigDecimalJacksonParserFactory extends JacksonJsonParserFactory {
+    @Override
+    protected ObjectMapper createMapper() {
+        return new ObjectMapper().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+    }
+}
+```
+
+**64-bit integers.** ClickHouse 25.8 and later write `Int64`, `UInt64` and larger integers as JSON numbers by default ([`output_format_json_quote_64bit_integers`](/reference/settings/formats/output-format#output_format_json_quote_64bit_integers) is `0`). Earlier versions write them as strings, and `getLong(...)` then fails with `ClassCastException`. For these versions, set the server setting `output_format_json_quote_64bit_integers=0`. The client option `json_disable_number_quoting` (a `Boolean`: `settings.setOption(ClientConfigProperties.JSON_DISABLE_NUMBER_QUOTING.getKey(), true)`) also sets it. For a `JSONEachRow` request, the option sends `output_format_json_quote_64bit_integers=0`, `output_format_json_quote_64bit_floats=0` and `output_format_json_quote_decimals=0`. It has an effect only when the settings give the format (`setFormat` or the option `format`), not when only a `FORMAT` clause in the SQL gives it.
+
+**Custom Gson factory.** `GsonJsonParserFactory` sets `ToNumberPolicy.BIG_DECIMAL` in `customize(GsonBuilder)`. An override of `customize` replaces this policy: call `super.customize(builder)` first to keep it. An override that sets no number policy makes Gson use its default policy, which makes a `Double` of each number: the `Int64` value `9007199254740993` becomes `9.007199254740992E15`.
+
+#### Limitations {#jsoneachrow-limitations}
+
+- Date and time values are JSON strings. `getLocalDate(...)` parses a `Date` value. `getLocalDateTime(...)` cannot parse the text of a `DateTime` or `DateTime64` value (`2026-12-06 01:02:03` by default), and `getOffsetDateTime(...)` can parse it only with `date_time_output_format=iso`. Read these values with `getString(...)` and parse them in the application.
+- `getByte(...)`, `getShort(...)`, `getInteger(...)` and `getLong(...)` do not check the range: `getLong(...)` on the `UInt64` value `18446744073709551615` returns `-1`, and on the `Decimal` value `1.5` returns `1`. Read `UInt64` values with `getBigInteger(...)` and `Decimal` values with `getBigDecimal(...)`, or use `getString(...)`.
+- These accessors throw `UnsupportedOperationException`: `getInstant`, `getZonedDateTime`, `getDuration`, `getTemporalAmount`, `getInet4Address`, `getInet6Address`, `getGeoPoint`, `getGeoRing`, `getGeoPolygon`, `getGeoMultiPolygon` and `getClickHouseBitmap`.
+- A JSON array is a `List` of the parser. `getList(...)` returns it, `getTuple(...)` returns it as `Object[]`, and the typed array accessors (`getIntArray(...)`, `getStringArray(...)`, ...) convert its elements. A JSON object is a `Map`: read it with `readValue(...)`. A named `Tuple` is a JSON object by default, so `getTuple(...)` fails for it.
+- An `Enum` value is its name (a `String`), so `getEnum8(...)` and `getEnum16(...)` fail. Use `getString(...)`.
+- By default, the server writes `nan`, `inf` and `-inf` as JSON `null` ([`output_format_json_quote_denormals`](/reference/settings/formats/output-format#output_format_json_quote_denormals) is `0`), so the reader cannot tell them from `NULL`. With `output_format_json_quote_denormals=1`, they are the strings `nan`, `inf` and `-inf`.
 
 ### Reading Arrays {#reading-arrays}
 
@@ -1072,6 +1186,48 @@ try (QueryResponse response = client.query("SELECT * FROM my_table").get()) {
     }
 }
 ```
+
+### Reading Totals of `WITH TOTALS` Queries {#reading-totals}
+
+The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in some formats (see [WITH TOTALS modifier](/reference/statements/select/group-by#with-totals-modifier)). Many formats do not have it, for example the `RowBinary` formats, `Native` and `JSONEachRow`. When the format has no totals row, the result has only the group rows, and the client does not raise an error.
+
+| Read path | Totals row |
+|-----------|------------|
+| `ClickHouseBinaryFormatReader` (`RowBinary` formats, `Native`), `queryAll()` and `queryRecords()` | Not available |
+| `JSONEachRowFormatReader` with the `JSONEachRow` format | Not available |
+| `JSONEachRowFormatReader` with the `JSONEachRowWithProgress` format | Not supported. The reader returns each line as a row, also the lines that are not rows (for example `progress`, and from ClickHouse 25.1 `totals`), and takes the schema from the first line. |
+| `QueryResponse#getInputStream()` with `JSON`, `JSONCompact`, `JSONEachRowWithProgress` (ClickHouse 25.1+), `TabSeparated*` or `CSV*` | Available. The application parses the stream. |
+
+Set the format with `QuerySettings#setFormat()`. On ClickHouse 26.8+, a `FORMAT` clause in the SQL has no effect when the client sends a format request header (see [Query API](#query-api)).
+
+This example reads the `totals` field of a `JSON` response with Jackson (the application adds the `jackson-databind` dependency):
+
+```java
+QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.JSON);
+String sql = "SELECT greater, sum(number) AS s FROM (SELECT number, number > 5 AS greater FROM numbers(10)) " +
+        "GROUP BY greater WITH TOTALS ORDER BY greater";
+try (QueryResponse response = client.query(sql, settings).get()) {
+    JsonNode result = new ObjectMapper().readTree(response.getInputStream());
+    JsonNode rows = result.get("data");     // the group rows
+    JsonNode totals = result.get("totals"); // the totals row
+}
+```
+
+`readTree()` keeps the whole response in memory. To stream a large result, parse the stream line by line in the application. In `TabSeparated*` and `CSV*`, the totals row comes after an empty line. In `JSONEachRowWithProgress` (ClickHouse 25.1+), the `{"totals": {...}}` line comes after the `{"row": {...}}` lines.
+
+To read the totals with each reader, replace `WITH TOTALS` with `WITH ROLLUP` (one key) or with `GROUPING SETS ((key1, key2), ())`. The result then has the totals in a usual row, the grand total row. Its key columns have the default value of their type (for example `0`), which can also be a real key value. Select `grouping(...)` to find the row: with the default settings, its value is `0` in the group rows and not `0` in the grand total row.
+
+```sql
+SELECT greater, sum(number) AS s, grouping(greater) AS is_total
+FROM (SELECT number, number > 5 AS greater FROM numbers(10))
+GROUP BY greater WITH ROLLUP
+ORDER BY is_total, greater
+```
+
+The grand total row behaves differently from the totals row:
+
+- `ORDER BY` sorts the grand total row with the group rows, and `LIMIT` can remove it. Sort by `grouping(...)` first to put it last.
+- `HAVING` applies to the grand total row, and the grand total row includes all groups. With the default [`totals_mode`](/reference/settings/session-settings/totals#totals_mode), the totals row includes only the groups that pass `HAVING`.
 
 ## Observability & Monitoring {#v2-o11y}
 

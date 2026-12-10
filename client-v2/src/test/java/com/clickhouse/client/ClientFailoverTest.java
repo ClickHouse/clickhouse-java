@@ -18,6 +18,8 @@ import java.io.ByteArrayInputStream;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 /**
  * Integration tests for endpoint failover behavior in client-v2.
  *
@@ -97,6 +99,7 @@ public class ClientFailoverTest extends BaseIntegrationTest {
                 .build()) {
             adminClient.execute("DROP TABLE IF EXISTS failover_insert_test").get(10, TimeUnit.SECONDS).close();
             adminClient.execute("CREATE TABLE failover_insert_test (val UInt32) ORDER BY ()").get(10, TimeUnit.SECONDS).close();
+            waitForTableOnAllReplicas(adminClient, "failover_insert_test");
         }
 
         try (Client client = new Client.Builder()

@@ -13,6 +13,8 @@ import com.clickhouse.client.datatypes.readers.ReaderExpectations.Expected;
 import com.clickhouse.client.testdata.DataTypeGenerator;
 import com.clickhouse.client.testdata.GenerateTestDataSet;
 import com.clickhouse.client.testdata.TestDataSet;
+import com.clickhouse.client.testdata.VariantValue;
+import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseVersion;
 import org.testng.Assert;
 import org.testng.SkipException;
@@ -61,8 +63,12 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         return true;
     }
 
-    protected boolean issueMatches(KnownIssue issue, String type, DeviationSummary deviation) {
-        return issue.matches(null, type, deviation.accessor, deviation.deviation, deviation.nullValue,
+    /**
+     * @param type    column type, or the alternative type for a value of a {@code Variant} column
+     * @param variant whether the deviation happened in a {@code Variant} column
+     */
+    protected boolean issueMatches(KnownIssue issue, String type, boolean variant, DeviationSummary deviation) {
+        return issue.matches(null, type, variant, deviation.accessor, deviation.deviation, deviation.nullValue,
                 deviation.thrown);
     }
 
@@ -105,16 +111,21 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         DataTypeGenerator generator = GenerateTestDataSet.parseType(type);
         TestDataSet dataSet = TestDataSet.of(generator);
         String name = getClass().getSimpleName().isEmpty() ? getSubjectName() : getClass().getSimpleName();
-        String table = "reader_" + name.toLowerCase(Locale.ROOT) + "_"
-                + type.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
+        String table = "reader_" + name.toLowerCase(Locale.ROOT) + "_" + GenerateTestDataSet.datasetName(type);
         Map<String, String> settings = dataSet.getRequiredSettings();
 
         dropTable(table);
         client.execute(dataSet.getCreateTableSql(table, getClusterName()), commandSettings(settings))
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
-        client.execute(dataSet.getInsertSql(table), commandSettings(settings))
-                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
         try {
+            if (generator.getType().startsWith("Variant(")) {
+                Assert.assertEquals(
+                        client.getTableSchema(table).getColumnByName(VALUE_COLUMN).getNestedColumns().size(),
+                        ClickHouseColumn.of(VALUE_COLUMN, generator.getType()).getNestedColumns().size(),
+                        "The server merged alternatives of " + type + " that are the same type");
+            }
+            client.execute(dataSet.getInsertSql(table), commandSettings(settings))
+                    .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
             Map<String, DeviationSummary> deviations = readAndVerify(dataSet, table, settings);
             testedTypes.add(type);
             List<String> failures = new ArrayList<>();
@@ -180,28 +191,34 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
     }
 
     /**
-     * Records a deviation; deviations are counted per accessor, kind, {@code NULL} value and exception class.
+     * Records a deviation; deviations are counted per accessor, kind, {@code NULL} value, exception class and the
+     * alternative of a {@code Variant} value.
      */
     protected static void record(Map<String, DeviationSummary> deviations, ReaderAccessor accessor,
             Deviation deviation, Object[] row, String by, Expected expected, Object actual) {
         boolean nullValue = row[1] == null;
+        String alternative = row[1] instanceof VariantValue
+                ? ((VariantValue) row[1]).getAlternative().getType() : null;
         Class<? extends Throwable> thrown = actual instanceof Throwable ? ((Throwable) actual).getClass() : null;
         String actualText = thrown != null ? actual.toString() : ReaderValues.describe(actual);
-        deviations.computeIfAbsent(accessor + " " + deviation + (nullValue ? " on NULL" : "") + " " + thrown,
-                k -> new DeviationSummary(accessor, deviation, nullValue, thrown, (Integer) row[0],
+        deviations.computeIfAbsent(accessor + " " + deviation + (nullValue ? " on NULL" : "") + " " + thrown
+                        + (alternative == null ? "" : " in " + alternative),
+                k -> new DeviationSummary(accessor, deviation, nullValue, thrown, alternative, (Integer) row[0],
                         "by " + by + " expected " + expected + " but got " + actualText)).count++;
     }
 
     protected static DeviationSummary readFailure(int rowCount, Exception e) {
-        DeviationSummary failure = new DeviationSummary(null, Deviation.READ_FAILURE, false, null, rowCount,
+        DeviationSummary failure = new DeviationSummary(null, Deviation.READ_FAILURE, false, null, null, rowCount,
                 "reading failed with " + e);
         failure.count = 1;
         return failure;
     }
 
     private KnownIssue findKnownIssue(String type, DeviationSummary deviation) {
+        boolean variant = type.startsWith("Variant(") || type.startsWith("AmbiguousVariant(");
+        String issueType = deviation.alternative != null ? deviation.alternative : type;
         for (KnownIssue issue : getKnownIssues()) {
-            if (issueMatches(issue, type, deviation)) {
+            if (issueMatches(issue, issueType, variant, deviation)) {
                 return issue;
             }
         }
@@ -224,23 +241,27 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         final Deviation deviation;
         final boolean nullValue;
         final Class<? extends Throwable> thrown;
+        /** alternative type of the {@code Variant} values, {@code null} for other columns and {@code NULL} */
+        final String alternative;
         final int firstRow;
         final String example;
         int count;
 
         DeviationSummary(ReaderAccessor accessor, Deviation deviation, boolean nullValue,
-                Class<? extends Throwable> thrown, int firstRow, String example) {
+                Class<? extends Throwable> thrown, String alternative, int firstRow, String example) {
             this.accessor = accessor;
             this.deviation = deviation;
             this.nullValue = nullValue;
             this.thrown = thrown;
+            this.alternative = alternative;
             this.firstRow = firstRow;
             this.example = example;
         }
 
         @Override
         public String toString() {
-            return (accessor == null ? "" : accessor + " ") + deviation + (nullValue ? " on NULL" : "") + " in " + count
+            return (accessor == null ? "" : accessor + " ") + deviation + (nullValue ? " on NULL" : "")
+                    + (alternative == null ? "" : " for " + alternative) + " in " + count
                     + " call(s), first at row " + firstRow + ": " + example;
         }
     }
