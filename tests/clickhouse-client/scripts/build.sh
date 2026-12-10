@@ -4,7 +4,8 @@
 # Usage: scripts/build.sh [<extra Maven arguments for the shim build>...]
 #
 # The extra arguments are Maven options, or goals and phases that run after
-# `package` (for example `install` or `jar:test-jar`).
+# `package` (for example `jar:test-jar`; a phase such as `install` runs the
+# whole lifecycle again). A forwarded `clean` runs before `package`.
 #
 # 1. Installs the modules that the shim uses (clickhouse-jdbc and the modules
 #    that it needs: jdbc-v2, client-v2, clickhouse-data, ...) from the current
@@ -39,6 +40,16 @@ fi
 echo "Building the shim against clickhouse-java ${revision}" >&2
 # clean first: an incremental build does not compile the shim again against the
 # new modules, and when the shim classes did not change, the shade step gets the
-# fat jar of the last build with its old module classes. The extra goals come
-# after package, so that they get the classes and the jar of this build.
-mvn "${mvn_args[@]}" -f "${RUNNER_DIR}/pom.xml" -Dclickhouse-java.version="${revision}" clean package "$@"
+# fat jar of the last build with its old module classes. The extra arguments come
+# after package, so that a goal gets the classes and the jar of this build. A
+# forwarded clean goes before package, so that it does not remove the new jar.
+clean_goals=(clean)
+build_args=(package)
+for arg in "$@"; do
+  case "${arg}" in
+    pre-clean | clean | post-clean | clean:*) clean_goals+=("${arg}") ;;
+    *) build_args+=("${arg}") ;;
+  esac
+done
+mvn "${mvn_args[@]}" -f "${RUNNER_DIR}/pom.xml" -Dclickhouse-java.version="${revision}" \
+  "${clean_goals[@]}" "${build_args[@]}"
