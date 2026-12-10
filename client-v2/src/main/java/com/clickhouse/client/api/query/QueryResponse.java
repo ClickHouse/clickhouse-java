@@ -73,6 +73,16 @@ public class QueryResponse implements AutoCloseable {
         return transportResponse.createDataInputStream();
     }
 
+    /**
+     * Closes the response and releases its connection.
+     * <p>
+     * If the response body was not read to the end, this method reads the remaining part and discards it, so that the
+     * connection pool can use the connection again. The server does not stop the query: for a large result, this
+     * method returns only after the server sent the full result. To stop a query that runs, send {@code KILL QUERY}
+     * with {@link #getQueryId()} before this method.
+     *
+     * @throws Exception if the response cannot be closed
+     */
     @Override
     public void close() throws Exception {
         try {

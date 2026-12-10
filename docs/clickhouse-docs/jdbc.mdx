@@ -826,6 +826,29 @@ try (Connection conn = dataSource.getConnection(...);
 }
 ```
 
+### Closing a `ResultSet` Before the End {#closing-a-resultset-before-the-end}
+
+When the application closes a `ResultSet` before it reads all rows (also with `Statement#close()`), the driver reads the remaining part of the response and discards it, to put the HTTP connection back into the pool. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
+
+To make this time short:
+- Add `LIMIT` to the query when the application needs only some rows.
+- Use `Statement#setMaxRows` with the connection property `jdbc_use_max_result_rows=true`: the driver sends [`max_result_rows`](/reference/settings/session-settings/max-result#max_result_rows) with `result_overflow_mode=break`. Without this property, `setMaxRows` limits only the rows of the `ResultSet`, and `close()` reads the full result.
+- Use `Statement#setQueryTimeout(seconds)`: the driver sends [`max_execution_time`](/reference/settings/session-settings/max-execution#max_execution_time) (not with `async=true`).
+- To stop a query that runs, call `Statement#cancel()` before `ResultSet#close()`. The driver sends [`KILL QUERY`](/reference/statements/kill#kill-query) with the query ID, the server stops the query, and `close()` returns at once:
+
+```java
+try (Statement stmt = conn.createStatement();
+     ResultSet rs = stmt.executeQuery("SELECT * FROM events")) {
+    while (rs.next()) {
+        // process row data
+        if (noMoreRowsNeeded()) {
+            stmt.cancel();
+            break;
+        }
+    }
+}
+```
+
 ### Queries with `WITH TOTALS` {#with-totals}
 
 A `ResultSet` does not have the totals row of a `GROUP BY ... WITH TOTALS` query. A `ResultSet` reads only a binary format (`RowBinaryWithNamesAndTypes` by default) or `JSONEachRow` (`format=JSONEachRow` with `jdbc_json_parser_factory`), and the server does not write the totals row in these formats. The `ResultSet` has only the group rows, the driver does not raise an error, and `getMoreResults()` returns `false`.

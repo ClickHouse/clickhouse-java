@@ -944,6 +944,43 @@ public void streamEvents(Client client) throws Exception {
 
 > **Reader schema source.** The one-argument `client.newBinaryFormatReader(response)` only works when the format carries its own schema (e.g. `RowBinaryWithNamesAndTypes`, `Native`). For a plain `RowBinary` stream, which has no embedded column names/types, use the two-argument overload `client.newBinaryFormatReader(response, schema)` and pass a `TableSchema`, or the reader cannot decode the rows.
 
+### Stopping a read before the end
+
+When the application closes a `QueryResponse` before it reads all rows (also with `close()` of its reader, of its `InputStream` or of `Records`), the client reads the remaining part of the response and discards it. Apache HttpClient does this to put the HTTP connection back into the pool. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
+
+To make this time short:
+
+- Add `LIMIT` to the query when the application needs only some rows.
+- Set a limit on the server:
+  - `max_result_rows` with `result_overflow_mode = 'break'` (`QuerySettings#serverSetting`): the server stops after the block in which the result gets to the limit, with no error. With the default `result_overflow_mode = 'throw'`, a larger result fails with `TOO_MANY_ROWS_OR_BYTES` (code `396`).
+  - `QuerySettings#setMaxExecutionTime(seconds)` (`max_execution_time`): the server stops the query after this time with `TIMEOUT_EXCEEDED` (code `159`).
+- To stop a query that runs, send `KILL QUERY` with its query ID before the response closes. The server then stops the query, and `close()` returns at once:
+
+```java
+try (QueryResponse response = client.query(sql).get()) {
+    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+    while (reader.hasNext()) {
+        reader.next();
+        // process row data
+        if (noMoreRowsNeeded()) {
+            String kill = "KILL QUERY WHERE query_id = '" + response.getQueryId() + "'";
+            try (QueryResponse killResponse = client.query(kill, new QuerySettings().clearSession()).get()) {
+                // the server stops the query
+            } catch (ServerException e) {
+                if (e.getCode() != ServerException.NOTHING_TO_KILL) {
+                    throw e;
+                }
+            }
+            break;
+        }
+    }
+}
+```
+
+- `KILL QUERY` uses a second connection of the pool. With `max_open_connections=1`, it cannot get a connection while the response is open.
+- `clearSession()` removes the session ID (`Client.Builder#setSessionId`) from the `KILL QUERY`. In the session of the query, the server rejects it with `SESSION_IS_LOCKED` (code `373`).
+- Since ClickHouse 26.11 (`kill_throw_if_noop=1`), `KILL QUERY` fails with `NOTHING_TO_KILL` (code `785`) when the query already ended.
+
 ### Direct InputStream access
 
 Sometimes it is more efficient to read data without materializing to any of the structures. For example, backend may request data in `JSONEachRow` format and stream it back to backend client (query should be well-designed to avoid
