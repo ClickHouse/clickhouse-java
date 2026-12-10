@@ -18,7 +18,7 @@ import WideTableWrapper from "/snippets/components/WideTableWrapper/WideTableWra
 
 <View title="v0.8+">
 
-Java client library to communicate with a DB server through its protocols. The current implementation only supports the [HTTP interface](/concepts/features/interfaces/http).
+Java client library to communicate with a DB server through its protocols. The current implementation only supports the [HTTP interface](/concepts/features/connect-to-clickhouse/protocols/http).
 The library provides its own API to send requests to a server. The library also provides tools to work with different binary data formats (RowBinary* & Native*).
 
 ## Setup {#setup}
@@ -237,7 +237,7 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 | Method | Arguments | Description | Default | Key |
 |--------|-----------|-------------|---------|-----|
 | `serverSetting(String name, String value)` | `name` - setting name<br/>`value` - setting value | Sets what settings to pass to server along with each query. Individual operation settings may override it. [List of settings](/concepts/features/configuration/settings/settings-query-level) | `none` | `none` |
-| `serverSetting(String name, Collection values)` | `name` - setting name<br/>`values` - setting values | Sets what settings to pass to server with multiple values, for example [roles](/concepts/features/interfaces/http#setting-role-with-query-parameters) | `none` | `none` |
+| `serverSetting(String name, Collection values)` | `name` - setting name<br/>`values` - setting values | Sets what settings to pass to server with multiple values, for example [roles](/concepts/features/connect-to-clickhouse/protocols/http#setting-role-with-query-parameters) | `none` | `none` |
 | `setOption("custom_settings_prefix", value)` | `value` - prefix string | Sets the prefix for custom settings passed to the server. Should be aligned with the server configuration. See [ClickHouse Docs](/concepts/features/configuration/settings/settings-query-level#custom_settings). | `custom_` | `custom_settings_prefix` |
 
 </Tab>
@@ -1300,7 +1300,7 @@ The client supports two wire-level compression mechanisms and an application pas
 
 | Mode | How it works on the wire | Supported algorithms | Read (Server → Client) | Write (Client → Server) |
 |------|--------------------------|----------------------|------------------------|-------------------------|
-| **ClickHouse Native Block Compression** *(default when `useHttpCompression` is `false`)* | Uses ClickHouse's native 25-byte framed block format with `CityHash128` checksums via query parameters `compress=1` (read) and `decompress=1` (write). | `LZ4`, `ZSTD` ([`CompressionMethod`](../client-v2/src/main/java/com/clickhouse/client/api/CompressionMethod.java)) | **Enabled by default** (`compress=true`). Automatically decompresses both `LZ4` (`0x82`) and `ZSTD` (`0x90`) blocks returned by the server. | **Disabled by default** (`decompress=false`). When enabled, compresses blocks using `ZSTD` by default (configurable to `LZ4` via `compressionMethod(...)`). |
+| **ClickHouse Native Block Compression** *(default when `useHttpCompression` is `false`)* | Uses ClickHouse's native 25-byte framed block format with `CityHash128` checksums via query parameters `compress=1` (read) and `decompress=1` (write). | `LZ4`, `ZSTD` ([`CompressionMethod`](https://github.com/ClickHouse/clickhouse-java/blob/main/client-v2/src/main/java/com/clickhouse/client/api/CompressionMethod.java)) | **Enabled by default** (`compress=true`). Automatically decompresses both `LZ4` (`0x82`) and `ZSTD` (`0x90`) blocks returned by the server. | **Disabled by default** (`decompress=false`). When enabled, compresses blocks using `ZSTD` by default (configurable to `LZ4` via `compressionMethod(...)`). |
 | **HTTP Compression** *(`useHttpCompression(true)`)* | Uses standard HTTP headers (`Accept-Encoding` for reads, `Content-Encoding` for writes) with query parameter `enable_http_compression=1`. | `lz4` *(default)*, `zstd`, `gzip`, `deflate` | Sends `Accept-Encoding: lz4` by default; override per-client or per-query with `httpHeader("Accept-Encoding", "<algo>")`. | Sends `Content-Encoding: lz4` by default; override per-client or per-insert with `httpHeader("Content-Encoding", "<algo>")`. |
 | **Application-Compressed Data** *(`appCompressedData`)* | Streams pre-compressed payloads directly to the server with `enable_http_compression=1` and `Content-Encoding: <algo>` without re-compressing on the client. | `gzip`, `lz4`, `zstd`, `deflate`, `br`, `xz`, `bz2`, `snappy` *(any format supported by the ClickHouse server)* | N/A | Enabled via `InsertSettings.appCompressedData(true, "<algo>")`. |
 
@@ -1752,7 +1752,7 @@ for (GenericRecord record : records) {
 
 <View title="v0.7.x">
 
-Java client library to communicate with a DB server through its protocols. Current implementation supports only [HTTP interface](/concepts/features/interfaces/http). The library provides own API to send requests to a server.
+Java client library to communicate with a DB server through its protocols. Current implementation supports only [HTTP interface](/concepts/features/connect-to-clickhouse/protocols/http). The library provides own API to send requests to a server.
 
 <Warning>
 **Deprecation**
