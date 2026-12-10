@@ -972,8 +972,8 @@ public class Client implements AutoCloseable {
          * Default {@code [NoHttpResponse, ConnectTimeout, ConnectionRequestTimeout, ServerRetryable]}
          * Use {@link ClientFaultCause#None} to disable retries.
          * After {@code NoHttpResponse} or {@code SocketTimeout}, the server can have run the request already, so
-         * {@code query} and {@code execute} send a statement again only when the client recognizes it as a read
-         * statement. The insert methods send their data again.
+         * {@code query}, {@code queryStream} and {@code execute} send a statement again only when the client
+         * recognizes it as a read statement. The insert methods send their data again.
          *
          * @param causes - list of causes
          * @return
