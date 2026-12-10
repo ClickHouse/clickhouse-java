@@ -74,7 +74,18 @@ public final class ParsedPreparedStatement {
         this.insertColumns = insertColumns;
     }
 
+    /**
+     * Returns the table that the statement names, with its database when the statement names one
+     * ({@code db.table}). The names are without quotes, so the value is not an SQL identifier.
+     */
     public String getTable() {
+        return database != null && table != null ? database + "." + table : table;
+    }
+
+    /**
+     * Returns the name of the table that the statement names, without its database and without quotes.
+     */
+    public String getTableName() {
         return table;
     }
 

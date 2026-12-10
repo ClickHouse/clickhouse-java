@@ -7,6 +7,7 @@ import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.observability.MetricsRecorder;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QuerySettings;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
@@ -469,13 +470,21 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
              * - INSERT INTO t VALUES (now(), ?, 1), (now(), ?, 2) !# multiple values list
              * - INSERT INTO t SELECT ?, ?, ? !# insert from select
              * - INSERT INTO [TABLE] FUNCTION f(...) VALUES (?) !# the target is a table function
+             * - INSERT INTO `a.b`.t VALUES (?) !# the parsed database name has a dot, so its parts are not known
              * - the target table could not be resolved from the statement
              */
             String table = parsedStatement.getTable();
+            String database = parsedStatement.getDatabase();
             if (!parsedStatement.isInsertWithSelect() && parsedStatement.getAssignValuesGroups() == 1
                     && !parsedStatement.isUseFunction()
-                    && table != null && !ClickHouseSqlStatement.DEFAULT_TABLE.equals(table)) {
-                TableSchema tableSchema = client.getTableSchema(table, schema);
+                    && table != null && !ClickHouseSqlStatement.DEFAULT_TABLE.equals(table)
+                    && (database == null || database.indexOf('.') < 0)) {
+                // The parser gives the names without quotes; the schema lookup and the insert need them quoted.
+                String quotedTable = SQLUtils.enquoteIdentifier(parsedStatement.getTableName());
+                if (database != null) {
+                    quotedTable = SQLUtils.enquoteIdentifier(database) + "." + quotedTable;
+                }
+                TableSchema tableSchema = client.getTableSchema(quotedTable, schema);
                 return new WriterStatementImpl(this, sql, tableSchema, parsedStatement);
             }
         }

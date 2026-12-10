@@ -449,10 +449,29 @@ public abstract class BaseSqlParserFacadeTest {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.getTable(), expectedTable, "Table name mismatch for: " + sql);
-        if (!javaCcBackend) {
-            // JavaCC reports the database only as part of the table name
-            Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
-        }
+        Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
+    }
+
+    @DataProvider(name = "insertTargetPartsDP")
+    public static Object[][] insertTargetPartsDP() {
+        return new Object[][] {
+                {"INSERT INTO t VALUES (?)", null, "t", "t"},
+                {"INSERT INTO db.t VALUES (?)", "db", "t", "db.t"},
+                {"INSERT INTO `a.b` VALUES (?)", null, "a.b", "a.b"},
+                {"INSERT INTO db.`a.b` VALUES (?)", "db", "a.b", "db.a.b"},
+                {"INSERT INTO `my-db`.`t?q` VALUES (?)", "my-db", "t?q", "my-db.t?q"},
+                {"INSERT INTO \"my-db\".\"t\"\"q\" VALUES (?)", "my-db", "t\"q", "my-db.t\"q"},
+        };
+    }
+
+    @Test(dataProvider = "insertTargetPartsDP")
+    public void testInsertTargetParts(String sql, String expectedDatabase, String expectedTableName,
+                                      String expectedTable) {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
+        Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
+        Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
+        Assert.assertEquals(stmt.getTableName(), expectedTableName, "Table name mismatch for: " + sql);
+        Assert.assertEquals(stmt.getTable(), expectedTable, "Table mismatch for: " + sql);
     }
 
     @Test(dataProvider = "antlr4HeredocStatementsDP")

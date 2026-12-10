@@ -734,7 +734,7 @@ How a `PreparedStatement` sends its parameter values depends on the statement an
 - The driver sends the values in `RowBinary` format, not in the SQL text, only when all these conditions are true:
   - `beta.row_binary_for_simple_insert` is `true` (the default is `false`).
   - The statement is an `INSERT INTO ... VALUES` with one `VALUES` list, and each value in the list is a `?`. For example, `INSERT INTO t VALUES (?, ?)` or `INSERT INTO t (c1, c2) VALUES (?, ?)`.
-  - The target is a table that the driver can find in the statement, not a table function (`INSERT INTO FUNCTION ...`).
+  - The target is a table that the driver can find in the statement, not a table function (`INSERT INTO FUNCTION ...`), and the name of its database has no dot.
 - In all other cases, the driver puts the values into the SQL text on the client side, and then sends the SQL text to the server.
   This includes each `SELECT`, each `INSERT INTO ... SELECT`, and each `INSERT` that has a literal, a function or an expression in its `VALUES` list (`VALUES (1, ?)`, `VALUES (now(), ?)`, `VALUES (? + 1)`) or that has more than one `VALUES` list.
 
