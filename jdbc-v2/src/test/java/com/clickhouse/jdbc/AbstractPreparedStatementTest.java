@@ -25,8 +25,10 @@ import org.testng.annotations.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.sql.Array;
@@ -65,6 +67,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 
 import static org.testng.Assert.assertEquals;
@@ -1459,6 +1462,39 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     private static final byte[] NOT_UTF8 = {0x00, (byte) 0xFF, (byte) 0x80, 0x41};
 
+    /**
+     * A cut UTF-8 sequence, an overlong form, a surrogate, a quote, a backslash and a byte that UTF-8 never has.
+     */
+    private static final byte[] INVALID_UTF8 = {(byte) 0xC5, (byte) 0xBC, (byte) 0xC3, (byte) 0xC0, (byte) 0xAF,
+            (byte) 0xED, (byte) 0xA0, (byte) 0x80, '\'', '\\', (byte) 0xF5, 0x41};
+
+    /**
+     * Stream of {@code data} whose first three reads return 0.
+     */
+    private static InputStream zeroReadsFirst(byte[] data) {
+        return new ByteArrayInputStream(data) {
+            private int zeroReads = 3;
+
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                return zeroReads-- > 0 ? 0 : super.read(buffer, offset, length);
+            }
+        };
+    }
+
+    private static Reader brokenReader(IntSupplier read) {
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) {
+                return read.getAsInt();
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
     @DataProvider(name = "streamSetterValues")
     public static Object[][] streamSetterValues() {
         return new Object[][] {
@@ -1466,17 +1502,22 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setBinaryStream(long) prefix", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 3L), "C5BCC3"},
                 {"setBinaryStream(long) not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8), 3L), "00FF80"},
                 {"setBinaryStream not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
+                {"setBinaryStream invalid UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(INVALID_UTF8)), "C5BCC3C0AFEDA080275CF541"},
                 {"setBinaryStream(long) zero length", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 0L), ""},
                 {"setBinaryStream(long) null", (StreamBinder) s -> s.setBinaryStream(1, null, 3L), null},
                 {"setBlob(long) not UTF-8", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(NOT_UTF8), 4L), "00FF8041"},
                 {"setBlob not UTF-8", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
                 {"setAsciiStream(long)", (StreamBinder) s -> s.setAsciiStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7L), "C5BCC3B3C58277"},
+                {"setAsciiStream(long) zero reads", (StreamBinder) s -> s.setAsciiStream(1, zeroReadsFirst(TURTLE_UTF8), 7L), "C5BCC3B3C58277"},
                 {"setUnicodeStream", (StreamBinder) s -> s.setUnicodeStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7), "C5BCC3B3C58277"},
                 {"setCharacterStream(long)", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
                 {"setNCharacterStream(long)", (StreamBinder) s -> s.setNCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
                 {"setClob(long)", (StreamBinder) s -> s.setClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
                 {"setNClob(long)", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
-                {"setObject InputStream", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8), Types.VARCHAR, 7), "C5BCC3B3C58277"},
+                {"setClob", (StreamBinder) s -> s.setClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
+                {"setNClob", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
+                {"setObject InputStream", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8)), "C5BCC3B3C58277"},
+                {"setObject InputStream with length", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8), Types.VARCHAR, 7), "C5BCC3B3C58277"},
                 {"setObject Reader", (StreamBinder) s -> s.setObject(1, new StringReader("żółw"), JDBCType.VARCHAR, 2), "C5BCC3B3"},
         };
     }
@@ -1505,8 +1546,21 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setClob longer than length", (StreamBinder) s -> s.setClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setNClob longer than length", (StreamBinder) s -> s.setNClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setBlob longer than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 6L), "07000"},
+                {"setBlob shorter than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 8L), "07000"},
+                {"setNClob shorter than length", (StreamBinder) s -> s.setNClob(1, new StringReader("ab"), 3L), "07000"},
+                {"setBinaryStream read failure", (StreamBinder) s -> s.setBinaryStream(1, new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new IOException("injected read failure");
+                    }
+                }), "07000"},
+                {"setCharacterStream unchecked read failure", (StreamBinder) s -> s.setCharacterStream(1, brokenReader(() -> {
+                    throw new IllegalStateException("injected read failure");
+                })), "07000"},
+                {"setCharacterStream read returns -2", (StreamBinder) s -> s.setCharacterStream(1, brokenReader(() -> -2)), "07000"},
                 {"setCharacterStream negative length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), -1L), "HY000"},
                 {"setBinaryStream null with negative length", (StreamBinder) s -> s.setBinaryStream(1, null, -1), "HY000"},
+                {"setBinaryStream length too large", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), (long) Integer.MAX_VALUE), "HY000"},
         };
     }
 
@@ -1539,6 +1593,29 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 assertEquals(Arrays.asList(rs.getString(1), rs.getString(2), rs.getString(3)),
                         Arrays.asList("abc", "abc", "abc"));
                 assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testBinaryStreamIsSentAsStringLiteral() throws Exception {
+        byte[] large = new byte[150 * 1024];
+        Arrays.fill(large, (byte) 'a');
+        try (Connection conn = getJdbcConnection()) {
+            try (PreparedStatement stmt = conn.prepareStatement("SELECT length(?)")) {
+                stmt.setBinaryStream(1, new ByteArrayInputStream(large), large.length);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getInt(1), large.length);
+                }
+            }
+            try (PreparedStatement stmt = conn.prepareStatement(
+                    "SELECT getSetting('log_comment') SETTINGS log_comment = ?")) {
+                stmt.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8));
+                try (ResultSet rs = stmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getString(1), "żółw");
+                }
             }
         }
     }

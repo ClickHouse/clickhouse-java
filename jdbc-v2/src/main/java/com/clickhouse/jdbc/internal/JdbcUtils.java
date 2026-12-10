@@ -664,6 +664,88 @@ public class JdbcUtils {
     }
 
     /**
+     * Converts given byte array to a string literal that the server reads as the same bytes. A valid UTF-8 sequence
+     * is written as its text, with {@code \} and {@code '} escaped as for a {@code String} value, so the literal of
+     * valid UTF-8 text is the same as the literal of that text. Each other byte is written as {@code \xHH}.
+     *
+     * @param bytes byte array
+     * @return non-null literal
+     */
+    public static String convertToStringLiteral(byte[] bytes) {
+        int len = bytes != null ? bytes.length : 0;
+        StringBuilder literal = new StringBuilder(len + 2);
+        literal.append('\'');
+        int i = 0;
+        while (i < len) {
+            int b = bytes[i] & 0xFF;
+            if (b < 0x80) {
+                if (b == '\\' || b == '\'') {
+                    literal.append('\\');
+                }
+                literal.append((char) b);
+                i++;
+                continue;
+            }
+            int sequenceLength = utf8SequenceLength(bytes, i, len);
+            if (sequenceLength == 0) {
+                literal.append("\\x").append((char) HEX_ARRAY[b >>> 4]).append((char) HEX_ARRAY[b & 0x0F]);
+                i++;
+            } else {
+                int codePoint = b & (0x7F >> sequenceLength);
+                for (int end = i + sequenceLength; ++i < end; ) {
+                    codePoint = (codePoint << 6) | (bytes[i] & 0x3F);
+                }
+                literal.appendCodePoint(codePoint);
+            }
+        }
+        return literal.append('\'').toString();
+    }
+
+    /**
+     * @return the length of the UTF-8 sequence of 2 to 4 bytes that starts at {@code offset}, or 0 when the bytes at
+     *         {@code offset} are not a valid sequence (RFC 3629: no overlong form, no surrogate, at most U+10FFFF)
+     */
+    private static int utf8SequenceLength(byte[] bytes, int offset, int end) {
+        int first = bytes[offset] & 0xFF;
+        int length;
+        int secondMin = 0x80;
+        int secondMax = 0xBF;
+        if (first >= 0xC2 && first <= 0xDF) {
+            length = 2;
+        } else if (first >= 0xE0 && first <= 0xEF) {
+            length = 3;
+            if (first == 0xE0) {
+                secondMin = 0xA0;
+            } else if (first == 0xED) {
+                secondMax = 0x9F;
+            }
+        } else if (first >= 0xF0 && first <= 0xF4) {
+            length = 4;
+            if (first == 0xF0) {
+                secondMin = 0x90;
+            } else if (first == 0xF4) {
+                secondMax = 0x8F;
+            }
+        } else {
+            return 0;
+        }
+        if (end - offset < length) {
+            return 0;
+        }
+        int second = bytes[offset + 1] & 0xFF;
+        if (second < secondMin || second > secondMax) {
+            return 0;
+        }
+        for (int i = offset + 2; i < offset + length; i++) {
+            int next = bytes[i] & 0xFF;
+            if (next < 0x80 || next > 0xBF) {
+                return 0;
+            }
+        }
+        return length;
+    }
+
+    /**
      * Decodes a hex string into a byte array.
      * Each pair of characters in the input is interpreted as a hexadecimal byte value.
      *

@@ -627,7 +627,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readStream(parameterIndex, x, length));
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, length));
     }
 
     @Override
@@ -645,7 +645,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
@@ -669,7 +669,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBlob(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
@@ -835,6 +835,8 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                 return QUOTE + ((InetAddress) x).getHostAddress() + QUOTE;
             } else if (x instanceof byte[]) {
                 return JdbcUtils.convertToUnhexExpression((byte[]) x);
+            } else if (x instanceof BinaryStreamValue) {
+                return JdbcUtils.convertToStringLiteral(((BinaryStreamValue) x).bytes);
             } else if (x instanceof java.sql.Array) {
                 com.clickhouse.jdbc.types.Array array = (com.clickhouse.jdbc.types.Array) x;
                 int nestedLevel = Math.max(1, array.getNestedLevel());
@@ -1047,17 +1049,39 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     }
 
     /**
+     * The bytes of a binary stream parameter ({@code setBinaryStream} or {@code setBlob}). {@link #encodeObject}
+     * sends them as a string literal of the same bytes, see {@link JdbcUtils#convertToStringLiteral(byte[])}.
+     */
+    private static final class BinaryStreamValue {
+        private final byte[] bytes;
+
+        private BinaryStreamValue(byte[] bytes) {
+            this.bytes = bytes;
+        }
+    }
+
+    /**
+     * Reads the bytes of a binary stream parameter: at most {@code length} bytes.
+     *
+     * @return the bytes, or {@code null} when {@code x} is {@code null}
+     */
+    private BinaryStreamValue readBinary(int parameterIndex, InputStream x, long length) throws SQLException {
+        byte[] bytes = readStream(parameterIndex, x, length);
+        return bytes == null ? null : new BinaryStreamValue(bytes);
+    }
+
+    /**
      * Reads the value of {@code setBlob} with a length. JDBC requires that the stream contains exactly {@code length}
      * bytes, so a stream that has more bytes fails too.
      *
      * @return the bytes, or {@code null} when {@code x} is {@code null}
      */
-    private byte[] readLob(int parameterIndex, InputStream x, long length) throws SQLException {
-        byte[] bytes = readStream(parameterIndex, x, length);
-        if (bytes != null) {
+    private BinaryStreamValue readLob(int parameterIndex, InputStream x, long length) throws SQLException {
+        BinaryStreamValue value = readBinary(parameterIndex, x, length);
+        if (value != null) {
             checkNoDataAfterLength(parameterIndex, length, x::read, new byte[1]);
         }
-        return bytes;
+        return value;
     }
 
     /**
@@ -1148,7 +1172,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                 int maxReadSize = (int) Math.min(streamBufferSize, length - filled);
                 int readSize = Math.min(maxReadSize, capacity - filled);
                 int readCount = readSize == 0 ? 0 : source.read(destination, filled, readSize);
-                if (readCount > readSize) {
+                if (readCount > readSize || readCount < -1) {
                     throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
                 }
                 if (readCount > 0) {
@@ -1168,7 +1192,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                 checkStreamEnd(parameterIndex, length, filled);
             }
             return filled == capacity ? destination : copyOf.apply(destination, filled);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
@@ -1187,10 +1211,18 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         return (int) next;
     }
 
+    /**
+     * @param length number of bytes or characters of the stream, or {@link Long#MAX_VALUE} for a stream with no length
+     * @throws SQLException when the length is negative, or larger than the largest value that the driver can read
+     */
     private static void checkStreamLength(int parameterIndex, long length) throws SQLException {
         if (length < 0) {
             throw new SQLException("Stream length cannot be negative: " + length + " (parameter " + parameterIndex
                     + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        if (length > MAX_STREAM_VALUE_LENGTH && length != Long.MAX_VALUE) {
+            throw new SQLException("Stream length " + length + " is larger than " + MAX_STREAM_VALUE_LENGTH
+                    + " (parameter " + parameterIndex + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
     }
 
@@ -1227,14 +1259,16 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         try {
             for (int zeroReads = 0; zeroReads < MAX_ZERO_READS_IN_A_ROW; zeroReads++) {
                 int readCount = source.read(buffer, 0, 1);
-                if (readCount < 0) {
+                if (readCount > 1 || readCount < -1) {
+                    throw new IOException("The stream returned " + readCount + " for a read of at most 1");
+                } else if (readCount == -1) {
                     return;
-                } else if (readCount > 0) {
+                } else if (readCount == 1) {
                     throw new SQLException("The stream of parameter " + parameterIndex + " is longer than its length "
                             + length, ExceptionUtils.SQL_STATE_SQL_ERROR);
                 }
             }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
                     ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
