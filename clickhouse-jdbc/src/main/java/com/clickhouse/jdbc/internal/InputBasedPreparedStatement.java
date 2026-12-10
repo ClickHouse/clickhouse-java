@@ -406,6 +406,15 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
     }
 
     private void writeBufferedRow(ClickHouseDataProcessor processor) throws SQLException {
+        try {
+            // makes the serializers of all columns
+            processor.getColumns();
+        } catch (RuntimeException e) {
+            resetDataProcessor();
+            throw SqlExceptionUtils.clientError(e);
+        }
+
+        boolean written = false;
         int i = 0;
         try {
             for (int len = values.length; i < len; i++) {
@@ -414,16 +423,20 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             rowOutput.flush();
             rowBytes.writeTo(stream);
             rowBytes.reset();
+            written = true;
         } catch (IOException | RuntimeException e) {
-            // the row is not in the stream: drop the part of it that was written, and the processor
-            rowOutput = null;
-            rowBytes = null;
-            resetDataProcessor();
             if (i < values.length) {
                 throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
                         i + 1, columns[i], e.getMessage()), e);
             }
             throw SqlExceptionUtils.handle(e);
+        } finally {
+            if (!written) {
+                // the row is not in the stream: drop the part of it that was written, and the processor
+                rowOutput = null;
+                rowBytes = null;
+                resetDataProcessor();
+            }
         }
     }
 
