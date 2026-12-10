@@ -292,6 +292,14 @@ public class InsertTests extends BaseIntegrationTest {
         initTable(tableName, "CREATE TABLE " + tableName + " (str String, int32 Int32) ORDER BY ()");
         final int rows = 50_000;
         final String queryId = settings.getQueryId();
+        final QuerySettings querySettings = new QuerySettings().setQueryId(queryId);
+        // The body of each case must fit in one insert block: the server stores a block that it completed before
+        // the request was cancelled.
+        for (String[] setting : new String[][] {{"max_insert_block_size", "1048449"},
+                {"min_insert_block_size_rows", "1048449"}, {"min_insert_block_size_bytes", "268402944"}}) {
+            settings.serverSetting(setting[0], setting[1]);
+            querySettings.serverSetting(setting[0], setting[1]);
+        }
 
         Exception e = Assert.expectThrows(Exception.class, () -> {
             switch (operation) {
@@ -342,6 +350,17 @@ public class InsertTests extends BaseIntegrationTest {
                         out.write('\n');
                     }, ClickHouseFormat.TSV, settings).get(30, TimeUnit.SECONDS).close();
                     break;
+                case "flush_after_close":
+                    client.insert(tableName, out -> {
+                        for (int i = 0; i < rows; i++) {
+                            out.write((RandomStringUtils.randomAlphanumeric(100) + "\t" + i + "\n")
+                                    .getBytes(StandardCharsets.UTF_8));
+                        }
+                        out.close();
+                        out.flush();
+                        throw new IOException(causeMessage);
+                    }, ClickHouseFormat.TSV, settings).get(30, TimeUnit.SECONDS).close();
+                    break;
                 case "sql":
                     client.queryStream(out -> {
                         out.write(("INSERT INTO " + tableName + " VALUES ").getBytes(StandardCharsets.UTF_8));
@@ -350,7 +369,7 @@ public class InsertTests extends BaseIntegrationTest {
                                     .getBytes(StandardCharsets.UTF_8));
                         }
                         throw new IOException(causeMessage);
-                    }, new QuerySettings().setQueryId(queryId)).get(30, TimeUnit.SECONDS).close();
+                    }, querySettings).get(30, TimeUnit.SECONDS).close();
                     break;
                 case "closing_sql":
                     client.queryStream(out -> {
@@ -361,7 +380,7 @@ public class InsertTests extends BaseIntegrationTest {
                             }
                             throw new IOException(causeMessage);
                         }
-                    }, new QuerySettings().setQueryId(queryId)).get(30, TimeUnit.SECONDS).close();
+                    }, querySettings).get(30, TimeUnit.SECONDS).close();
                     break;
                 default:
                     fail("Unknown operation " + operation);
@@ -382,6 +401,7 @@ public class InsertTests extends BaseIntegrationTest {
                 {"writer", IOException.class, "body source failed"},
                 {"closing_writer", IOException.class, "body source failed"},
                 {"write_after_close", IOException.class, "Stream already closed"},
+                {"flush_after_close", IOException.class, "body source failed"},
                 {"sql", IOException.class, "body source failed"},
                 {"closing_sql", IOException.class, "body source failed"},
         };
@@ -435,12 +455,15 @@ public class InsertTests extends BaseIntegrationTest {
 
     /**
      * Waits until the server ends the query and returns the type of its last {@code system.query_log} record, or
-     * {@code null} when the server did not log an end of the query within the timeout.
+     * {@code null} when the server did not log an end of the query within the timeout. Cloud flushes the log by
+     * itself.
      */
     private String waitForQueryEnd(String queryId) throws Exception {
         long deadline = System.currentTimeMillis() + 30_000;
         while (System.currentTimeMillis() < deadline) {
-            client.execute("SYSTEM FLUSH LOGS" + onCluster()).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS).close();
+            if (!isCloud()) {
+                client.execute("SYSTEM FLUSH LOGS" + onCluster()).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS).close();
+            }
             List<GenericRecord> records = client.queryAll("SELECT toString(type) AS type FROM clusterAllReplicas('default', system.query_log)"
                     + " WHERE query_id = '" + queryId + "' AND type != 'QueryStart' AND event_date >= today() - 1");
             if (!records.isEmpty()) {
