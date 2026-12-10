@@ -27,6 +27,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Connection;
@@ -1445,6 +1446,140 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                     assertEquals(rs.getString(2), value.subSequence(0, 10));
                     assertFalse(rs.next());
                 }
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface StreamBinder {
+        void bind(PreparedStatement stmt) throws Exception;
+    }
+
+    private static final byte[] TURTLE_UTF8 = "żółw".getBytes(StandardCharsets.UTF_8); // 7 bytes, 4 characters
+
+    private static final byte[] NOT_UTF8 = {0x00, (byte) 0xFF, (byte) 0x80, 0x41};
+
+    @DataProvider(name = "streamSetterValues")
+    public static Object[][] streamSetterValues() {
+        return new Object[][] {
+                {"setBinaryStream(int)", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7), "C5BCC3B3C58277"},
+                {"setBinaryStream(long) prefix", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 3L), "C5BCC3"},
+                {"setBinaryStream(long) not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8), 3L), "00FF80"},
+                {"setBinaryStream not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
+                {"setBinaryStream(long) zero length", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 0L), ""},
+                {"setBinaryStream(long) null", (StreamBinder) s -> s.setBinaryStream(1, null, 3L), null},
+                {"setBlob(long) not UTF-8", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(NOT_UTF8), 4L), "00FF8041"},
+                {"setBlob not UTF-8", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
+                {"setAsciiStream(long)", (StreamBinder) s -> s.setAsciiStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7L), "C5BCC3B3C58277"},
+                {"setUnicodeStream", (StreamBinder) s -> s.setUnicodeStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7), "C5BCC3B3C58277"},
+                {"setCharacterStream(long)", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
+                {"setNCharacterStream(long)", (StreamBinder) s -> s.setNCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
+                {"setClob(long)", (StreamBinder) s -> s.setClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
+                {"setNClob(long)", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
+                {"setObject InputStream", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8), Types.VARCHAR, 7), "C5BCC3B3C58277"},
+                {"setObject Reader", (StreamBinder) s -> s.setObject(1, new StringReader("żółw"), JDBCType.VARCHAR, 2), "C5BCC3B3"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "streamSetterValues")
+    public void testStreamSetterValue(String setter, StreamBinder binder, String expectedHex) throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ? AS v, hex(v)")) {
+            binder.bind(stmt);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(rs.getString(2), expectedHex, setter);
+                assertFalse(rs.next());
+            }
+        }
+    }
+
+    @DataProvider(name = "invalidStreamSetterValues")
+    public static Object[][] invalidStreamSetterValues() {
+        return new Object[][] {
+                {"setBinaryStream shorter than length", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 8L), "07000"},
+                {"setAsciiStream shorter than length", (StreamBinder) s -> s.setAsciiStream(1, new ByteArrayInputStream(TURTLE_UTF8), 8), "07000"},
+                {"setCharacterStream shorter than length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), 3L), "07000"},
+                {"setObject Reader shorter than length", (StreamBinder) s -> s.setObject(1, new StringReader("ab"), Types.VARCHAR, 3), "07000"},
+                {"setClob shorter than length", (StreamBinder) s -> s.setClob(1, new StringReader("ab"), 3L), "07000"},
+                {"setClob longer than length", (StreamBinder) s -> s.setClob(1, new StringReader("abcdef"), 3L), "07000"},
+                {"setNClob longer than length", (StreamBinder) s -> s.setNClob(1, new StringReader("abcdef"), 3L), "07000"},
+                {"setBlob longer than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 6L), "07000"},
+                {"setCharacterStream negative length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), -1L), "HY000"},
+                {"setBinaryStream null with negative length", (StreamBinder) s -> s.setBinaryStream(1, null, -1), "HY000"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "invalidStreamSetterValues")
+    public void testStreamSetterFailsForInvalidLength(String setter, StreamBinder binder, String sqlState)
+            throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ?")) {
+            SQLException thrown = expectThrows(SQLException.class, () -> binder.bind(stmt));
+            assertEquals(thrown.getSQLState(), sqlState, setter);
+            assertTrue(thrown.getMessage().contains("parameter 1"), thrown.getMessage());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testStreamSettersReadOnlyLengthAndKeepStreamOpen() throws Exception {
+        ByteArrayInputStream binary = new ByteArrayInputStream("abcdef".getBytes(StandardCharsets.UTF_8));
+        StringReader chars = new StringReader("abcdef");
+        StringReader whole = new StringReader("abc");
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ? AS v1, ? AS v2, ? AS v3")) {
+            stmt.setBinaryStream(1, binary, 3L);
+            stmt.setCharacterStream(2, chars, 3L);
+            stmt.setCharacterStream(3, whole);
+            assertEquals(binary.read(), 'd');
+            assertEquals(chars.read(), 'd');
+            assertEquals(whole.read(), -1);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(Arrays.asList(rs.getString(1), rs.getString(2), rs.getString(3)),
+                        Arrays.asList("abc", "abc", "abc"));
+                assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testInsertStreamSetterValues() throws Exception {
+        String table = tablePrefix() + "stream_values";
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection conn = getJdbcConnection(properties)) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("DROP TABLE IF EXISTS " + table);
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v String, tail Float64) ORDER BY id");
+            }
+
+            try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                stmt.setInt(1, 1);
+                stmt.setBinaryStream(2, new ByteArrayInputStream(NOT_UTF8), 3L);
+                stmt.setDouble(3, 1.5);
+                stmt.addBatch();
+                stmt.setInt(1, 2);
+                stmt.setBlob(2, new ByteArrayInputStream(TURTLE_UTF8), 7L);
+                stmt.setDouble(3, 2.5);
+                stmt.addBatch();
+                stmt.setInt(1, 3);
+                stmt.setClob(2, new StringReader("ż'ółw"), 5L);
+                stmt.setDouble(3, 3.5);
+                stmt.addBatch();
+                stmt.executeBatch();
+            }
+
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT id, hex(v), tail FROM " + table + " ORDER BY id")) {
+                List<List<Object>> rows = new ArrayList<>();
+                while (rs.next()) {
+                    rows.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getDouble(3)));
+                }
+                assertEquals(rows, Arrays.asList(
+                        Arrays.asList(1, "00FF80", 1.5),
+                        Arrays.asList(2, "C5BCC3B3C58277", 2.5),
+                        Arrays.asList(3, "C5BC27C3B3C58277", 3.5)));
             }
         }
     }
