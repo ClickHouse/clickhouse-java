@@ -3,6 +3,7 @@ package com.clickhouse.data.format;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import org.testng.Assert;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataConfig;
@@ -487,6 +489,53 @@ public class ClickHouseRowBinaryProcessorTest extends BaseDataProcessorTest {
         Assert.assertEquals(bas.toByteArray(),
                 BinaryStreamUtilsTest.generateBytes(1, 3, 1, 0x61, 1, 3, 0, 1, 0x62, 0, 1, 2, 0, 1,
                         0x63, 0, 2, 1, 0));
+    }
+
+    @DataProvider(name = "fixedStringValues")
+    private Object[][] getFixedStringValues() {
+        byte[] abc = new byte[] { 0x61, 0x62, 0x63 };
+        Object[][] values = new Object[][] {
+                { "abc", abc },
+                { abc, abc },
+                { "a", new byte[] { 0x61, 0, 0 } },
+                { new byte[] { 0x61 }, new byte[] { 0x61, 0, 0 } },
+                { "", new byte[] { 0, 0, 0 } },
+                { "abcd", null },
+                { "abcd".getBytes(StandardCharsets.UTF_8), null },
+                { "\u00e4\u00f6", null },
+        };
+        Object[][] params = new Object[values.length * 2][];
+        for (int i = 0; i < values.length; i++) {
+            params[i * 2] = new Object[] { false, values[i][0], values[i][1] };
+            params[i * 2 + 1] = new Object[] { true, values[i][0], values[i][1] };
+        }
+        return params;
+    }
+
+    @Test(dataProvider = "fixedStringValues", groups = { "unit" })
+    public void testSerializeFixedString(boolean useBinaryString, Object value, byte[] expected) throws IOException {
+        ClickHouseDataConfig config = new ClickHouseTestDataConfig() {
+            @Override
+            public boolean isUseBinaryString() {
+                return useBinaryString;
+            }
+        };
+        ClickHouseColumn column = ClickHouseColumn.of("a", "FixedString(3)");
+        ClickHouseValue v = column.newValue(config);
+        if (value instanceof byte[]) {
+            v.update((byte[]) value);
+        } else {
+            v.update((String) value);
+        }
+        ByteArrayOutputStream bas = new ByteArrayOutputStream();
+        try (ClickHouseOutputStream out = ClickHouseOutputStream.of(bas)) {
+            if (expected == null) {
+                Assert.assertThrows(IllegalArgumentException.class, () -> serialize(v, config, column, out));
+            } else {
+                serialize(v, config, column, out);
+            }
+        }
+        Assert.assertEquals(bas.toByteArray(), expected == null ? new byte[0] : expected);
     }
 
     @Test(groups = { "unit" })

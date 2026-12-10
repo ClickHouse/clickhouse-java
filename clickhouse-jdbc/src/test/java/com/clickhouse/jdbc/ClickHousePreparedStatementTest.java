@@ -129,6 +129,22 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
         };
     }
 
+    @DataProvider(name = "fixedStringValues")
+    private Object[][] getFixedStringValues() {
+        byte[] exact = "abcd".getBytes(StandardCharsets.UTF_8);
+        byte[] tooLong = "abcde".getBytes(StandardCharsets.UTF_8);
+        byte[] shorter = "ab".getBytes(StandardCharsets.UTF_8);
+        return new Object[][] {
+                new Object[] { "fixed", "FixedString(4)", "abcd", "abcde", "ab", "hex(x)" },
+                new Object[] { "fixed_bytes", "FixedString(4)", exact, tooLong, shorter, "hex(x)" },
+                new Object[] { "nullable", "Nullable(FixedString(4))", "abcd", "\u00e4\u00f6\u00fc", "ab", "hex(x)" },
+                new Object[] { "low_cardinality", "LowCardinality(FixedString(4))", "abcd", "abcde", "ab", "hex(x)" },
+                new Object[] { "array", "Array(FixedString(4))", new String[] { "abcd" },
+                        new String[] { "ab", "abcde" }, new String[] { "ab" },
+                        "arrayStringConcat(arrayMap(v -> hex(v), x), ',')" },
+        };
+    }
+
     @DataProvider(name = "nonBatchQueries")
     private Object[][] getNonBatchQueries() {
         return new Object[][] {
@@ -331,6 +347,53 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
             }
             Assert.assertFalse(rs.next(), "Should not have more than two rows");
         }
+    }
+
+    @Test(dataProvider = "fixedStringValues", groups = "integration")
+    public void testInsertFixedStringLongerThanLength(String suffix, String columnType, Object exact,
+            Object tooLong, Object shorter, String hexExpr) throws SQLException {
+        String tableName = "test_insert_fixed_string_too_long_" + suffix;
+        try (ClickHouseConnection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x %2$s, n Int32) ORDER BY id", tableName, columnType));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                setFixedStringRow(ps, 1, exact, 10);
+                ps.addBatch();
+                setFixedStringRow(ps, 2, tooLong, 20);
+                Assert.assertThrows(SQLException.class, ps::addBatch);
+                setFixedStringRow(ps, 3, shorter, 30);
+                ps.addBatch();
+                Assert.assertEquals(ps.executeBatch(), new int[] { 1, 1 });
+
+                setFixedStringRow(ps, 4, tooLong, 40);
+                Assert.assertThrows(SQLException.class, ps::executeUpdate);
+                setFixedStringRow(ps, 5, exact, 50);
+                Assert.assertEquals(ps.executeUpdate(), 1);
+            }
+
+            try (ResultSet rs = s.executeQuery(String.format("select id, %s, n from %s order by id%s", hexExpr,
+                    tableName, isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                for (Object[] row : new Object[][] { { 1, "61626364", 10 }, { 3, "61620000", 30 },
+                        { 5, "61626364", 50 } }) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), row[0]);
+                    Assert.assertEquals(rs.getString(2), row[1]);
+                    Assert.assertEquals(rs.getInt(3), row[2]);
+                }
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    private void setFixedStringRow(PreparedStatement ps, int id, Object value, int n) throws SQLException {
+        ps.setInt(1, id);
+        if (value instanceof byte[]) {
+            ps.setBytes(2, (byte[]) value);
+        } else {
+            ps.setObject(2, value);
+        }
+        ps.setInt(3, n);
     }
 
     @Test(groups = "integration")
