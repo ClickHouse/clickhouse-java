@@ -885,7 +885,7 @@ public void safeAsyncInsert(Connection conn) throws SQLException {
 Most operations retried by the JDBC driver are **network-level failures** — for example, timeouts, connection drops, and intermediate transport errors.  
 The underlying Java Client (`client-v2`) already implements robust automatic retry logic for such network and transient issues, so in almost all cases **explicit retry logic in application code is unnecessary**.
 
-Exception: after a lost response (`NoHttpResponse`, or `SocketTimeout` when it is in `client_retry_on_failures`), the server can have run the statement already. The driver sends a statement again after such a failure only when it is a read (`SELECT`, `WITH ... SELECT`, `SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`). For an `INSERT`, `ALTER`, `CREATE` or another write, also in `executeBatch`, you get the `SQLException`: check the result on the server before you run the statement again.
+Exception: after a lost response (`NoHttpResponse`, or `SocketTimeout` when it is in `client_retry_on_failures`), the server can have run the statement already. The driver sends a statement again after such a failure only when it is a read (`SELECT`, `WITH ... SELECT`, `SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`). For an `INSERT`, `ALTER`, `CREATE` or another write, also in `executeBatch`, you get the `SQLException`. A lost response does not tell whether the statement ran, and with `SocketTimeout` it can still be running. Before you run it again, find its outcome by its query id (set one with `QuerySettings#setQueryId`) in `system.processes` and `system.query_log`, or make the write idempotent, for example an insert with `insert_deduplication_token`. Not covered: an insert that the RowBinary writer sends (`beta.row_binary_for_simple_insert=true`) uses the insert methods of `client-v2`, which send the data again, so a call that succeeds can store the rows twice without deduplication.
 
 Some server-side errors, however, may also be transient and suitable for retry, depending on the use case:
 
@@ -894,7 +894,7 @@ Some server-side errors, however, may also be transient and suitable for retry, 
 - **Server overloads or resource spikes**: Very occasionally, a server might return a retryable error indicating temporary overload; review the exception chain for details.
 
 > **Best Practice:**  
-> - Trust the client's network retry strategy for network or I/O failures of reads. For a write that fails with a lost response, check what the server stored before you run it again.
+> - Trust the client's network retry strategy for network or I/O failures of reads. For a write that fails with a lost response, find the outcome of the first attempt (see above) before you run it again.
 > - For retrying queries after **server-side errors**, examine the exception code and context to determine whether a retry makes sense — especially for timeouts, schema mismatches, or temporary overloads.
 > - Avoid blanket retries of all `SQLException`s, since some are non-retriable (invalid SQL, authentication failure, etc.), and indiscriminate retrying can produce duplicate writes if idempotency is not ensured.
 

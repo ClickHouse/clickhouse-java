@@ -15,6 +15,7 @@ import org.apache.hc.core5.http.NoHttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testng.Assert;
+import org.testng.SkipException;
 import org.testng.annotations.Test;
 
 import java.io.ByteArrayInputStream;
@@ -235,7 +236,7 @@ public class ClientFailoverTest extends BaseIntegrationTest {
     @Test(groups = {"integration"})
     public void testWriteAfterNoResponseQuarantinesEndpointWithoutFailover() throws Exception {
         if (isCloud()) {
-            return; // mocked server
+            throw new SkipException("The backup endpoint is a local server without TLS");
         }
 
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);

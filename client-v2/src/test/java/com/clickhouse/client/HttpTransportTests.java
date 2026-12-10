@@ -659,10 +659,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
     public void testStatementIsSentAgainAfterFailure(String body, ThrowingFunction<Client, Void> operation,
                                                      ResponseDefinitionBuilder failure, ClientFaultCause retryCause,
                                                      Class<? extends Throwable> expectedCause) throws Exception {
-        if (isCloud()) {
-            return; // mocked server
-        }
-
         WireMockServer faultyServer = new WireMockServer(WireMockConfiguration
                 .options().dynamicPort().notifier(new ConsoleNotifier(false)));
         faultyServer.start();
@@ -723,6 +719,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
             client.query(selectSql).get(30, TimeUnit.SECONDS).close();
             return null;
         };
+        ThrowingFunction<Client, Void> selectWithQueryParameter = (client) -> {
+            client.query(selectSql, new QuerySettings().serverSetting("query", "INSERT INTO t"))
+                    .get(30, TimeUnit.SECONDS).close();
+            return null;
+        };
+        StringBuilder longSelect = new StringBuilder("SELECT 1 /*");
+        while (longSelect.length() <= 64 * 1024) {
+            longSelect.append(" padding");
+        }
+        String longSelectSql = longSelect.append(" */").toString();
         ThrowingFunction<Client, Void> insertData = (client) -> {
             client.insert("t", new ByteArrayInputStream("1\n".getBytes()), ClickHouseFormat.TSV)
                     .get(30, TimeUnit.SECONDS).close();
@@ -736,9 +742,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 {insertSql, queryStreamOp(null, insertSql), noResponse, null, NoHttpResponseException.class},
                 {insertSql, queryStreamOp("INSERT INTO t VALUES (?)", insertSql), noResponse, null,
                         NoHttpResponseException.class},
+                {insertSql, queryStreamOp("Select rows to archive", insertSql), noResponse, null,
+                        NoHttpResponseException.class},
+                {longSelectSql, queryStreamOp("SELECT ?", longSelectSql), noResponse, null,
+                        NoHttpResponseException.class},
+                {selectSql, selectWithQueryParameter, noResponse, null, NoHttpResponseException.class},
                 {insertSql, executeInsert, timeout, ClientFaultCause.SocketTimeout, SocketTimeoutException.class},
                 {selectSql, querySelect, noResponse, null, null},
-                {selectSql, queryStreamOp("SELECT ?", selectSql), noResponse, null, null},
+                {selectSql, queryStreamOp(null, selectSql), noResponse, null, null},
                 {selectSql, querySelect, timeout, ClientFaultCause.SocketTimeout, null},
                 {insertSql, executeInsert, serverRetryable, null, null},
                 {"1\n", insertData, noResponse, null, null},

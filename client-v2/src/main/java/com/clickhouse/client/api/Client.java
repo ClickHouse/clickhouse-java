@@ -61,10 +61,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -89,6 +91,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -2031,16 +2034,15 @@ public class Client implements AutoCloseable {
 
         return queryInternal(sqlQuery, requestSettings,
                 endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
-                null);
+                null, () -> sqlQuery);
     }
 
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
      * Use this when the SQL request body is large (for example a batched {@code INSERT ... VALUES} statement) to avoid
-     * building the full SQL text as one {@link String} in memory. The client does not see the statement, so it does
-     * not send the request again after a fault in which no response came ({@code NoHttpResponse},
-     * {@code SocketTimeout}): the server can have run it already. To allow it for a read statement, use
-     * {@link #queryStream(String, DataStreamWriter, QuerySettings)} with the SQL template as the description.
+     * building the full SQL text as one {@link String} in memory. After a fault in which no response came
+     * ({@code NoHttpResponse}, {@code SocketTimeout}), the server can have run the statement already: the client sends
+     * the request again only when the body that it sent is one read statement of at most 64 KiB.
      *
      * @param sqlWriter writer that emits the UTF-8 SQL request body
      * @param settings  query operation settings (optional)
@@ -2053,14 +2055,11 @@ public class Client implements AutoCloseable {
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
      * After a fault in which no response came ({@code NoHttpResponse}, {@code SocketTimeout}), the server can have run
-     * the statement already. The client sends the request again only when it recognizes {@code queryDescription} as a
-     * read statement ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS},
-     * {@code EXPLAIN}).
+     * the statement already: the client sends the request again only when the body that it sent is one read statement
+     * ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS}, {@code EXPLAIN}) of at
+     * most 64 KiB.
      *
-     * @param queryDescription optional short SQL template or description for diagnostics and spans. The client reads
-     *                         the kind of statement from it, so give the SQL template, not a label: a label that
-     *                         starts with a read keyword (for example "Select rows to copy") would let the client
-     *                         send any statement again.
+     * @param queryDescription optional short SQL template or description for diagnostics and spans
      * @param sqlWriter        writer that emits the UTF-8 SQL request body
      * @param settings         query operation settings (optional)
      * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
@@ -2072,22 +2071,33 @@ public class Client implements AutoCloseable {
         }
         final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
 
+        final AtomicReference<StatementCapture> sentBody = new AtomicReference<>();
         return queryInternal(queryDescription, requestSettings,
-                endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
-                    sqlWriter.onOutput(out);
-                    out.close();
-                }),
-                sqlWriter);
+                endpoint -> {
+                    sentBody.set(null);
+                    return httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
+                        StatementCapture capture = new StatementCapture(out);
+                        sentBody.set(capture);
+                        sqlWriter.onOutput(capture);
+                        out.close();
+                    });
+                },
+                sqlWriter,
+                () -> {
+                    StatementCapture capture = sentBody.get();
+                    return capture == null ? null : capture.statement();
+                });
     }
 
     /**
-     * @param statement the SQL of {@code query} or the description of {@code queryStream}: the span reports it, and
-     *                  the client sends the request again after a lost response only if it is a read statement
+     * @param sentStatement the statement of the last request, or {@code null} if it is not known: the client sends
+     *                      the request again after a lost response only if it is a read statement
      */
-    private CompletableFuture<QueryResponse> queryInternal(String statement,
+    private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
                                                            QuerySettings requestSettings,
                                                            Function<Endpoint, TransportRequest> requestFactory,
-                                                           DataStreamWriter retryCallback) {
+                                                           DataStreamWriter retryCallback,
+                                                           Supplier<String> sentStatement) {
         applyFormatSpecificSettings(requestSettings);
         ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
         // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
@@ -2103,7 +2113,7 @@ public class Client implements AutoCloseable {
         final int maxAttempts = Math.max(maxRetries, endpoints.size() - 1);
         // Started on the calling thread so that the span joins the caller's ambient trace even when
         // the operation itself runs on the shared operation executor.
-        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, statement, endpoints.get(0)));
+        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, sqlForSpan, endpoints.get(0)));
         Supplier<QueryResponse> responseSupplier = () -> {
                 long startTime = System.nanoTime();
                 // Selecting some node
@@ -2137,7 +2147,7 @@ public class Client implements AutoCloseable {
                             if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings())
                                     && requestIsNotCancelled(requestSettings.getQueryId())) {
                                 if (!httpClientHelper.shouldRetry(e, requestSettings.getAllSettings(),
-                                        ClientUtils.isReadStatement(statement))) {
+                                        isReadRequest(sentStatement.get(), requestSettings))) {
                                     // The server can have run the statement: it is not sent again, but the
                                     // endpoint is quarantined as for a retry.
                                     nodeSelector.getNextAliveNode(selectedEndpoint);
@@ -2180,6 +2190,72 @@ public class Client implements AutoCloseable {
             };
 
         return runAsyncOperation(responseSupplier, requestSettings.getAllSettings());
+    }
+
+    /**
+     * Tells whether a request is one read statement. The server puts a {@code query} URL parameter (a server setting
+     * named {@code query}) before the body, so such a request is not a read.
+     */
+    private static boolean isReadRequest(String statement, QuerySettings requestSettings) {
+        return ClientUtils.isReadStatement(statement)
+                && !requestSettings.getAllSettings().containsKey(ClientConfigProperties.serverSetting("query"));
+    }
+
+    /**
+     * Passes the body of a {@code queryStream} request through and keeps its first bytes, so that the client can
+     * tell after a lost response whether the request was a read statement.
+     */
+    private static final class StatementCapture extends FilterOutputStream {
+
+        private static final int MAX_BYTES = 64 * 1024;
+
+        private byte[] buffer = new byte[256];
+
+        private int size;
+
+        private boolean truncated;
+
+        StatementCapture(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+            if (reserve(1)) {
+                buffer[size++] = (byte) b;
+            }
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            out.write(b, off, len);
+            if (reserve(len)) {
+                System.arraycopy(b, off, buffer, size, len);
+                size += len;
+            }
+        }
+
+        /** Makes room for {@code len} more bytes, or drops the copy when the body becomes longer than the limit. */
+        private boolean reserve(int len) {
+            if (truncated) {
+                return false;
+            }
+            if (len > MAX_BYTES - size) {
+                truncated = true;
+                buffer = null;
+                return false;
+            }
+            if (size + len > buffer.length) {
+                buffer = Arrays.copyOf(buffer, Math.min(MAX_BYTES, Math.max(buffer.length * 2, size + len)));
+            }
+            return true;
+        }
+
+        /** The body that was written, or {@code null} if it is longer than 64 KiB. */
+        String statement() {
+            return truncated ? null : new String(buffer, 0, size, StandardCharsets.UTF_8);
+        }
     }
 
     /**

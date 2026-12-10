@@ -887,10 +887,6 @@ public class StatementTest extends JdbcIntegrationTest {
     @Test(groups = {"integration"}, dataProvider = "testStatementAfterNoResponseDP")
     public void testStatementIsSentAgainAfterNoResponseOnlyForRead(String sql, boolean prepared, boolean batch,
                                                                     boolean sentAgain) throws Exception {
-        if (isCloud()) {
-            return; // mocked server
-        }
-
         String requestSql = sql.replace("?", "1");
         // RowBinaryWithNamesAndTypes: one column `x Int32` and one row with the value 42
         byte[] result = {1, 1, 'x', 5, 'I', 'n', 't', '3', '2', 42, 0, 0, 0};

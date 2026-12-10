@@ -107,9 +107,10 @@ public final class ClientUtils {
      * statement again after a fault in which the server can have run it already.
      * <p>
      * A read starts with {@code SELECT}, {@code WITH}, {@code SHOW}, {@code DESCRIBE}, {@code DESC}, {@code EXISTS}
-     * or {@code EXPLAIN}, after comments and opening parentheses. It has no {@code INSERT}, which can follow a
-     * {@code WITH} clause, no {@code PARALLEL WITH}, which runs the statements that it combines, and no second
-     * statement. Words in string literals, quoted identifiers and comments are not checked. Text that this method
+     * or {@code EXPLAIN}, after comments and opening parentheses. It has no {@code INSERT INTO}, which can follow a
+     * {@code WITH} clause (an {@code EXPLAIN} of an {@code INSERT} does not run it), no {@code PARALLEL WITH}, which
+     * runs the statements that it combines, and no second statement. Words in string literals, quoted identifiers
+     * and comments are not checked. Text that this method
      * cannot read with certainty (an unclosed quote or comment, a heredoc, a {@code #} that does not start a
      * comment, or a non-ASCII character outside quotes and comments, which the server can read as a space or a
      * quote) is not a read.
@@ -124,6 +125,8 @@ public final class ClientUtils {
         }
         final int length = sql.length();
         boolean first = true;
+        boolean explain = false;
+        boolean afterInsert = false;
         boolean afterParallel = false;
         boolean statementEnded = false;
         int i = 0;
@@ -158,10 +161,12 @@ public final class ClientUtils {
                         return false;
                     }
                     first = false;
-                } else if (isWord(sql, start, wordLength, "INSERT")
+                    explain = isWord(sql, start, wordLength, "EXPLAIN");
+                } else if ((afterInsert && !explain && isWord(sql, start, wordLength, "INTO"))
                         || (afterParallel && isWord(sql, start, wordLength, "WITH"))) {
                     return false;
                 }
+                afterInsert = isWord(sql, start, wordLength, "INSERT");
                 afterParallel = isWord(sql, start, wordLength, "PARALLEL");
             } else if (first && c != '(') {
                 return false;
@@ -170,10 +175,12 @@ public final class ClientUtils {
                 if (i < 0) {
                     return false;
                 }
+                afterInsert = false;
                 afterParallel = false;
             } else if (c == '$' || c == '#') {
                 return false;
             } else {
+                afterInsert = false;
                 afterParallel = false;
                 i++;
             }
