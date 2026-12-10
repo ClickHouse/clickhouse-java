@@ -182,7 +182,12 @@ public class ArrayResultSet implements ResultSet {
                         multiDimensionalElementType);
             } else if (type == Boolean.class && enumConstants != null && value instanceof String) {
                 // an enum element is held as its name: convert its value, as the scalar getBoolean does
-                return enumConstants.value((String) value) != 0;
+                try {
+                    return enumConstants.value((String) value) != 0;
+                } catch (IllegalArgumentException e) {
+                    throw new SQLException("Failed to convert value of " + value.getClass() + " to " + type,
+                            ExceptionUtils.SQL_STATE_DATA_EXCEPTION, e);
+                }
             } else {
                 Map<Class<?>, Function<Object, Object>> valueConverterMap = initValueConverterMapIfNeeded(value);
                 return convertValue(value, type, valueConverterMap);

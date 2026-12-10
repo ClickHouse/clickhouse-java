@@ -157,6 +157,19 @@ public class ArrayResultSetTest {
         assertTrue(rs.wasNull());
     }
 
+    @Test
+    public void testEnumElementAsBoolean() throws SQLException {
+        ArrayResultSet rs = new ArrayResultSet(new String[]{"no", "yes", "unknown"},
+                ClickHouseColumn.parse("v Array(Enum8('yes' = 0, 'no' = 1))").get(0));
+        assertTrue(rs.next());
+        assertTrue(rs.getBoolean(2));
+        assertTrue(rs.next());
+        assertFalse(rs.getBoolean(2));
+        assertTrue(rs.next());
+        assertThrows(SQLException.class, () -> rs.getBoolean(2));
+        assertThrows(SQLException.class, () -> rs.getObject(2, Boolean.class));
+    }
+
     @Test(dataProvider = "testPrimitiveValues")
     void testPrimitiveValues(Object array, ClickHouseColumn column) throws SQLException {
         ArrayResultSet rs = new ArrayResultSet(array, column);
