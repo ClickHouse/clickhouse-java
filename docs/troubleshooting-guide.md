@@ -86,6 +86,7 @@ sends it after the query ends: the client gets the error before any data, and no
 | A read fails in the middle of a result, for example with `MalformedChunkCodingException: CRLF expected at end of chunk`, and `system.query_log` has `Timeout exceeded while writing to socket` (code `209`). | The application did not read the result for longer than `http_send_timeout` (30 seconds): the processing of the rows is slow, or the JVM had a long GC pause. Then the server stops the query. Read the rows without long pauses: move slow work out of the read loop, and look for long pauses in the GC log (`-Xlog:gc`). |
 | `OutOfMemoryError` with a large result. | Usually the application keeps too much data in memory, for example all rows of the result (`Client#queryAll`, or a list of all rows). Read and process the rows one at a time with `Client#query` and `Client#newBinaryFormatReader`. A heap that is almost full also causes long GC pauses (see the previous row). |
 | Date and time values are different from the expected values by some hours. | By default (`use_server_time_zone=true`), the client decodes `Date` and `DateTime` values with the time zone of the server. To use another time zone, set `use_time_zone` (see [Configuration](#configuration)). See [date-time-guide.mdx](clickhouse-docs/date-time-guide.mdx). |
+| `ServerException` with code `373` (`SESSION_IS_LOCKED`): `Session <id> is locked by a concurrent client`. | The server runs one query at a time in a session (`session_id`), and another query of the session still runs: a query of another thread, or a query that the client stopped with a socket timeout or `Client#cancelTransportRequest`. The server continues such a query until it ends ([#3467](https://github.com/ClickHouse/clickhouse-java/issues/3467)). Do not run the queries of one session in parallel. After a timeout or a cancel, send `KILL QUERY` for the query ID in an operation without the session (`QuerySettings#clearSession()`), or set `QuerySettings#setMaxExecutionTime` shorter than the socket timeout. See "Sessions" in [client.mdx](clickhouse-docs/client.mdx). In JDBC, use `Statement#setQueryTimeout` or `Statement#cancel()`: see "Sessions and Timeouts" in [jdbc.mdx](clickhouse-docs/jdbc.mdx). |
 
 ### Inserts
 
@@ -109,8 +110,8 @@ the data. Set these settings with `InsertSettings#serverSetting`. See
   `com.clickhouse.client`: set them to `INFO` as [Before You Start](#before-you-start) shows.
 - `jdbc-v2` puts the client exception in `SQLException#getCause()` and, for most server errors, the server error code
   in `SQLException#getErrorCode()`. It sets a query ID for each statement.
-- `Statement#setQueryTimeout` sets the server setting `max_execution_time`. `Connection#setNetworkTimeout` sets
-  `socket_timeout`.
+- `Statement#setQueryTimeout` sets the server setting `max_execution_time` (with `async=true`, the driver applies the
+  timeout only on the client). `Connection#setNetworkTimeout` sets `socket_timeout`.
 - Close each `ResultSet` and `Statement` (use try-with-resources): an open `ResultSet` keeps a connection of the pool
   (see `ConnectionRequestTimeoutException` in [Network](#network)).
 
