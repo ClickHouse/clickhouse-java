@@ -607,35 +607,46 @@ public class QueryTests extends BaseIntegrationTest {
 
     @DataProvider(name = "stringToBooleanCases")
     static Object[][] getStringToBooleanCases() {
-        return new Object[][]{
+        Object[][] texts = {
                 {"1", Boolean.TRUE},
                 {"0", Boolean.FALSE},
                 {"true", Boolean.TRUE},
                 {"TRUE", Boolean.TRUE},
                 {"false", Boolean.FALSE},
                 {"False", Boolean.FALSE},
-                {"yes", null},
+                {"Yes", Boolean.TRUE},
+                {"no", Boolean.FALSE},
+                {"on", null},
                 {"abc", null},
                 {"", null},
                 {" 1", null},
                 {"2", null},
         };
+        List<Object[]> cases = new ArrayList<>();
+        for (boolean binaryStrings : new boolean[]{false, true}) {
+            for (Object[] text : texts) {
+                cases.add(new Object[]{text[0], text[1], binaryStrings});
+            }
+        }
+        return cases.toArray(new Object[0][]);
     }
 
     @Test(groups = {"integration"}, dataProvider = "stringToBooleanCases")
-    public void testGetBooleanOfString(String text, Boolean expected) throws Exception {
+    public void testGetBooleanOfString(String text, Boolean expected, boolean binaryStrings) throws Exception {
         String literal = "'" + text + "'";
         String sql = "SELECT " + literal + " AS s, toNullable(" + literal + ") AS ns, toLowCardinality(" + literal
-                + ") AS lcs";
-        String[] columns = {"s", "ns", "lcs"};
-        try (QueryResponse response = client.query(sql).get()) {
+                + ") AS lcs, " + literal + "::Dynamic AS d";
+        String[] columns = {"s", "ns", "lcs", "d"};
+        QuerySettings settings = new QuerySettings()
+                .setOption(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), binaryStrings);
+        try (QueryResponse response = client.query(sql, settings).get()) {
             ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
             Assert.assertNotNull(reader.next());
             for (String column : columns) {
                 assertGetBoolean(() -> reader.getBoolean(column), expected, column);
             }
         }
-        GenericRecord record = client.queryAll(sql).get(0);
+        GenericRecord record = client.queryAll(sql, settings).get(0);
         for (String column : columns) {
             assertGetBoolean(() -> record.getBoolean(column), expected, column);
         }

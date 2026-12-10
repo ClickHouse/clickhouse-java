@@ -3059,34 +3059,48 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
 
     @DataProvider(name = "stringToBooleanCases")
     public static Object[][] stringToBooleanCases() {
-        return new Object[][] {
+        Object[][] texts = {
                 {"1", Boolean.TRUE},
                 {"0", Boolean.FALSE},
                 {"true", Boolean.TRUE},
                 {"TRUE", Boolean.TRUE},
                 {"false", Boolean.FALSE},
                 {"False", Boolean.FALSE},
-                {"yes", null},
+                {"Yes", Boolean.TRUE},
+                {"no", Boolean.FALSE},
+                {"on", null},
                 {"abc", null},
                 {"", null},
                 {" 1", null},
                 {"2", null},
         };
+        List<Object[]> cases = new ArrayList<>();
+        for (boolean binaryStrings : new boolean[] {false, true}) {
+            for (Object[] text : texts) {
+                cases.add(new Object[] {text[0], text[1], binaryStrings});
+            }
+        }
+        return cases.toArray(new Object[0][]);
     }
 
     @Test(groups = { "integration" }, dataProvider = "stringToBooleanCases")
-    public void testStringAsBoolean(String text, Boolean expected) throws Exception {
+    public void testStringAsBoolean(String text, Boolean expected, boolean binaryStrings) throws Exception {
         String literal = "'" + text + "'";
         String sql = "SELECT " + literal + " AS s, toNullable(" + literal + ") AS ns, toLowCardinality(" + literal
-                + ") AS lcs, [" + literal + "] AS arr";
-        try (Connection conn = getJdbcConnection();
+                + ") AS lcs, " + literal + "::Dynamic AS d, toFixedString(" + literal + ", 8) AS fs, [" + literal
+                + "] AS arr";
+        Properties props = new Properties();
+        props.put(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), String.valueOf(binaryStrings));
+        try (Connection conn = getJdbcConnection(props);
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             assertTrue(rs.next());
-            for (String column : new String[] {"s", "ns", "lcs"}) {
+            for (String column : new String[] {"s", "ns", "lcs", "d"}) {
                 assertBooleanRead(() -> rs.getBoolean(column), expected, column);
                 assertBooleanRead(() -> rs.getObject(column, Boolean.class), expected, column);
             }
+            assertBooleanRead(() -> rs.getObject("fs", Boolean.class), expected, "fs");
+            assertThrows(SQLException.class, () -> rs.getBoolean("fs"));
             try (ResultSet arrayRs = rs.getArray("arr").getResultSet()) {
                 assertTrue(arrayRs.next());
                 assertBooleanRead(() -> arrayRs.getBoolean(2), expected, "arr");
