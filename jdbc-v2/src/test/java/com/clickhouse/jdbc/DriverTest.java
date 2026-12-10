@@ -105,8 +105,11 @@ public class DriverTest extends JdbcIntegrationTest {
     @Test(groups = {"integration"})
     public void testGetDriverVersion() {
         Driver driver = new Driver();
-        assertTrue(driver.getMajorVersion() > 0);
-        assertTrue(driver.getMinorVersion() > -1);
+        String version = Driver.getLibraryVersion();
+        assertTrue(version, version.matches("\\d+\\.\\d+\\.\\d+.*"));
+        int[] expected = Driver.parseVersion(version);
+        assertEquals(driver.getMajorVersion(), expected[0]);
+        assertEquals(driver.getMinorVersion(), expected[1]);
     }
 
     @Test(groups = {"integration"}, dataProvider = "testParsingDriverVersionDP")
