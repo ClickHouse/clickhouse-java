@@ -449,7 +449,7 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | Self-signed server cert | `sslrootcert=/path/to/ca.crt`                                                |
 | Client certificate (mTLS) | `sslcert`, `ssl_key`, `ssl_authentication=true`                              |
 | Trust store | `trust_store`, `key_store_password`, `key_store_type`                        |
-| HTTP proxy | `proxy_type=http`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` |
+| HTTP proxy | `proxy_type=HTTP`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` |
 
 See [examples/jdbc SSLExamples](../examples/jdbc/src/main/java/com/clickhouse/examples/jdbc/SSLExamples.java) and [authentication.md](authentication.md). See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 
