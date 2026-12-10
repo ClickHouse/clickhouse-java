@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Properties;
@@ -135,13 +136,20 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
         byte[] tooLong = "abcde".getBytes(StandardCharsets.UTF_8);
         byte[] shorter = "ab".getBytes(StandardCharsets.UTF_8);
         return new Object[][] {
-                new Object[] { "fixed", "FixedString(4)", "abcd", "abcde", "ab", "hex(x)" },
-                new Object[] { "fixed_bytes", "FixedString(4)", exact, tooLong, shorter, "hex(x)" },
-                new Object[] { "nullable", "Nullable(FixedString(4))", "abcd", "\u00e4\u00f6\u00fc", "ab", "hex(x)" },
-                new Object[] { "low_cardinality", "LowCardinality(FixedString(4))", "abcd", "abcde", "ab", "hex(x)" },
-                new Object[] { "array", "Array(FixedString(4))", new String[] { "abcd" },
+                new Object[] { "fixed", false, "FixedString(4)", "abcd", "abcde", "ab", "hex(x)" },
+                new Object[] { "fixed_bytes", false, "FixedString(4)", exact, tooLong, shorter, "hex(x)" },
+                new Object[] { "binary_string", true, "FixedString(4)", exact, tooLong, shorter, "hex(x)" },
+                new Object[] { "nullable", false, "Nullable(FixedString(4))", "abcd", "\u00e4\u00f6\u00fc", "ab",
+                        "hex(x)" },
+                new Object[] { "low_cardinality", false, "LowCardinality(FixedString(4))", "abcd", "abcde", "ab",
+                        "hex(x)" },
+                new Object[] { "array", false, "Array(FixedString(4))", new String[] { "abcd" },
                         new String[] { "ab", "abcde" }, new String[] { "ab" },
                         "arrayStringConcat(arrayMap(v -> hex(v), x), ',')" },
+                new Object[] { "tuple", false, "Tuple(String, FixedString(4))", Arrays.asList("t", "abcd"),
+                        Arrays.asList("t", "abcde"), Arrays.asList("t", "ab"), "hex(tupleElement(x, 2))" },
+                new Object[] { "map", false, "Map(String, FixedString(4))", Collections.singletonMap("k", "abcd"),
+                        Collections.singletonMap("k", "abcde"), Collections.singletonMap("k", "ab"), "hex(x['k'])" },
         };
     }
 
@@ -350,10 +358,12 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
     }
 
     @Test(dataProvider = "fixedStringValues", groups = "integration")
-    public void testInsertFixedStringLongerThanLength(String suffix, String columnType, Object exact,
-            Object tooLong, Object shorter, String hexExpr) throws SQLException {
+    public void testInsertFixedStringLongerThanLength(String suffix, boolean binaryString, String columnType,
+            Object exact, Object tooLong, Object shorter, String hexExpr) throws SQLException {
         String tableName = "test_insert_fixed_string_too_long_" + suffix;
-        try (ClickHouseConnection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+        Properties props = new Properties();
+        props.setProperty(ClickHouseClientOption.USE_BINARY_STRING.getKey(), Boolean.toString(binaryString));
+        try (ClickHouseConnection conn = newConnection(props); Statement s = conn.createStatement()) {
             s.execute(String.format("drop table if exists %1$s; "
                     + "create table %1$s(id UInt8, x %2$s, n Int32) ORDER BY id", tableName, columnType));
             try (PreparedStatement ps = conn
