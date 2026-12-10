@@ -9,7 +9,9 @@ public interface DataStreamWriter {
      * Called by client when output stream is ready for user data.
      * This method is called once for each request that the client sends. Write all data in this call.
      * A retry sends a new request, so the method is called again and must write all data again.
-     * Output stream will be closed by client.
+     * Output stream will be closed by client. A {@code close()} in this method does not end the request: the
+     * client ends the request body after this method returns. If this method throws, the client cancels the
+     * request, so the server does not run it with the data written so far.
      * When client compression is enabled, then output stream will be a compressing one.
      * If {@link ClientConfigProperties#APP_COMPRESSED_DATA} is set for an operation,
      * then {@param out} will be raw IO stream without compression.

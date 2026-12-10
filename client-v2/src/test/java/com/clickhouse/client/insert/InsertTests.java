@@ -332,6 +332,16 @@ public class InsertTests extends BaseIntegrationTest {
                         }
                     }, ClickHouseFormat.RowBinary, settings).get(30, TimeUnit.SECONDS).close();
                     break;
+                case "write_after_close":
+                    client.insert(tableName, out -> {
+                        for (int i = 0; i < rows; i++) {
+                            out.write(("'" + RandomStringUtils.randomAlphanumeric(100) + "'\t" + i + "\n")
+                                    .getBytes(StandardCharsets.UTF_8));
+                        }
+                        out.close();
+                        out.write('\n');
+                    }, ClickHouseFormat.TSV, settings).get(30, TimeUnit.SECONDS).close();
+                    break;
                 case "sql":
                     client.queryStream(out -> {
                         out.write(("INSERT INTO " + tableName + " VALUES ").getBytes(StandardCharsets.UTF_8));
@@ -371,9 +381,30 @@ public class InsertTests extends BaseIntegrationTest {
                 {"pojo", IllegalArgumentException.class, "'str'"},
                 {"writer", IOException.class, "body source failed"},
                 {"closing_writer", IOException.class, "body source failed"},
+                {"write_after_close", IOException.class, "Stream already closed"},
                 {"sql", IOException.class, "body source failed"},
                 {"closing_sql", IOException.class, "body source failed"},
         };
+    }
+
+    @Test(groups = { "integration" })
+    public void testWriterFlushAfterCloseStoresRows() throws Exception {
+        final String tableName = "writer_flush_after_close";
+        initTable(tableName, "CREATE TABLE " + tableName + " (str String, int32 Int32) ORDER BY ()");
+
+        try (InsertResponse response = client.insert(tableName, out -> {
+            out.write("a\t1\nb\t2\n".getBytes(StandardCharsets.UTF_8));
+            out.close();
+            out.flush();
+            out.close();
+        }, ClickHouseFormat.TSV, settings).get(30, TimeUnit.SECONDS)) {
+            assertEquals(response.getWrittenRows(), 2);
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT str, int32 FROM " + tableName + " ORDER BY int32");
+        assertEquals(records.size(), 2);
+        assertEquals(records.get(0).getString(1), "a");
+        assertEquals(records.get(1).getString(1), "b");
     }
 
     @Test(groups = { "integration" })

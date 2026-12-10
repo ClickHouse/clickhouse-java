@@ -2890,8 +2890,9 @@ public class Client implements AutoCloseable {
 
         @Override
         public void flush() throws IOException {
-            ensureOpen();
-            out.flush();
+            if (!closed) {
+                out.flush();
+            }
         }
 
         @Override
