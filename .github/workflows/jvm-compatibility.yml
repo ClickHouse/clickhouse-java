@@ -144,7 +144,7 @@ jobs:
         # The last OpenJDK 11 build in Oracle's archive is 11.0.2. Its TLS 1.3 session
         # resumption race (JDK-8213202, fixed in 11.0.3) breaks Maven's parallel downloads.
         if: matrix.vendor == 'openjdk' && matrix.java == '11'
-        run: echo "MAVEN_OPTS=-Djdk.tls.client.protocols=TLSv1.2" >> "$GITHUB_ENV"
+        run: echo "MAVEN_OPTS=${MAVEN_OPTS:+$MAVEN_OPTS }-Djdk.tls.client.protocols=TLSv1.2" >> "$GITHUB_ENV"
       - name: Compile examples
         run: |
           EXAMPLES=(
