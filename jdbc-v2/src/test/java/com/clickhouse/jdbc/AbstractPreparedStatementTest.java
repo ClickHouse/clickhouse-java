@@ -23,6 +23,8 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -1518,15 +1520,42 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     }
 
     /**
-     * Stream of {@code data} in whole frames of 3 bytes, as {@code AudioInputStream} does: a read with room for less
-     * than one frame returns 0, also at the end of the stream.
+     * Stream of {@code data} in whole frames of {@code frameSize} bytes, as {@code AudioInputStream} does: a read with
+     * room for less than one frame returns 0, also at the end of the stream.
      */
-    private static InputStream frameStream(byte[] data) {
+    private static InputStream frameStream(byte[] data, int frameSize) {
         return new ByteArrayInputStream(data) {
             @Override
             public synchronized int read(byte[] buffer, int offset, int length) {
-                int frames = length - length % 3;
+                int frames = length - length % frameSize;
                 return frames == 0 ? 0 : super.read(buffer, offset, frames);
+            }
+        };
+    }
+
+    /**
+     * 16-bit stereo audio stream of {@code data}: frames of 4 bytes.
+     */
+    private static InputStream audioStream(String data) {
+        byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+        return new AudioInputStream(new ByteArrayInputStream(bytes), new AudioFormat(8000, 16, 2, true, false),
+                bytes.length / 4);
+    }
+
+    /**
+     * Stream of {@code data} whose next {@code zeroReads} reads at position {@code at} return 0.
+     */
+    private static InputStream zeroReadsAt(byte[] data, int at, int zeroReads) {
+        return new ByteArrayInputStream(data) {
+            private int left = zeroReads;
+
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                if (pos == at && left > 0) {
+                    left--;
+                    return 0;
+                }
+                return super.read(buffer, offset, length);
             }
         };
     }
@@ -1575,7 +1604,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setNCharacterStream(long)", (StreamBinder) s -> s.setNCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
                 {"setClob(long)", (StreamBinder) s -> s.setClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
                 {"setNClob(long)", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
-                {"setBlob(long) frames", (StreamBinder) s -> s.setBlob(1, frameStream("abc".getBytes(StandardCharsets.UTF_8)), 3L), "616263"},
+                {"setBlob(long) frames", (StreamBinder) s -> s.setBlob(1, frameStream("abc".getBytes(StandardCharsets.UTF_8), 3), 3L), "616263"},
+                {"setBlob(long) audio", (StreamBinder) s -> s.setBlob(1, audioStream("abcd"), 4L), "61626364"},
                 {"setClob(long) frames", (StreamBinder) s -> s.setClob(1, frameReader("abc"), 3L), "616263"},
                 {"setBlob(long) ends with 0", (StreamBinder) s -> s.setBlob(1, endingStream(TURTLE_UTF8, () -> 0), 7L), "C5BCC3B3C58277"},
                 {"setClob(long) ends with 0", (StreamBinder) s -> s.setClob(1, endingReader("żółw", () -> 0), 4L), "C5BCC3B3C58277"},
@@ -1587,7 +1617,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         };
     }
 
-    @Test(groups = {"integration"}, dataProvider = "streamSetterValues")
+    @Test(groups = {"integration"}, dataProvider = "streamSetterValues", timeOut = 60000)
     public void testStreamSetterValue(String setter, StreamBinder binder, String expectedHex) throws Exception {
         try (Connection conn = getJdbcConnection();
              PreparedStatement stmt = conn.prepareStatement("SELECT ? AS v, hex(v)")) {
@@ -1611,7 +1641,10 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setClob longer than length", (StreamBinder) s -> s.setClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setNClob longer than length", (StreamBinder) s -> s.setNClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setBlob longer than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 6L), "07000"},
-                {"setBlob longer than length, frames", (StreamBinder) s -> s.setBlob(1, frameStream("abcdef".getBytes(StandardCharsets.UTF_8)), 3L), "07000"},
+                {"setBlob longer than length, frames", (StreamBinder) s -> s.setBlob(1, frameStream("abcdef".getBytes(StandardCharsets.UTF_8), 3), 3L), "07000"},
+                {"setBlob longer than length, audio", (StreamBinder) s -> s.setBlob(1, audioStream("abcdefgh"), 4L), "07000"},
+                {"setBlob longer than length, frames of the buffer size", (StreamBinder) s -> s.setBlob(1, frameStream(new byte[2 * PreparedStatementImpl.DEFAULT_STREAM_BUFFER_SIZE], PreparedStatementImpl.DEFAULT_STREAM_BUFFER_SIZE), PreparedStatementImpl.DEFAULT_STREAM_BUFFER_SIZE), "07000"},
+                {"setBlob longer than length, zero reads after the length", (StreamBinder) s -> s.setBlob(1, zeroReadsAt("abcdef".getBytes(StandardCharsets.UTF_8), 3, 1000), 3L), "07000"},
                 {"setClob longer than length, frames", (StreamBinder) s -> s.setClob(1, frameReader("abcdef"), 3L), "07000"},
                 {"setNClob longer than length, frames", (StreamBinder) s -> s.setNClob(1, frameReader("abcdef"), 3L), "07000"},
                 {"setBlob shorter than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 8L), "07000"},
@@ -1635,7 +1668,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         };
     }
 
-    @Test(groups = {"integration"}, dataProvider = "invalidStreamSetterValues")
+    @Test(groups = {"integration"}, dataProvider = "invalidStreamSetterValues", timeOut = 60000)
     public void testStreamSetterFailsForInvalidLength(String setter, StreamBinder binder, String sqlState)
             throws Exception {
         try (Connection conn = getJdbcConnection();
