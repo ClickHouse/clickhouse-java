@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ env.CHC_BRANCH }}
+          fetch-depth: 0 # tags are needed to compute the snapshot version
       - name: Check out PR
         run: |
           git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
@@ -67,8 +68,16 @@ jobs:
           find . -type f -name "simplelogger.*" -exec rm -fv '{}' \;
       - name: Record published snapshot version
         id: publish-version
+        # The highest vX.Y.Z[-pre] tag gives the line: X.Y.Z-SNAPSHOT while X.Y.Z only has pre-release tags,
+        # X.(Y+1).0-SNAPSHOT once vX.Y.Z is released.
         run: |
-          VERSION=$(sed -n 's|.*<revision>\(.*\)</revision>.*|\1|p' pom.xml | head -1)
+          tags=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$')
+          core=$(sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/' <<< "$tags" | sort -uV | tail -1)
+          if grep -qx "v$core" <<< "$tags"; then
+            IFS=. read -r major minor _ <<< "$core"; VERSION="$major.$((minor + 1)).0-SNAPSHOT"
+          else
+            VERSION="$core-SNAPSHOT"
+          fi
           echo "Published snapshot version: $VERSION"
           echo "jdbc_version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Release Snapshot
@@ -77,7 +86,7 @@ jobs:
         uses: samuelmeuli/action-maven-publish@v1
         with:
           maven_profiles: release
-          maven_args: -q --batch-mode
+          maven_args: -q --batch-mode -Drevision=${{ steps.publish-version.outputs.jdbc_version }}
           server_id: central
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg_passphrase: ${{ secrets.GPG_PASSPHRASE }}
