@@ -35,6 +35,7 @@ import java.sql.SQLType;
 import java.sql.SQLXML;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -628,7 +629,47 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, DataTypeUtils.toLocalTime(x, cal.getTimeZone()));
+        LocalTime value = DataTypeUtils.toLocalTime(x, cal.getTimeZone());
+        ClickHouseColumn column = timeColumn(parameterIndex);
+        writer.setValue(parameterIndex, column == null ? value : timeTicks(column, value));
+    }
+
+    /**
+     * @return the column of the parameter (inside {@code SimpleAggregateFunction}) when its type is {@code Time} or
+     *         {@code Time64}, or {@code null}
+     */
+    private ClickHouseColumn timeColumn(int parameterIndex) {
+        List<ClickHouseColumn> columns = tableSchema.getColumns();
+        if (parameterIndex < 1 || parameterIndex > columns.size()) {
+            return null;
+        }
+        ClickHouseColumn column = columns.get(parameterIndex - 1);
+        while (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+            column = column.getNestedColumns().get(0);
+        }
+        switch (column.getDataType()) {
+            case Time:
+            case Time64:
+                return column;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Returns a time of day as the value that the writer stores for a {@code Time} or {@code Time64} column: the
+     * number of seconds, or the number of ticks of the column scale. The digits below the scale are dropped, as the
+     * server does in a cast.
+     */
+    private static Object timeTicks(ClickHouseColumn column, LocalTime value) {
+        if (column.getDataType() == ClickHouseDataType.Time) {
+            return value.toSecondOfDay();
+        }
+        long ticks = value.toNanoOfDay();
+        for (int scale = column.getScale(); scale < 9; scale++) {
+            ticks /= 10;
+        }
+        return ticks;
     }
 
     @Override
@@ -679,6 +720,19 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        if (x instanceof Array) {
+            setArray(parameterIndex, (Array) x);
+            return;
+        }
+        if (x instanceof Time || x instanceof LocalTime) {
+            ClickHouseColumn column = timeColumn(parameterIndex);
+            if (column != null) {
+                LocalTime value = x instanceof Time
+                        ? DataTypeUtils.toLocalTime((Time) x, defaultCalendar.getTimeZone()) : (LocalTime) x;
+                writer.setValue(parameterIndex, timeTicks(column, value));
+                return;
+            }
+        }
         checkValueType(parameterIndex, x);
         writer.setValue(parameterIndex, x);
     }
