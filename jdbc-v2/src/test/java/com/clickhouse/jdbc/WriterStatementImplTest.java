@@ -1503,6 +1503,37 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "sqlParserBackends")
+    Object[][] sqlParserBackends() {
+        List<Object[]> rows = new ArrayList<>();
+        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+            rows.add(new Object[]{parser.name()});
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "sqlParserBackends")
+    public void testInsertWithColumnListKeepsWriterForOtherPlaceholderCount(String parser) throws SQLException {
+        String table = "bt_writer_list_count_" + UUID.randomUUID().toString().replace('-', '_');
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, x Int64 MATERIALIZED id * 2, name String,"
+                        + " note Nullable(String), d Int32 DEFAULT 7) ORDER BY ()");
+            }
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "INSERT INTO " + table + " (id, name) VALUES (?, ?)")) {
+                Assert.assertTrue(ps instanceof WriterStatementImpl);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testInsertWithColumnListOfEphemeralColumnWithJavaccParser() throws SQLException {
         String table = "bt_writer_ephemeral_list_" + UUID.randomUUID().toString().replace('-', '_');
