@@ -1272,22 +1272,23 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "insertTargetNames")
     Object[][] insertTargetNames() {
-        // {INSERT target, databases, tables (the first one gets the row), uses the writer, the insert succeeds}
+        // {INSERT target, databases, tables (the first one gets the row), the insert succeeds}
         Object[][] targets = {
-                {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, true, true},
-                {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true, true},
-                {"\"wq-%s\".\"t\"", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true, true},
-                {"`wq_%s.t`", new String[]{"wq_%s"}, new String[]{"`wq_%s.t`", "wq_%s.t"}, true, true},
-                {"wq_%s.t", new String[]{"wq_%s"}, new String[]{"wq_%s.t", "`wq_%s.t`"}, true, true},
-                {"`wq``\\\\%s`", new String[0], new String[]{"`wq``\\\\%s`"}, true, true},
-                {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, true, true},
-                {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, false, true},
-                {"wq.d%s.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, false, false},
+                {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, true},
+                {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
+                {"\"wq-%s\".\"t\"", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
+                {"`wq_%s.t`", new String[]{"wq_%s"}, new String[]{"`wq_%s.t`", "wq_%s.t"}, true},
+                {"wq_%s.t", new String[]{"wq_%s"}, new String[]{"wq_%s.t", "`wq_%s.t`"}, true},
+                {"`wq``\\\\%s`", new String[0], new String[]{"`wq``\\\\%s`"}, true},
+                {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, true},
+                {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, true},
+                {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, true},
+                {"wq.d%s.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, false},
         };
         List<Object[]> rows = new ArrayList<>();
         for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
             for (Object[] target : targets) {
-                rows.add(new Object[]{parser.name(), target[0], target[1], target[2], target[3], target[4]});
+                rows.add(new Object[]{parser.name(), target[0], target[1], target[2], target[3]});
             }
         }
         return rows.toArray(new Object[0][]);
@@ -1295,8 +1296,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @Test(groups = {"integration"}, dataProvider = "insertTargetNames")
     public void testInsertIntoTableNamedByStatement(String parser, String target, String[] databases,
-                                                    String[] tables, boolean expectWriter, boolean expectInsert)
-            throws SQLException {
+                                                    String[] tables, boolean expectInsert) throws SQLException {
         String suffix = UUID.randomUUID().toString().replace('-', '_');
         String sql = "INSERT INTO " + String.format(target, suffix) + " VALUES (?)";
         Properties properties = new Properties();
@@ -1309,17 +1309,25 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     stmt.execute("CREATE DATABASE " + String.format(database, suffix) + onCluster());
                 }
                 for (String table : tables) {
-                    stmt.execute("CREATE TABLE " + String.format(table, suffix) + " (id Int32) ORDER BY ()");
+                    boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
+                    stmt.execute("CREATE TABLE " + String.format(table, suffix) + (inOtherDatabase ? onCluster() : "")
+                            + " (id Int32) ORDER BY ()");
                 }
 
-                try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                    Assert.assertEquals(ps instanceof WriterStatementImpl, expectWriter, sql);
-                    ps.setInt(1, 7);
-                    if (expectInsert) {
+                if (expectInsert) {
+                    try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                        Assert.assertTrue(ps instanceof WriterStatementImpl, sql);
+                        ps.setInt(1, 7);
                         Assert.assertEquals(ps.executeUpdate(), 1, sql);
-                    } else {
-                        Assert.expectThrows(SQLException.class, ps::executeUpdate);
                     }
+                } else {
+                    Exception e = Assert.expectThrows(Exception.class, () -> {
+                        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                            ps.setInt(1, 7);
+                            ps.executeUpdate();
+                        }
+                    });
+                    Assert.assertTrue(e.getMessage().contains("SYNTAX_ERROR"), e.getMessage());
                 }
 
                 for (int i = 0; i < tables.length; i++) {
@@ -1331,7 +1339,9 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 }
             } finally {
                 for (String table : tables) {
-                    stmt.execute("DROP TABLE IF EXISTS " + String.format(table, suffix));
+                    if (Arrays.stream(databases).noneMatch(d -> table.startsWith(d + "."))) {
+                        stmt.execute("DROP TABLE IF EXISTS " + String.format(table, suffix));
+                    }
                 }
                 for (String database : databases) {
                     stmt.execute("DROP DATABASE IF EXISTS " + String.format(database, suffix) + onCluster());

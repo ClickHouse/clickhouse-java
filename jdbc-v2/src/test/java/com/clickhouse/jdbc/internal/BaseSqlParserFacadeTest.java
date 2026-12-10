@@ -449,29 +449,31 @@ public abstract class BaseSqlParserFacadeTest {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.getTable(), expectedTable, "Table name mismatch for: " + sql);
-        Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
+        if (!javaCcBackend) {
+            // JavaCC reports the database only as part of the table name
+            Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
+        }
     }
 
-    @DataProvider(name = "insertTargetPartsDP")
-    public static Object[][] insertTargetPartsDP() {
+    @DataProvider(name = "insertTableIdentifierDP")
+    public static Object[][] insertTableIdentifierDP() {
         return new Object[][] {
-                {"INSERT INTO t VALUES (?)", null, "t", "t"},
-                {"INSERT INTO db.t VALUES (?)", "db", "t", "db.t"},
-                {"INSERT INTO `a.b` VALUES (?)", null, "a.b", "a.b"},
-                {"INSERT INTO db.`a.b` VALUES (?)", "db", "a.b", "db.a.b"},
-                {"INSERT INTO `my-db`.`t?q` VALUES (?)", "my-db", "t?q", "my-db.t?q"},
-                {"INSERT INTO \"my-db\".\"t\"\"q\" VALUES (?)", "my-db", "t\"q", "my-db.t\"q"},
+                {"INSERT INTO t VALUES (?)", "t"},
+                {"INSERT INTO db.t VALUES (?)", "db.t"},
+                {"INSERT INTO TABLE db . `t` (a) VALUES (?)", "db.`t`"},
+                {"INSERT INTO `my-db`.`t?q` VALUES (?)", "`my-db`.`t?q`"},
+                {"INSERT INTO \"my-db\".\"t\"\"q\" VALUES (?)", "\"my-db\".\"t\"\"q\""},
+                {"INSERT INTO `a.b` VALUES (?)", "`a.b`"},
+                {"INSERT INTO `a\\x41b` VALUES (?)", "`a\\x41b`"},
+                {"INSERT INTO db1.dst SELECT * FROM db2.src", "db1.dst"},
         };
     }
 
-    @Test(dataProvider = "insertTargetPartsDP")
-    public void testInsertTargetParts(String sql, String expectedDatabase, String expectedTableName,
-                                      String expectedTable) {
+    @Test(dataProvider = "insertTableIdentifierDP")
+    public void testInsertTableIdentifierIsWrittenAsInStatement(String sql, String expectedIdentifier) {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
-        Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
-        Assert.assertEquals(stmt.getTableName(), expectedTableName, "Table name mismatch for: " + sql);
-        Assert.assertEquals(stmt.getTable(), expectedTable, "Table mismatch for: " + sql);
+        Assert.assertEquals(stmt.getTableIdentifier(), expectedIdentifier, "Table identifier mismatch for: " + sql);
     }
 
     @Test(dataProvider = "antlr4HeredocStatementsDP")

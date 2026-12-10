@@ -91,8 +91,12 @@ public abstract class SqlParserFacade {
             stmt.setInsert(parsedStmt.getStatementType() == StatementType.INSERT);
             stmt.setHasErrors(parsedStmt.getStatementType() == StatementType.UNKNOWN);
             stmt.setHasResultSet(isStmtWithResultSet(parsedStmt));
-            stmt.setDatabase(parsedStmt.getDatabase());
-            stmt.setTable(parsedStmt.getTable());
+            String tableName = parsedStmt.getTable();
+            if (parsedStmt.getDatabase() != null && parsedStmt.getTable() != null) {
+                tableName = String.format("%s.%s", parsedStmt.getDatabase(), parsedStmt.getTable());
+            }
+            stmt.setTable(tableName);
+            stmt.setTableIdentifier(parsedStmt.getTableIdentifier());
             stmt.setInsertWithSelect(parsedStmt.containsKeyword("SELECT") && (parsedStmt.getStatementType() == StatementType.INSERT));
             stmt.setAssignValuesGroups(parsedStmt.getValueGroups());
 
@@ -263,6 +267,13 @@ public abstract class SqlParserFacade {
                 discardValuesListOfRecoveredParseTree(stmt);
                 assumeFunctionInValuesListOfRecoveredParseTree(stmt);
             }
+            // Combine database and table like JavaCC does
+            String tableName = stmt.getTable();
+            if (stmt.getDatabase() != null && stmt.getTable() != null) {
+                tableName = String.format("%s.%s", stmt.getDatabase(), stmt.getTable());
+            }
+            stmt.setTable(tableName);
+
             parseParameters(sql, stmt);
             return stmt;
         }
@@ -489,6 +500,8 @@ public abstract class SqlParserFacade {
                     return;
                 }
                 
+                parsedStatement.setTableIdentifier(tableId.getText());
+
                 // Table is always the standalone identifier (last part)
                 if (tableId.identifier() != null) {
                     parsedStatement.setTable(ClickHouseSqlUtils.unescape(tableId.identifier().getText()));
@@ -537,6 +550,13 @@ public abstract class SqlParserFacade {
                 assumeFunctionInValuesListOfRecoveredParseTree(stmt);
                 reparseParametersOfRecoveredParseTree(sql, stmt);
             }
+            // Combine database and table like JavaCC does
+            String tableName = stmt.getTable();
+            if (stmt.getDatabase() != null && stmt.getTable() != null) {
+                tableName = String.format("%s.%s", stmt.getDatabase(), stmt.getTable());
+            }
+            stmt.setTable(tableName);
+
             return stmt;
         }
 
