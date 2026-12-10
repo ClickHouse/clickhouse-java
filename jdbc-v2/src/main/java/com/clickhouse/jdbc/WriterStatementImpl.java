@@ -114,6 +114,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
             }
             this.tableSchema = new TableSchema(tableSchema.getTableName(), tableSchema.getQuery(),
                     tableSchema.getDatabaseName(), insertColumns);
+        } else if (parsedStatement.hasInsertColumnList()) {
+            // The parser found a column list, but does not give its columns.
+            this.tableSchema = tableSchema;
         } else {
             this.tableSchema = new TableSchema(tableSchema.getTableName(), tableSchema.getQuery(),
                     tableSchema.getDatabaseName(), tableSchema.getInsertableColumns());
