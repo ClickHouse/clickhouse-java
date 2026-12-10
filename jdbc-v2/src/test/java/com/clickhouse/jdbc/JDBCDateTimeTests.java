@@ -316,9 +316,13 @@ public class JDBCDateTimeTests extends JdbcIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testNullDateAndTimeSetters() throws Exception {
+        if (isVersionMatch("(,25.5]")) {
+            return; // time64 was introduced in 25.6
+        }
         for (String writer : new String[] {"false", "true"}) {
             Properties p = new Properties();
             p.setProperty("beta.row_binary_for_simple_insert", writer);
+            p.put(ClientConfigProperties.serverSetting("allow_experimental_time_time64_type"), "1");
             try (Connection c = getJdbcConnection(p);
                  Statement stmt = c.createStatement()) {
                 stmt.execute("CREATE OR REPLACE TABLE t_null_date_time (id Int32, d Nullable(Date), ts Nullable(DateTime), tm Nullable(Time)) ENGINE = Memory");
