@@ -107,6 +107,11 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 
@@ -405,6 +410,10 @@
                                 <relocation>
                                     <pattern>com.google</pattern>
                                     <shadedPattern>${shade.base}.com.google</shadedPattern>
+                                    <excludes>
+                                        <!-- Gson is a provided dependency: the application adds it -->
+                                        <exclude>com.google.gson.**</exclude>
+                                    </excludes>
                                 </relocation>
 
                                 <relocation>
@@ -488,6 +497,10 @@
                                 <relocation>
                                     <pattern>com.google</pattern>
                                     <shadedPattern>${shade.base}.com.google</shadedPattern>
+                                    <excludes>
+                                        <!-- Gson is a provided dependency: the application adds it -->
+                                        <exclude>com.google.gson.**</exclude>
+                                    </excludes>
                                 </relocation>
 
                                 <relocation>
