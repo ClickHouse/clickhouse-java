@@ -973,6 +973,8 @@
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>published</waitUntil>
                             <excludeArtifacts>
                                 <!-- build-time tool of client-v2 and jdbc-v2, not a library -->
                                 <excludeArtifact>clickhouse-annotation-processor</excludeArtifact>
