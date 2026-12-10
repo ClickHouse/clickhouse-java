@@ -83,10 +83,12 @@ The run script first builds the shim with `scripts/build.sh`: it installs
 `clickhouse-jdbc` and the modules that it needs (`jdbc-v2`, `client-v2`,
 `clickhouse-data`, ...) from the current source into the local Maven
 repository, and packages the shim against exactly that version
-(`target/clickhouse-client-cli-1.0.0.jar`). `SKIP_BUILD=1` uses the jar that is
-already there. Then the script makes a class data sharing archive for the
-backend, puts [`bin/`](bin) first in `PATH` for the runner only, and starts
-`tests/clickhouse-test` with
+(`target/clickhouse-client-cli-1.0.0.jar`). Before it packages the shim,
+`build.sh` removes `target/` with all its files, so do not run the shim while
+`build.sh` runs. After a failed build there is no jar. `SKIP_BUILD=1` uses the
+jar that is already there. Then the script makes a class data sharing archive
+for the backend, puts [`bin/`](bin) first in `PATH` for the runner only, and
+starts `tests/clickhouse-test` with
 `--no-stateful --no-random-settings --no-random-merge-tree-settings`. Other
 arguments go to the runner after these. For example, to run one test that is
 not in the allowlist:

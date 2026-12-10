@@ -8,8 +8,10 @@
 #    source into the local Maven repository, without their tests. Set
 #    SKIP_CLIENT_INSTALL=1 to use the modules that are already installed.
 # 2. Packages the shim (fat jar target/clickhouse-client-cli-1.0.0.jar) against
-#    exactly that version: the <revision> of the root pom.xml. The unit tests of
-#    the shim run in this step (add -DskipTests to skip them).
+#    exactly that version: the <revision> of the root pom.xml. The step first
+#    removes target/, also the class data sharing archives (run-upstream-tests.sh
+#    makes them again). The unit tests of the shim run in this step (add
+#    -DskipTests to skip them).
 #
 # Maven needs JDK 17 with a toolchain for JDK 8 and 17, as for the rest of the
 # repository (see CONTRIBUTING.md).
@@ -32,4 +34,7 @@ if [[ "${SKIP_CLIENT_INSTALL:-0}" != "1" ]]; then
   (cd "${REPO_DIR}" && mvn "${mvn_args[@]}" -DskipTests -Dmaven.javadoc.skip=true -pl clickhouse-jdbc -am install)
 fi
 echo "Building the shim against clickhouse-java ${revision}" >&2
-mvn "${mvn_args[@]}" -f "${RUNNER_DIR}/pom.xml" -Dclickhouse-java.version="${revision}" "$@" package
+# clean, before the extra goals: an incremental build does not compile the shim
+# again against the new modules, and when the shim classes did not change, the
+# shade step gets the fat jar of the last build with its old module classes.
+mvn "${mvn_args[@]}" -f "${RUNNER_DIR}/pom.xml" -Dclickhouse-java.version="${revision}" clean "$@" package
