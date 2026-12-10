@@ -503,6 +503,7 @@ public class ClickHouseRowBinaryProcessorTest extends BaseDataProcessorTest {
                 { "abcd", null },
                 { "abcd".getBytes(StandardCharsets.UTF_8), null },
                 { "\u00e4\u00f6", null },
+                { "\u00e4\u00f6\u00fc", null },
         };
         Object[][] params = new Object[values.length * 2][];
         for (int i = 0; i < values.length; i++) {
@@ -532,7 +533,9 @@ public class ClickHouseRowBinaryProcessorTest extends BaseDataProcessorTest {
             if (expected == null) {
                 IllegalArgumentException e = Assert.expectThrows(IllegalArgumentException.class,
                         () -> serialize(v, config, column, out));
-                Assert.assertEquals(e.getMessage(), "Value of length 4 is longer than FixedString(3)");
+                int length = value instanceof byte[] ? ((byte[]) value).length
+                        : ((String) value).getBytes(StandardCharsets.UTF_8).length;
+                Assert.assertEquals(e.getMessage(), "Value of length " + length + " is longer than FixedString(3)");
             } else {
                 serialize(v, config, column, out);
             }

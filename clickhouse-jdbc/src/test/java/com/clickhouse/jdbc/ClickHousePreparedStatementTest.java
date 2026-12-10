@@ -362,8 +362,8 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
             Object exact, Object tooLong, Object shorter, String hexExpr) throws SQLException {
         String tableName = "test_insert_fixed_string_too_long_" + suffix;
         Properties props = new Properties();
-        props.setProperty(ClickHouseClientOption.USE_BINARY_STRING.getKey(), Boolean.toString(binaryString));
-        try (ClickHouseConnection conn = newConnection(props); Statement s = conn.createStatement()) {
+        props.setProperty("use_binary_string", Boolean.toString(binaryString));
+        try (Connection conn = newConnection(props); Statement s = conn.createStatement()) {
             s.execute(String.format("drop table if exists %1$s; "
                     + "create table %1$s(id UInt8, x %2$s, n Int32) ORDER BY id", tableName, columnType));
             try (PreparedStatement ps = conn
@@ -379,7 +379,9 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                 Assert.assertEquals(ps.executeBatch(), new int[] { 1, 1 });
 
                 setFixedStringRow(ps, 4, tooLong, 40);
-                Assert.assertThrows(SQLException.class, ps::executeUpdate);
+                e = Assert.expectThrows(SQLException.class, ps::executeUpdate);
+                Assert.assertEquals(e.getSQLState(), "HY000");
+                Assert.assertEquals(e.getCause().getClass(), IllegalArgumentException.class);
                 setFixedStringRow(ps, 5, exact, 50);
                 Assert.assertEquals(ps.executeUpdate(), 1);
             }
@@ -392,7 +394,7 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
     @Test(groups = "integration")
     public void testInsertFixedStringInTextFormat() throws SQLException {
         String tableName = "test_insert_fixed_string_text_format";
-        try (ClickHouseConnection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
             s.execute(String.format("drop table if exists %1$s; "
                     + "create table %1$s(id UInt8, x FixedString(4), n Int32) ORDER BY id", tableName));
             try (PreparedStatement ps = conn.prepareStatement(String.format("insert into %s select * from "
@@ -410,7 +412,7 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
     @Test(groups = "integration")
     public void testInsertFixedStringFromEnumeration() throws SQLException {
         String tableName = "test_insert_fixed_string_enumeration";
-        try (ClickHouseConnection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
             s.execute(String.format("drop table if exists %1$s; "
                     + "create table %1$s(id UInt8, x Tuple(Array(FixedString(4)), UInt8), n Int32) ORDER BY id",
                     tableName));
@@ -423,6 +425,78 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                     "concat(arrayStringConcat(arrayMap(v -> hex(v), tupleElement(x, 1)), ','), ';', "
                             + "toString(tupleElement(x, 2)))",
                     new Object[][] { { 1, "61620000,7778797A;17", 10 } });
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringRetryAfterRejection() throws SQLException {
+        String tableName = "test_insert_fixed_string_retry";
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(t Tuple(Array(String), UInt8), x FixedString(2), n Int32) ORDER BY n",
+                    tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                ps.setObject(1, Arrays.asList(Collections.enumeration(Arrays.asList("a", "b")), 7));
+                ps.setString(2, "abc");
+                ps.setInt(3, 15);
+                Assert.assertThrows(SQLException.class, ps::addBatch);
+                ps.setString(2, "xy");
+                SQLException e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                Assert.assertTrue(e.getMessage().startsWith("Missing value for parameter #1"), e.getMessage());
+                ps.setObject(1, Arrays.asList(Collections.enumeration(Arrays.asList("a", "b")), 7));
+                ps.addBatch();
+                Assert.assertEquals(ps.executeBatch(), new int[] { 1 });
+            }
+            try (ResultSet rs = s.executeQuery(String.format("select toString(t), x, n from %s%s", tableName,
+                    isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "(['a','b'],7)");
+                Assert.assertEquals(rs.getString(2), "xy");
+                Assert.assertEquals(rs.getInt(3), 15);
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringBatchClearedAfterCopyFailure() throws SQLException {
+        String tableName = "test_insert_fixed_string_copy_failure";
+        char[] payload = new char[1024 * 1024];
+        Arrays.fill(payload, 'p');
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x FixedString(4), p String) ORDER BY id", tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                ps.setInt(1, 1);
+                ps.setString(2, "abcd");
+                ps.setString(3, "p");
+                ps.addBatch();
+                ps.setInt(1, 2);
+                ps.setString(2, "abcd");
+                ps.setString(3, new String(payload));
+                SQLException e;
+                // the copy of the row to the batch stream fails when the thread is interrupted
+                Thread.currentThread().interrupt();
+                try {
+                    e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                } finally {
+                    Thread.interrupted();
+                }
+                Assert.assertEquals(e.getMessage(), "Failed to add the row to the batch, so the batch is cleared");
+                Assert.assertEquals(ps.executeBatch(), new int[0]);
+                ps.setInt(1, 3);
+                ps.setString(2, "abcd");
+                ps.setString(3, "p");
+                Assert.assertEquals(ps.executeUpdate(), 1);
+            }
+            try (ResultSet rs = s.executeQuery(String.format("select id from %s%s", tableName,
+                    isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), 3);
+                Assert.assertFalse(rs.next());
+            }
         }
     }
 
