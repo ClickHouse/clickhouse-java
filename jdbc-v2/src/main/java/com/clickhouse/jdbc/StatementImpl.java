@@ -467,6 +467,25 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         }
     }
 
+    /**
+     * Closes a response whose body was never opened, propagating any close failure.
+     * On the update paths the response body is never read ({@code getInputStream()} is not
+     * called), so {@code TransportResponse.close()} rethrowing
+     * {@link org.apache.hc.core5.http.ConnectionClosedException} when no data stream was
+     * created is the only signal that the query failed after the response started. Swallowing
+     * it here would report the update as successful, so the failure must reach the caller
+     * (wrapped in {@link SQLTimeoutException} handling / {@code ExceptionUtils.toSqlState}
+     * by the surrounding {@code catch} in the update methods, exactly as the previous
+     * try-with-resources close did). Only for responses whose body was never consumed;
+     * {@link #closeQuietly} remains right where the body was read or the outcome is already
+     * determined (e.g. late close after a timeout).
+     */
+    static void closeAndPropagateFailure(AutoCloseable closeable) throws Exception {
+        if (closeable != null) {
+            closeable.close();
+        }
+    }
+
     protected void throwOnExecutionTimeout(Exception e, String queryId) throws SQLTimeoutException {
         boolean shouldThrow = e instanceof TimeoutException || e.getCause() instanceof TimeoutException;
         ServerException se = e instanceof ServerException ? (ServerException) e : e.getCause() instanceof ServerException ? (ServerException) e.getCause() : null;
@@ -507,7 +526,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                 updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
                 lastQueryId = response.getQueryId();
             } finally {
-                closeQuietly(response);
+                closeAndPropagateFailure(response);
             }
         } catch (Exception e) {
             if (isTimeoutOrInterrupted(e)) {
@@ -542,7 +561,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                 updateCount = Math.max(0L, response.getWrittenRows());
                 lastQueryId = response.getQueryId();
             } finally {
-                closeQuietly(response);
+                closeAndPropagateFailure(response);
             }
         } catch (Exception e) {
             if (isTimeoutOrInterrupted(e)) {

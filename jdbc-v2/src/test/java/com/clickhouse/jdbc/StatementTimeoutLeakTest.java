@@ -2,10 +2,19 @@ package com.clickhouse.jdbc;
 
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ServerException;
+import com.clickhouse.client.api.query.QuerySettings;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.github.tomakehurst.wiremock.http.Fault;
+import org.apache.hc.core5.http.HttpHeaders;
+import org.apache.hc.core5.http.HttpStatus;
 import org.testng.annotations.Test;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.util.Properties;
@@ -149,6 +158,71 @@ public class StatementTimeoutLeakTest extends JdbcIntegrationTest {
         future.complete(response);
         assertTrue(response.awaitClosed(5, TimeUnit.SECONDS),
                 "late response after timeout must be closed (pool leak fix)");
+    }
+
+    // ---- update paths: a close failure on a never-read body must not be swallowed ----
+    // executeUpdate/executeUpdateStreamImpl never call getInputStream(), so when the
+    // response body ends early (server-side failure after the response started) the
+    // transport close is the only failure signal. It must surface as an SQLException,
+    // as it did under the original try-with-resources, not be logged away by a quiet
+    // close while the update count is returned as success (PR #3633 review finding).
+
+    @Test(groups = {"unit"})
+    public void testExecuteUpdatePropagatesCloseFailure() throws Exception {
+        SQLException thrown = expectThrows(SQLException.class,
+                () -> executeUpdateAgainstTruncatedBody(false));
+        assertTrue(hasCauseWithMessage(thrown, "Failed to close response"),
+                "close failure must reach the caller, got: " + thrown);
+    }
+
+    @Test(groups = {"unit"})
+    public void testExecuteUpdateStreamPropagatesCloseFailure() throws Exception {
+        SQLException thrown = expectThrows(SQLException.class,
+                () -> executeUpdateAgainstTruncatedBody(true));
+        assertTrue(hasCauseWithMessage(thrown, "Failed to close response"),
+                "close failure must reach the caller, got: " + thrown);
+    }
+
+    private static void executeUpdateAgainstTruncatedBody(boolean stream) throws Exception {
+        // 200 + summary header, then a malformed chunk: headers complete (so the client
+        // returns a response) but closing the unread body fails in the transport.
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options()
+                .dynamicPort().notifier(new ConsoleNotifier(false)));
+        server.start();
+        try {
+            server.addStubMapping(WireMock.post(WireMock.anyUrl())
+                    .willReturn(WireMock.aResponse().withStatus(HttpStatus.SC_OK)
+                            .withHeader(HttpHeaders.TRANSFER_ENCODING, "chunked")
+                            .withHeader("X-ClickHouse-Summary", "{\"written_rows\":\"3\"}")
+                            .withFault(Fault.MALFORMED_RESPONSE_CHUNK))
+                    .build());
+            Properties p = new Properties();
+            p.setProperty(ClientConfigProperties.COMPRESS_SERVER_RESPONSE.getKey(), "false");
+            p.setProperty(ClientConfigProperties.SERVER_TIMEZONE.getKey(), "UTC"); // no server-info query
+            p.setProperty("retry", "0");
+            try (Connection conn = new ConnectionImpl("jdbc:clickhouse://localhost:" + server.port() + "/default", p)) {
+                if (stream) {
+                    new StatementImpl((ConnectionImpl) conn)
+                            .executeUpdateStreamImpl("INSERT INTO t VALUES (1)", out -> out.write(1), new QuerySettings());
+                } else {
+                    conn.createStatement().executeUpdate("INSERT INTO t VALUES (1)");
+                }
+            }
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static boolean hasCauseWithMessage(Throwable throwable, String message) {
+        for (Throwable t = throwable; t != null; t = t.getCause()) {
+            if (message.equals(t.getMessage())) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
     }
 
     // ---- integration: needs a live ClickHouse server (failsafe / testcontainers) ----
