@@ -14,7 +14,8 @@ public interface DataStreamWriter {
      * {@link IOException} and a flush does nothing. If this method throws, the client cancels the request, so the
      * server gets an incomplete body and fails the query. An insert is not atomic: the server stores each insert
      * block that it completed before the cancel (the insert block size settings, for example
-     * {@code max_insert_block_size}, decide where a block ends), and a retry can store those rows again.
+     * {@code min_insert_block_size_rows} and {@code min_insert_block_size_bytes}, decide where a block ends), and
+     * a retry can store those rows again.
      * When client compression is enabled, then output stream will be a compressing one.
      * If {@link ClientConfigProperties#APP_COMPRESSED_DATA} is set for an operation,
      * then {@param out} will be raw IO stream without compression.
