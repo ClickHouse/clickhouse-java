@@ -438,8 +438,8 @@ final class ReaderExpectations {
     private Expected booleanValue(Object value) {
         if (value instanceof Boolean) {
             return Expected.value(value);
-        } else if (value instanceof String && category == Category.STRING) {
-            String text = (String) value;
+        } else if ((value instanceof String || value instanceof byte[]) && category == Category.STRING) {
+            String text = value instanceof byte[] ? new String((byte[]) value, StandardCharsets.UTF_8) : (String) value;
             if ("1".equals(text) || "true".equalsIgnoreCase(text) || "yes".equalsIgnoreCase(text)) {
                 return Expected.value(true);
             } else if ("0".equals(text) || "false".equalsIgnoreCase(text) || "no".equalsIgnoreCase(text)) {

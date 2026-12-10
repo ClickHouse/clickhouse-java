@@ -3109,6 +3109,25 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" })
+    public void testEnumArrayElementAsBoolean() throws Exception {
+        String sql = "SELECT ['no', 'yes', 'on']::Array(Enum8('yes' = 0, 'no' = 1, 'on' = 2)) AS arr";
+        boolean[] expected = {true, false, true};
+        try (Connection conn = getJdbcConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            try (ResultSet arrayRs = rs.getArray("arr").getResultSet()) {
+                for (boolean value : expected) {
+                    assertTrue(arrayRs.next());
+                    assertEquals(arrayRs.getBoolean(2), value);
+                    assertEquals(arrayRs.getObject(2, Boolean.class), Boolean.valueOf(value));
+                }
+                assertFalse(arrayRs.next());
+            }
+        }
+    }
+
     private static void assertBooleanRead(Callable<Boolean> getter, Boolean expected, String column) throws Exception {
         if (expected == null) {
             assertThrows(SQLException.class, getter::call);
