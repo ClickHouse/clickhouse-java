@@ -108,7 +108,8 @@ public final class ClientUtils {
      * <p>
      * A read starts with {@code SELECT}, {@code WITH}, {@code SHOW}, {@code DESCRIBE}, {@code DESC}, {@code EXISTS}
      * or {@code EXPLAIN}, after comments and opening parentheses. It has no {@code INSERT INTO}, which can follow a
-     * {@code WITH} clause (an {@code EXPLAIN} of an {@code INSERT} does not run it), no {@code PARALLEL WITH}, which
+     * {@code WITH} clause (except after {@code EXPLAIN AST} and {@code EXPLAIN SYNTAX}, which only parse the
+     * statement; other kinds of {@code EXPLAIN} build the pipeline of an insert), no {@code PARALLEL WITH}, which
      * runs the statements that it combines, and no second statement. Words in string literals, quoted identifiers
      * and comments are not checked. Text that this method
      * cannot read with certainty (an unclosed quote or comment, a heredoc, a {@code #} that does not start a
@@ -125,7 +126,8 @@ public final class ClientUtils {
         }
         final int length = sql.length();
         boolean first = true;
-        boolean explain = false;
+        boolean afterExplain = false;
+        boolean explainParseOnly = false;
         boolean afterInsert = false;
         boolean afterParallel = false;
         boolean statementEnded = false;
@@ -161,10 +163,16 @@ public final class ClientUtils {
                         return false;
                     }
                     first = false;
-                    explain = isWord(sql, start, wordLength, "EXPLAIN");
-                } else if ((afterInsert && !explain && isWord(sql, start, wordLength, "INTO"))
+                    afterExplain = isWord(sql, start, wordLength, "EXPLAIN");
+                    continue;
+                } else if ((afterInsert && !explainParseOnly && isWord(sql, start, wordLength, "INTO"))
                         || (afterParallel && isWord(sql, start, wordLength, "WITH"))) {
                     return false;
+                }
+                if (afterExplain) {
+                    explainParseOnly = isWord(sql, start, wordLength, "AST")
+                            || isWord(sql, start, wordLength, "SYNTAX");
+                    afterExplain = false;
                 }
                 afterInsert = isWord(sql, start, wordLength, "INSERT");
                 afterParallel = isWord(sql, start, wordLength, "PARALLEL");
@@ -175,11 +183,13 @@ public final class ClientUtils {
                 if (i < 0) {
                     return false;
                 }
+                afterExplain = false;
                 afterInsert = false;
                 afterParallel = false;
             } else if (c == '$' || c == '#') {
                 return false;
             } else {
+                afterExplain = false;
                 afterInsert = false;
                 afterParallel = false;
                 i++;
