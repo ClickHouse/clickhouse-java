@@ -1,5 +1,6 @@
 package com.clickhouse.jdbc.internal;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Array;
@@ -29,7 +30,6 @@ import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseDataStreamFactory;
 import com.clickhouse.data.ClickHouseOutputStream;
 import com.clickhouse.data.ClickHousePipedOutputStream;
-import com.clickhouse.data.ClickHouseSerializer;
 import com.clickhouse.data.ClickHouseUtils;
 import com.clickhouse.data.ClickHouseValue;
 import com.clickhouse.data.ClickHouseValues;
@@ -50,11 +50,12 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
     private final ClickHouseValue[] values;
     private final ClickHouseParameterMetaData paramMetaData;
     private final boolean[] flags;
-    private final int[] fixedStringColumns;
-    private final ClickHouseSerializer[] fixedStringSerializers;
+    private final boolean bufferRows;
 
     private int counter;
     private ClickHousePipedOutputStream stream;
+    private ByteArrayOutputStream rowBytes;
+    private ClickHouseOutputStream rowOutput;
 
     protected InputBasedPreparedStatement(ClickHouseConnectionImpl connection, ClickHouseRequest<?> request,
             List<ClickHouseColumn> columns, int resultSetType, int resultSetConcurrency, int resultSetHoldability)
@@ -85,15 +86,17 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 connection.getTypeMap());
         flags = new boolean[size];
 
-        int[] indexes = new int[size];
-        int count = 0;
-        for (int j = 0; j < size; j++) {
-            if (hasFixedString(this.columns[j])) {
-                indexes[count++] = j;
+        boolean hasFixedString = false;
+        for (ClickHouseColumn col : this.columns) {
+            if (hasFixedString(col)) {
+                hasFixedString = true;
+                break;
             }
         }
-        fixedStringColumns = Arrays.copyOf(indexes, count);
-        fixedStringSerializers = new ClickHouseSerializer[count];
+        // the serializer rejects a FixedString value that is too long, but each value that the processor
+        // writes stays in the stream: write such rows to a buffer first, so that a rejected row is not
+        // written in part
+        bufferRows = hasFixedString;
 
         counter = 0;
         // it's important to make sure the queue has unlimited length
@@ -357,7 +360,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
     public void addBatch() throws SQLException {
         ensureOpen();
 
-        ClickHouseDataProcessor processor = getDataProcessor(stream, null, columns);
+        ClickHouseDataProcessor processor = getDataProcessor(bufferRows ? getRowOutput() : stream, null, columns);
         int nullAsDefault = getNullAsDefault();
         // validate the values before the actual write into the processor
         for (int i = 0, len = values.length; i < len; i++) {
@@ -376,34 +379,52 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 }
             }
         }
-        // the serializer rejects a FixedString value longer than the column, but each value that the
-        // processor writes stays in the stream: check the values first, so that a rejected row is not
-        // written in part
-        for (int i = 0, len = fixedStringColumns.length; i < len; i++) {
-            int idx = fixedStringColumns[i];
-            try {
-                ClickHouseSerializer serializer = fixedStringSerializers[i];
-                if (serializer == null) {
-                    fixedStringSerializers[i] = serializer = processor.getSerializer(getConfig(), columns[idx]);
-                }
-                serializer.serialize(values[idx], ClickHouseOutputStream.empty());
-            } catch (IOException | RuntimeException e) {
-                throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
-                        idx + 1, columns[idx], e.getMessage()), e);
-            }
-        }
         // the actual write to the processor
-        for (int i = 0, len = values.length; i < len; i++) {
-            ClickHouseValue val = values[i];
-            try {
-                processor.write(val);
-            } catch (IOException e) {
-                // should not happen
-                throw SqlExceptionUtils.handle(e);
+        if (bufferRows) {
+            writeBufferedRow(processor);
+        } else {
+            for (int i = 0, len = values.length; i < len; i++) {
+                ClickHouseValue val = values[i];
+                try {
+                    processor.write(val);
+                } catch (IOException e) {
+                    // should not happen
+                    throw SqlExceptionUtils.handle(e);
+                }
             }
         }
         counter++;
         clearParameters();
+    }
+
+    private ClickHouseOutputStream getRowOutput() {
+        if (rowOutput == null) {
+            rowBytes = new ByteArrayOutputStream();
+            rowOutput = ClickHouseOutputStream.of(rowBytes);
+        }
+        return rowOutput;
+    }
+
+    private void writeBufferedRow(ClickHouseDataProcessor processor) throws SQLException {
+        int i = 0;
+        try {
+            for (int len = values.length; i < len; i++) {
+                processor.write(values[i]);
+            }
+            rowOutput.flush();
+            rowBytes.writeTo(stream);
+            rowBytes.reset();
+        } catch (IOException | RuntimeException e) {
+            // the row is not in the stream: drop the part of it that was written, and the processor
+            rowOutput = null;
+            rowBytes = null;
+            resetDataProcessor();
+            if (i < values.length) {
+                throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
+                        i + 1, columns[i], e.getMessage()), e);
+            }
+            throw SqlExceptionUtils.handle(e);
+        }
     }
 
     @Override
@@ -421,6 +442,8 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
         ClickHouseConfig config = getConfig();
         stream = ClickHouseDataStreamFactory.getInstance().createPipedOutputStream(config.getWriteBufferSize(), 0,
                 config.getSocketTimeout());
+        rowOutput = null;
+        rowBytes = null;
         resetDataProcessor();
     }
 

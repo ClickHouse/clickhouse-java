@@ -405,6 +405,25 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = "integration")
+    public void testInsertFixedStringFromEnumeration() throws SQLException {
+        String tableName = "test_insert_fixed_string_enumeration";
+        try (ClickHouseConnection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x Tuple(Array(FixedString(4)), UInt8), n Int32) ORDER BY id",
+                    tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                setFixedStringRow(ps, 1, Arrays.asList(Collections.enumeration(Arrays.asList("ab", "wxyz")), 17), 10);
+                Assert.assertEquals(ps.executeUpdate(), 1);
+            }
+            checkFixedStringRows(s, tableName,
+                    "concat(arrayStringConcat(arrayMap(v -> hex(v), tupleElement(x, 1)), ','), ';', "
+                            + "toString(tupleElement(x, 2)))",
+                    new Object[][] { { 1, "61620000,7778797A;17", 10 } });
+        }
+    }
+
     private void checkFixedStringRows(Statement s, String tableName, String hexExpr, Object[][] rows)
             throws SQLException {
         try (ResultSet rs = s.executeQuery(String.format("select id, %s, n from %s order by id%s", hexExpr, tableName,
