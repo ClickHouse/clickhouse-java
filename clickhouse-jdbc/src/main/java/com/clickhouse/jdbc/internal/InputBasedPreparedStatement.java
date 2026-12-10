@@ -23,7 +23,6 @@ import java.util.List;
 
 import com.clickhouse.client.ClickHouseConfig;
 import com.clickhouse.client.ClickHouseRequest;
-import com.clickhouse.data.ClickHouseChecker;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataProcessor;
 import com.clickhouse.data.ClickHouseDataType;
@@ -382,25 +381,15 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
         // written in part
         for (int i = 0, len = fixedStringColumns.length; i < len; i++) {
             int idx = fixedStringColumns[i];
-            ClickHouseColumn col = columns[idx];
-            ClickHouseValue val = values[idx];
             try {
-                if (col.getDataType() == ClickHouseDataType.FixedString) {
-                    byte[] bytes = val.asBinary();
-                    if (bytes != null) {
-                        ClickHouseChecker.notLongerThan(bytes, "value", col.getPrecision());
-                    }
-                } else {
-                    // a container: its serializer finds a FixedString value at any depth
-                    ClickHouseSerializer serializer = fixedStringSerializers[i];
-                    if (serializer == null) {
-                        fixedStringSerializers[i] = serializer = processor.getSerializer(getConfig(), col);
-                    }
-                    serializer.serialize(val, ClickHouseOutputStream.empty());
+                ClickHouseSerializer serializer = fixedStringSerializers[i];
+                if (serializer == null) {
+                    fixedStringSerializers[i] = serializer = processor.getSerializer(getConfig(), columns[idx]);
                 }
+                serializer.serialize(values[idx], ClickHouseOutputStream.empty());
             } catch (IOException | RuntimeException e) {
                 throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
-                        idx + 1, col, e.getMessage()), e);
+                        idx + 1, columns[idx], e.getMessage()), e);
             }
         }
         // the actual write to the processor

@@ -382,17 +382,40 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                 Assert.assertEquals(ps.executeUpdate(), 1);
             }
 
-            try (ResultSet rs = s.executeQuery(String.format("select id, %s, n from %s order by id%s", hexExpr,
-                    tableName, isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
-                for (Object[] row : new Object[][] { { 1, "61626364", 10 }, { 3, "61620000", 30 },
-                        { 5, "61626364", 50 } }) {
-                    Assert.assertTrue(rs.next());
-                    Assert.assertEquals(rs.getInt(1), row[0]);
-                    Assert.assertEquals(rs.getString(2), row[1]);
-                    Assert.assertEquals(rs.getInt(3), row[2]);
-                }
-                Assert.assertFalse(rs.next());
+            checkFixedStringRows(s, tableName, hexExpr,
+                    new Object[][] { { 1, "61626364", 10 }, { 3, "61620000", 30 }, { 5, "61626364", 50 } });
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringInTextFormat() throws SQLException {
+        String tableName = "test_insert_fixed_string_text_format";
+        try (ClickHouseConnection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x FixedString(4), n Int32) ORDER BY id", tableName));
+            try (PreparedStatement ps = conn.prepareStatement(String.format("insert into %s select * from "
+                    + "input('id UInt8, x FixedString(4), n Int32') format TabSeparated", tableName))) {
+                setFixedStringRow(ps, 1, "\\x41\\x42\\x43\\x44", 10);
+                ps.addBatch();
+                setFixedStringRow(ps, 2, "ab", 20);
+                ps.addBatch();
+                Assert.assertEquals(ps.executeBatch(), new int[] { 1, 1 });
             }
+            checkFixedStringRows(s, tableName, "hex(x)", new Object[][] { { 1, "41424344", 10 }, { 2, "61620000", 20 } });
+        }
+    }
+
+    private void checkFixedStringRows(Statement s, String tableName, String hexExpr, Object[][] rows)
+            throws SQLException {
+        try (ResultSet rs = s.executeQuery(String.format("select id, %s, n from %s order by id%s", hexExpr, tableName,
+                isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+            for (Object[] row : rows) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), row[0]);
+                Assert.assertEquals(rs.getString(2), row[1]);
+                Assert.assertEquals(rs.getInt(3), row[2]);
+            }
+            Assert.assertFalse(rs.next());
         }
     }
 
