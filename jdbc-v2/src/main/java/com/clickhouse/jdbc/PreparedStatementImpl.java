@@ -1127,6 +1127,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      * @return the bytes, or {@code null} when {@code x} is {@code null}
      */
     byte[] readStream(int parameterIndex, InputStream x, Long length) throws SQLException {
+        checkStreamParameterIndex(parameterIndex);
         long limit = checkStreamLength(parameterIndex, length);
         return x == null ? null : readStream(parameterIndex, limit, inputStreamRead(x), byte[]::new, Arrays::copyOf);
     }
@@ -1139,8 +1140,16 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      * @return the characters, or {@code null} when {@code x} is {@code null}
      */
     char[] readStream(int parameterIndex, Reader x, Long length) throws SQLException {
+        checkStreamParameterIndex(parameterIndex);
         long limit = checkStreamLength(parameterIndex, length);
         return x == null ? null : readStream(parameterIndex, limit, x::read, char[]::new, Arrays::copyOf);
+    }
+
+    /**
+     * Checks the index of a stream parameter before the stream is read, so that a wrong index leaves the stream
+     * unread. This class does nothing here; a subclass that checks the index when the value is set overrides it.
+     */
+    void checkStreamParameterIndex(int parameterIndex) throws SQLException {
     }
 
     /**

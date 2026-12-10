@@ -1681,7 +1681,14 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     @Test(groups = {"integration"})
     public void testStreamSettersReadOnlyLengthAndKeepStreamOpen() throws Exception {
-        ByteArrayInputStream binary = new ByteArrayInputStream("abcdef".getBytes(StandardCharsets.UTF_8));
+        boolean[] binaryClosed = {false};
+        ByteArrayInputStream binary = new ByteArrayInputStream("abcdef".getBytes(StandardCharsets.UTF_8)) {
+            @Override
+            public void close() throws IOException {
+                binaryClosed[0] = true;
+                super.close();
+            }
+        };
         StringReader chars = new StringReader("abcdef");
         StringReader whole = new StringReader("abc");
         try (Connection conn = getJdbcConnection();
@@ -1689,6 +1696,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             stmt.setBinaryStream(1, binary, 3L);
             stmt.setCharacterStream(2, chars, 3L);
             stmt.setCharacterStream(3, whole);
+            assertFalse(binaryClosed[0]);
             assertEquals(binary.read(), 'd');
             assertEquals(chars.read(), 'd');
             assertEquals(whole.read(), -1);
@@ -1705,8 +1713,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     public static Object[][] binaryStreamLiterals() {
         byte[] large = new byte[150 * 1024];
         Arrays.fill(large, (byte) 'a');
+        byte[] largeNotUtf8 = Arrays.copyOf(large, large.length);
+        largeNotUtf8[largeNotUtf8.length - 1] = (byte) 0xFF;
         return new Object[][] {
                 {"SELECT toString(length(?))", large, String.valueOf(large.length)},
+                {"SELECT concat(toString(length(v)), ' ', hex(right(v, 1))) FROM (SELECT ? AS v)", largeNotUtf8, largeNotUtf8.length + " FF"},
                 {"SELECT getSetting('log_comment') SETTINGS log_comment = ?", TURTLE_UTF8, "żółw"},
         };
     }
