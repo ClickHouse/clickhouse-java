@@ -414,6 +414,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             throw SqlExceptionUtils.clientError(e);
         }
 
+        boolean copying = false;
         boolean written = false;
         int i = 0;
         try {
@@ -421,6 +422,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 processor.write(values[i]);
             }
             rowOutput.flush();
+            copying = true;
             rowBytes.writeTo(stream);
             rowBytes.reset();
             written = true;
@@ -429,9 +431,12 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
                         i + 1, columns[i], e.getMessage()), e);
             }
-            throw SqlExceptionUtils.handle(e);
+            throw SqlExceptionUtils.clientError("Failed to add the row to the batch, so the batch is cleared", e);
         } finally {
-            if (!written) {
+            if (copying && !written) {
+                // part of the row can be in the stream already
+                clearBatch();
+            } else if (!written) {
                 // the row is not in the stream: drop the part of it that was written, and the processor
                 rowOutput = null;
                 rowBytes = null;
