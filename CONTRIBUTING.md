@@ -31,7 +31,7 @@ Feature work and big changes must be discussed through an issue, and the impleme
 - what user-visible behavior will change
 - what compatibility risks exist
 - what tests will prove the behavior
-- whether documentation, new file about change in `/history/latest`, or `docs/features.md` needs to change
+- whether documentation or `docs/features.md` needs to change
 
 Please review our (AI Policy)[AI_POLICY.MD] if you are using AI tools. Special attention should be paid to tests because they are the main guardrails for code changes. 
 
@@ -75,7 +75,7 @@ Steps:
   - Include compatibility impact
 - Run self-review of the code (personally or by AI). This reduces PR time.
 - Run tests locally. IMPORTANT: We skip PR that has failed CI and ask to fix it.  
-- Add change record as separate file with name `<issue ref number>.md` to `/history/latest` shortly with what was the problem and how fixed. Add link to the issue. 
+- Write the PR title and description for users: they become the release notes. Say what the problem was, how it was fixed, and link the issue.
 - Update `docs/features.md` when `client-v2` or `jdbc-v2` feature was added, removed, or intentionally behaviour change. This file helps to review code. 
 
 Use `docs/review-template.md` as a reference for what reviewers will look for when assessing important changes.
@@ -222,3 +222,20 @@ java -DdbHost=localhost -jar target/benchmarks.jar -t 1 \
     -p client=clickhouse-jdbc -p connection=reuse \
     -p statement=prepared -p type=default Query.selectInt8
 ```
+
+## Releasing
+
+Releases are cut by maintainers from GitHub Releases; the version comes from the tag, nothing in the repository holds it.
+
+1. Draft a new release with tag `vX.Y.Z` (or `vX.Y.Z-rcN`) targeting `main` or a release branch. Click
+   "Generate release notes", add a short **Highlights** list on top, and tick "Set as a pre-release" for an `-rcN`.
+   When releasing a patch of an older line, untick "Set as the latest release".
+2. Publish the release. The `Release` workflow builds and tests the tag, publishes it to Maven Central and attaches
+   the jars to the release.
+3. If the workflow fails before Maven Central has the artifacts, fix the cause and re-run it (or delete the release
+   and the tag and create them again). If Maven Central already published them, do not re-run it: attach the jars
+   by hand.
+4. A release branch runs the workflow file of its own commit: cherry-pick the current `.github/workflows/release.yml`
+   and the `release` profile of `pom.xml` to the branch before releasing from it.
+
+Release notes before 0.12.0 are kept in [`history/`](history).
