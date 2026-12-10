@@ -9,6 +9,11 @@ on:
       - "**/docs/**"
       - "**/LICENSE"
       - "**/NOTICE"
+      # Repo metadata that does not affect the build (CODEOWNERS, ai-gate.yml, templates, ...).
+      # `*` does not cross `/`, so .github/workflows/** changes still trigger this workflow.
+      - ".github/*"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/scripts/**"
 
   pull_request:
     types:
@@ -20,6 +25,11 @@ on:
       - "**/docs/**"
       - "**/LICENSE"
       - "**/NOTICE"
+      # Repo metadata that does not affect the build (CODEOWNERS, ai-gate.yml, templates, ...).
+      # `*` does not cross `/`, so .github/workflows/** changes still trigger this workflow.
+      - ".github/*"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/scripts/**"
 
   workflow_dispatch:
     inputs:
@@ -63,50 +73,13 @@ jobs:
             if [ -e $d/pom.xml ]; then cd $d && mvn  --batch-mode --no-transfer-progress clean compile; fi;
           done
 
-  test-native-image:
+  # Builds and installs every module once (without -Dj8, i.e. with the Java 11/17
+  # multi-release classes and flattened POMs) and shares ~/.m2/repository/com/clickhouse
+  # with the test jobs, so they don't each repeat the same `mvn install`.
+  build-artifacts:
     runs-on: ubuntu-latest
-    needs: compile
-    timeout-minutes: 20
-    name: Test Native Image
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
-        if: github.event.inputs.pr != ''
-      - name: Setup GraalVM
-        uses: graalvm/setup-graalvm@v1
-        with:
-          version: "latest"
-          java-version: "21"
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build native image
-        run: mvn --batch-mode --no-transfer-progress -Pnative -Dj8 -DskipTests install
-      - name: Test native image
-        run: ./clickhouse-jdbc/target/clickhouse-jdbc-bin
-      - name: Compress binary
-        # https://github.com/actions/runner-images/blob/main/images/linux/Ubuntu2204-Readme.md
-        # https://blogs.oracle.com/javamagazine/post/pedal-to-the-metal-high-performance-java-with-graalvm-native-image
-        run: |
-          upx -7 -k ./clickhouse-jdbc/target/clickhouse-jdbc-bin
-          du -sh clickhouse-jdbc/target/*
-      - name: Test compressed native image
-        run: ./clickhouse-jdbc/target/clickhouse-jdbc-bin
-
-  test-java-client:
-    runs-on: ubuntu-latest
-    needs: compile
-    strategy:
-      matrix:
-        # most recent LTS releases as well as latest stable builds
-        # https://github.com/ClickHouse/ClickHouse/pulls?q=is%3Aopen+is%3Apr+label%3Arelease
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
-        project: ["clickhouse-http-client", "client-v2"]
-      fail-fast: false
     timeout-minutes: 15
-    name: Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
+    name: Build artifacts
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -142,23 +115,130 @@ jobs:
           </toolchains>
           EOF
       - name: Build and install libraries
-        run: mvn --batch-mode --no-transfer-progress --show-version --strict-checksums --threads 2 -Dmaven.wagon.rto=30000 -Dj8 -DskipTests=true -Dmaven.javadoc.skip=true install
+        run: mvn --batch-mode --no-transfer-progress -DskipTests=true -Dmaven.javadoc.skip=true install
+      - name: Package Maven artifacts
+        run: tar -C "$HOME/.m2/repository" -czf "$RUNNER_TEMP/clickhouse-maven-repository.tar.gz" com/clickhouse
+      - name: Upload Maven artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: clickhouse-maven-repository
+          path: ${{ runner.temp }}/clickhouse-maven-repository.tar.gz
+          retention-days: 1
+
+  test-native-image:
+    runs-on: ubuntu-latest
+    needs: compile
+    timeout-minutes: 20
+    name: Test Native Image
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Check out PR
+        run: |
+          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
+            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        if: github.event.inputs.pr != ''
+      - name: Setup GraalVM
+        uses: graalvm/setup-graalvm@v1
+        with:
+          version: "latest"
+          java-version: "21"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build native image
+        run: mvn --batch-mode --no-transfer-progress -Pnative -Dj8 -DskipTests install
+      - name: Test native image
+        run: ./clickhouse-jdbc/target/clickhouse-jdbc-bin
+      - name: Compress binary
+        # https://github.com/actions/runner-images/blob/main/images/linux/Ubuntu2204-Readme.md
+        # https://blogs.oracle.com/javamagazine/post/pedal-to-the-metal-high-performance-java-with-graalvm-native-image
+        run: |
+          upx -7 -k ./clickhouse-jdbc/target/clickhouse-jdbc-bin
+          du -sh clickhouse-jdbc/target/*
+      - name: Test compressed native image
+        run: ./clickhouse-jdbc/target/clickhouse-jdbc-bin
+
+  test-java-client:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    needs: [compile, build-artifacts]
+    strategy:
+      matrix:
+        # most recent LTS releases as well as latest stable builds
+        # https://github.com/ClickHouse/ClickHouse/pulls?q=is%3Aopen+is%3Apr+label%3Arelease
+        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        project: ["clickhouse-http-client", "client-v2"]
+      fail-fast: false
+    timeout-minutes: 15
+    name: &test-java-client-name Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Check out PR
+        run: |
+          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
+            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        if: github.event.inputs.pr != ''
+      - name: Install JDK 17 and Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: |
+            8
+            17
+          cache: "maven"
+      - name: Setup Toolchain
+        shell: bash
+        run: |
+          mkdir -p $HOME/.m2 \
+          && cat << EOF > $HOME/.m2/toolchains.xml
+          <?xml version="1.0" encoding="UTF8"?>
+          <toolchains>
+            <toolchain>
+              <type>jdk</type>
+              <provides>
+                <version>17</version>
+              </provides>
+              <configuration>
+                <jdkHome>${{ env.JAVA_HOME }}</jdkHome>
+              </configuration>
+            </toolchain>
+          </toolchains>
+          EOF
+      - name: Download Maven artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clickhouse-maven-repository
+          path: ${{ runner.temp }}/clickhouse-maven-repository
+      - name: Restore Maven artifacts
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -C "$HOME/.m2/repository" -xzf "$RUNNER_TEMP/clickhouse-maven-repository/clickhouse-maven-repository.tar.gz"
       - name: Test Java client
         env:
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
         run: |
           mvn --also-make --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-java-client-name
 
   test-with-cluster:
     runs-on: ubuntu-latest
-    needs: compile
+    permissions:
+      contents: read
+      checks: write
+    needs: [compile, build-artifacts]
     strategy:
       matrix:
         clickhouse: ["25.8", "26.3", "26.8", "latest"]
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
     timeout-minutes: 40
-    name: ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
+    name: &test-with-cluster-name ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
     env:
       TEST_CLICKHOUSE_CONTAINER: cluster
       TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
@@ -196,14 +276,30 @@ jobs:
             </toolchain>
           </toolchains>
           EOF
-      - name: Install Java client
-        run: mvn --also-make --batch-mode --no-transfer-progress -DskipTests=true -Dmaven.javadoc.skip=true install
+      - name: Download Maven artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clickhouse-maven-repository
+          path: ${{ runner.temp }}/clickhouse-maven-repository
+      - name: Restore Maven artifacts
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -C "$HOME/.m2/repository" -xzf "$RUNNER_TEMP/clickhouse-maven-repository/clickhouse-maven-repository.tar.gz"
       - name: Test ${{ matrix.project }}
         run: |
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-with-cluster-name
 
   test-jdbc-driver:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    needs: build-artifacts
     strategy:
       matrix:
         clickhouse: ["25.8", "26.3", "26.8", "latest"]
@@ -212,7 +308,7 @@ jobs:
         protocol: ["apache_http_client"]
       fail-fast: false
     timeout-minutes: 20
-    name: JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
+    name: &test-jdbc-driver-name JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -247,17 +343,32 @@ jobs:
             </toolchain>
           </toolchains>
           EOF
-      - name: Install Java client
-        run: mvn --also-make --batch-mode --no-transfer-progress --projects clickhouse-http-client,client-v2 -DskipTests=true -Dmaven.javadoc.skip=true install
+      - name: Download Maven artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clickhouse-maven-repository
+          path: ${{ runner.temp }}/clickhouse-maven-repository
+      - name: Restore Maven artifacts
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -C "$HOME/.m2/repository" -xzf "$RUNNER_TEMP/clickhouse-maven-repository/clickhouse-maven-repository.tar.gz"
       - name: Test JDBC driver
         env:
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
         run: |
           mvn --batch-mode --no-transfer-progress --projects clickhouse-jdbc,jdbc-v2 -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-jdbc-driver-name
 
   test-r2dbc-driver:
     runs-on: ubuntu-latest
-    needs: test-jdbc-driver
+    permissions:
+      contents: read
+      checks: write
+    needs: build-artifacts
     strategy:
       matrix:
         clickhouse: ["25.8", "26.3", "26.8", "latest"]
@@ -266,7 +377,7 @@ jobs:
         r2dbc: ["1.0.0.RELEASE"]
       fail-fast: false
     timeout-minutes: 10
-    name: R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
+    name: &test-r2dbc-driver-name R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -301,11 +412,23 @@ jobs:
             </toolchain>
           </toolchains>
           EOF
-      - name: Install Java client
-        run: mvn --also-make --no-transfer-progress --batch-mode --projects clickhouse-jdbc -DskipTests=true -Dmaven.javadoc.skip=true install
+      - name: Download Maven artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: clickhouse-maven-repository
+          path: ${{ runner.temp }}/clickhouse-maven-repository
+      - name: Restore Maven artifacts
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -C "$HOME/.m2/repository" -xzf "$RUNNER_TEMP/clickhouse-maven-repository/clickhouse-maven-repository.tar.gz"
       - name: Test R2DBC ${{ matrix.r2dbc }}
         env:
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
         run: |
           mvn --batch-mode --no-transfer-progress --projects clickhouse-r2dbc \
             -D'r2dbc-spi.version=${{ matrix.r2dbc }}' -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-r2dbc-driver-name

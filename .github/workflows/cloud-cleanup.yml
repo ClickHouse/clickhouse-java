@@ -1,0 +1,86 @@
+name: Cloud Cleanup
+
+# Drops the test databases that clickhouse-java leaves on the ClickHouse Cloud service used by
+# cloud.yml. The service is shared with other client repositories and limits the number of
+# databases. The test jobs don't drop their databases: a DROP there waits for every replica and
+# could take minutes off the job's time. Same approach as clickhouse-js (ClickHouse/clickhouse-js#1076).
+on:
+  schedule:
+    # Not at minute 0, when GitHub delays or drops the most scheduled runs, and not at :17,
+    # when clickhouse-js cleans up the same service.
+    - cron: "41 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only list the databases that would be dropped"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One cleanup at a time. A newer run waits instead of cancelling a long cleanup.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Drop old test databases
+    runs-on: ubuntu-latest
+    # Ends a stuck run before the next hourly one. Dropped databases stay dropped, and the
+    # next run continues with the rest.
+    timeout-minutes: 45
+    env:
+      CLICKHOUSE_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD }}
+      # Longer than a cloud.yml job can run (timeout-minutes: 30), so a running job keeps its databases.
+      TTL_MINUTES: 60
+      DRY_RUN: ${{ inputs.dry_run || false }}
+    steps:
+      - name: Drop test databases older than the TTL
+        run: |
+          query() {
+            curl --fail-with-body -sS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" \
+              "https://$CLICKHOUSE_HOST:8443/" --data-binary "$1"
+          }
+
+          # cloud.yml names its databases clickhouse_java_test_<run id>_<random>_<epoch ms>, and
+          # tests derive more from that name (<name>_db1, ...). Local runs against Cloud name theirs
+          # clickhouse_java_<hex>_test_<epoch ms> (ClickHouseTestEnvironment).
+          list=$(query "SELECT name FROM system.databases WHERE startsWith(name, 'clickhouse_java_') ORDER BY name FORMAT TSVRaw")
+          databases=()
+          if [ -n "$list" ]; then
+            mapfile -t databases <<< "$list"
+          fi
+          echo "Found ${#databases[@]} database(s) starting with clickhouse_java_"
+
+          now_ms=$(date +%s%3N)
+          ttl_ms=$((TTL_MINUTES * 60 * 1000))
+          skipped=0
+          dropped=0
+          failed=0
+          for name in "${databases[@]}"; do
+            # The first 13-digit token is the creation time in epoch ms. Run IDs and $RANDOM are
+            # shorter. Names without one predate the timestamp and are dropped.
+            if [[ "$name" =~ _(1[0-9]{12})(_|$) ]] && (( now_ms - BASH_REMATCH[1] < ttl_ms )); then
+              echo "Skipping $name: created less than $TTL_MINUTES minutes ago"
+              skipped=$((skipped + 1))
+              continue
+            fi
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Would drop $name"
+              continue
+            fi
+            # distributed_ddl_task_timeout=0: don't wait for every replica. A drop that does not
+            # complete leaves the database for the next run.
+            if out=$(query "DROP DATABASE IF EXISTS \`${name//\`/\`\`}\` SETTINGS distributed_ddl_task_timeout=0" 2>&1); then
+              echo "Dropped $name"
+              dropped=$((dropped + 1))
+            else
+              echo "::warning::Failed to drop $name: $out"
+              failed=$((failed + 1))
+            fi
+          done
+
+          echo "Found: ${#databases[@]}, skipped (TTL not expired): $skipped, dropped: $dropped, failed: $failed, dry run: $DRY_RUN"

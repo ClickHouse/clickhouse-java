@@ -1,0 +1,25 @@
+name: Publish test report
+description: Publish surefire and failsafe reports on the job's check run, job summary and annotations.
+
+inputs:
+  job_name:
+    description: Name of the calling job as GitHub shows it, including matrix values. Pass it with a YAML alias of the job's name.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+      with:
+        report_paths: '**/target/*-reports/TEST-*.xml'
+        annotate_notice: false
+        require_tests: true
+        exclude_sources: '/build/,/target/'
+        update_check: true
+        job_name: ${{ inputs.job_name }}
+        check_name: ${{ inputs.job_name }}
+        # Fork and Dependabot PRs get a read-only token that can't create check runs.
+        annotate_only: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
+        detailed_summary: true
+        failed_summary_logs: true
+        verbose_summary: false

@@ -89,6 +89,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -221,7 +222,6 @@ public class Client implements AutoCloseable {
                 if (httpEndpoint.isSecure()) {
                     initSslContext = true;
                 }
-                LOG.debug("Adding endpoint: {}", httpEndpoint);
                 tmpEndpoints.add(httpEndpoint);
             } else {
                 throw new ClientException("Unsupported endpoint type: " + ep.getClass().getName());
@@ -258,7 +258,8 @@ public class Client implements AutoCloseable {
                     if (tmpDbUser != null && !tmpDbUser.isEmpty()) {
                         this.dbUser = tmpDbUser;
                     }
-                    this.configuration.put(ClientConfigProperties.SERVER_TIMEZONE.getKey(), reader.getString("timezone"));
+                    this.configuration.put(ClientConfigProperties.SERVER_TIMEZONE.getKey(),
+                            ClientConfigProperties.SERVER_TIMEZONE.parseValue(reader.getString("timezone")));
                     serverVersion = reader.getString("version");
                 }
             }
@@ -290,7 +291,7 @@ public class Client implements AutoCloseable {
                     this.sharedOperationExecutor.shutdownNow();
                 }
             } catch (Exception e) {
-                LOG.error("Failed to close shared operation executor", e);
+                LOG.warn("Failed to close shared operation executor", e);
             }
         } else {
             LOG.debug("Skip closing operation executor because not owned by client");
@@ -1167,10 +1168,10 @@ public class Client implements AutoCloseable {
          * Sets the client name and the client metadata, which identify the application to the server. See
          * {@link #setClientName(String)} for the client name. The client adds the metadata to the comment group of the
          * {@code User-Agent} header, in the iteration order of {@code metadata}, and then its own {@code lv},
-         * {@code os} and {@code hc} (HTTP client) entries if the metadata does not set these keys. For example, the
-         * client name {@code my-app/1.0} and the metadata {@code fv=flink/2.0.0} and {@code api=table} give
-         * {@code my-app/1.0 clickhouse-java-v2/<version> (fv:flink/2.0.0; api:table; lv:java/<java.version>;
-         * os:<os.name>; hc:ahc_<Apache HttpClient version>)}.
+         * {@code os}, {@code arch} (CPU architecture) and {@code hc} (HTTP client) entries if the metadata does not set
+         * these keys. For example, the client name {@code my-app/1.0} and the metadata {@code fv=flink/2.0.0} and
+         * {@code api=table} give {@code my-app/1.0 clickhouse-java-v2/<version> (fv:flink/2.0.0; api:table;
+         * lv:java/<java.version>; os:<os.name>; arch:<os.arch>; hc:ahc_<Apache HttpClient version>)}.
          * <p>
          * Keys and values are trimmed, and entries with a {@code null} or empty key or value are ignored. Keys and
          * values must be printable ASCII, a key must not contain spaces or any of {@code :;(),=}, and a value must not
@@ -1498,7 +1499,9 @@ public class Client implements AutoCloseable {
                 return true;
             }
         } catch (Exception e) {
-            LOG.debug("Failed to connect to the server (Duration: {})", durationSince(startTime), e);
+            // The exception message can carry the endpoint or a server message: log only its type.
+            LOG.debug("Ping failed after {} ms: {}", durationSince(startTime).toMillis(),
+                    ClientUtils.rootCauseClassName(e));
             return false;
         }
     }
@@ -1658,6 +1661,7 @@ public class Client implements AutoCloseable {
 
                         spanRecorder.recordInsertSuccess(operationSpan, metrics);
                         metricsRecorder.recordInsertSuccess(requestSettings, tableName, metrics);
+                        logRecoveredRetries("Insert", i, lastException);
                         return new InsertResponse(transportResponse, metrics);
                     } catch (Exception e) {
                         String msg = requestExMsg("Insert", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
@@ -1665,7 +1669,7 @@ public class Client implements AutoCloseable {
                         if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(queryId)) {
                             if (i < maxAttempts) {
                                 metricsRecorder.recordInsertRetry(requestSettings, tableName, lastException);
-                                selectedEndpoint = logRetryAndSelectNextNode("Insert", i, maxAttempts, requestSettings.getQueryId(), selectedEndpoint, e);
+                                selectedEndpoint = nodeSelector.getNextAliveNode(selectedEndpoint);
                             } else {
                                 nodeSelector.getNextAliveNode(selectedEndpoint);
                             }
@@ -1676,7 +1680,6 @@ public class Client implements AutoCloseable {
                 }
 
                 String errMsg = requestExMsg("Insert", maxAttempts + 1, durationSince(startTime).toMillis(), requestSettings.getQueryId());
-                LOG.warn(errMsg);
                 throw (lastException == null ? new ClientException(errMsg) : lastException);
             } catch (RuntimeException | Error e) {
                 // Taken before any recorder runs, like the duration of a successful operation, which the
@@ -1699,6 +1702,9 @@ public class Client implements AutoCloseable {
     /**
      * <p>Sends write request to database. Input data is read from the input stream.</p>
      *
+     * <p>See {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)} for how a retry uses
+     * {@code data}.</p>
+     *
      * @param tableName - destination table name
      * @param data  - data stream to insert
      * @param format - format of the data in the stream
@@ -1710,6 +1716,9 @@ public class Client implements AutoCloseable {
 
     /**
      * <p>Sends write request to database. Input data is read from the input stream.</p>
+     *
+     * <p>See {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)} for how a retry uses
+     * {@code data}.</p>
      *
      * @param tableName - destination table name
      * @param data  - data stream to insert
@@ -1725,6 +1734,9 @@ public class Client implements AutoCloseable {
     /**
      * Sends write request to database. Input data is read from the input stream.
      *
+     * <p>See {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)} for how a retry uses
+     * {@code data}.</p>
+     *
      * @param tableName - destination table name
      * @param data  - data stream to insert
      * @param format - format of the data in the stream
@@ -1739,6 +1751,13 @@ public class Client implements AutoCloseable {
     }
     /**
      * Sends write request to database. Input data is read from the input stream.
+     *
+     * <p>Before each retry, the client calls {@link InputStream#reset()} on {@code data}, also when the failed
+     * attempt read no data. The client does not call {@link InputStream#mark(int)}, so the application must set a
+     * mark at the start of the data (a {@link java.io.ByteArrayInputStream} has one by default). If
+     * {@code reset()} throws an {@link java.io.IOException}, the operation fails with a {@link ClientException}. For a
+     * stream that cannot be reset, use {@link #insert(String, List, DataStreamWriter, ClickHouseFormat, InsertSettings)},
+     * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to {@link ClientFaultCause#None}.</p>
      *
      * @param tableName - destination table name
      * @param columnNames - list of column names to insert data into. If null or empty, all columns will be used.
@@ -1884,6 +1903,7 @@ public class Client implements AutoCloseable {
                                 requestSettings.getQueryId(), OperationType.INSERT);
                         spanRecorder.recordInsertSuccess(operationSpan, metrics);
                         metricsRecorder.recordInsertSuccess(requestSettings, tableName, metrics);
+                        logRecoveredRetries("Insert", i, lastException);
                         return new InsertResponse(transportResponse, metrics);
                     } catch (Exception e) {
                         String msg = requestExMsg("Insert", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
@@ -1891,7 +1911,7 @@ public class Client implements AutoCloseable {
                         if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(requestSettings.getQueryId())) {
                             if (i < maxAttempts) {
                                 metricsRecorder.recordInsertRetry(requestSettings, tableName, lastException);
-                                selectedEndpoint = logRetryAndSelectNextNode("Insert (stream)", i, maxAttempts, requestSettings.getQueryId(), selectedEndpoint, e);
+                                selectedEndpoint = nodeSelector.getNextAliveNode(selectedEndpoint);
                             } else {
                                 nodeSelector.getNextAliveNode(selectedEndpoint);
                             }
@@ -1910,7 +1930,6 @@ public class Client implements AutoCloseable {
                 }
 
                 String errMsg = requestExMsg("Insert", maxAttempts + 1, durationSince(startTime).toMillis(), requestSettings.getQueryId());
-                LOG.warn(errMsg);
                 throw (lastException == null ? new ClientException(errMsg) : lastException);
             } catch (RuntimeException | Error e) {
                 // Taken before any recorder runs, like the duration of a successful operation, which the
@@ -1991,13 +2010,6 @@ public class Client implements AutoCloseable {
         }
         final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
 
-        applyFormatSpecificSettings(requestSettings);
-        ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
-        // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
-        // the duration reported for a successful operation, so that both outcomes measure the same work.
-        final long operationStartNanos = System.nanoTime();
-        clientStats.start(ClientMetrics.OP_DURATION);
-
         if (queryParams != null) {
             // Format parameter values here so the transport layer receives ready-to-send text:
             // Array/Map values are quoted the way the server's param_<name> parser expects
@@ -2010,6 +2022,58 @@ public class Client implements AutoCloseable {
             requestSettings.setOption(HttpAPIClientHelper.KEY_STATEMENT_PARAMS, formattedParams);
         }
 
+        return queryInternal(sqlQuery, requestSettings,
+                endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
+                null);
+    }
+
+    /**
+     * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
+     * Use this when the SQL request body is large (for example a batched {@code INSERT ... VALUES} statement) to avoid
+     * building the full SQL text as one {@link String} in memory.
+     *
+     * @param sqlWriter writer that emits the UTF-8 SQL request body
+     * @param settings  query operation settings (optional)
+     * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
+     */
+    public CompletableFuture<QueryResponse> queryStream(DataStreamWriter sqlWriter, QuerySettings settings) {
+        return queryStream(null, sqlWriter, settings);
+    }
+
+    /**
+     * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
+     *
+     * @param queryDescription optional short SQL template or description for diagnostics and spans
+     * @param sqlWriter        writer that emits the UTF-8 SQL request body
+     * @param settings         query operation settings (optional)
+     * @return {@code CompletableFuture<QueryResponse>} - a promise to query response
+     */
+    public CompletableFuture<QueryResponse> queryStream(String queryDescription, DataStreamWriter sqlWriter, QuerySettings settings) {
+        Objects.requireNonNull(sqlWriter, "sqlWriter cannot be null");
+        if (settings == null) {
+            settings = new QuerySettings();
+        }
+        final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
+
+        return queryInternal(queryDescription, requestSettings,
+                endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
+                    sqlWriter.onOutput(out);
+                    out.close();
+                }),
+                sqlWriter);
+    }
+
+    private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
+                                                           QuerySettings requestSettings,
+                                                           Function<Endpoint, TransportRequest> requestFactory,
+                                                           DataStreamWriter retryCallback) {
+        applyFormatSpecificSettings(requestSettings);
+        ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
+        // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
+        // the duration reported for a successful operation, so that both outcomes measure the same work.
+        final long operationStartNanos = System.nanoTime();
+        clientStats.start(ClientMetrics.OP_DURATION);
+
         if (requestSettings.getQueryId() == null && queryIdGenerator != null) {
             requestSettings.setQueryId(queryIdGenerator.get());
         }
@@ -2018,7 +2082,7 @@ public class Client implements AutoCloseable {
         final int maxAttempts = Math.max(maxRetries, endpoints.size() - 1);
         // Started on the calling thread so that the span joins the caller's ambient trace even when
         // the operation itself runs on the shared operation executor.
-        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, sqlQuery, endpoints.get(0)));
+        final Span operationSpan = orNoop(spanRecorder.startQuerySpan(requestSettings, sqlForSpan, endpoints.get(0)));
         Supplier<QueryResponse> responseSupplier = () -> {
                 long startTime = System.nanoTime();
                 // Selecting some node
@@ -2028,7 +2092,7 @@ public class Client implements AutoCloseable {
                 try {
                     for (int i = 0; i <= maxAttempts; i++) {
                         failIfCancelled(queryId, i, lastException);
-                        TransportRequest request = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(), sqlQuery);
+                        TransportRequest request = requestFactory.apply(selectedEndpoint);
                         registerTransportReq(queryId, request);
                         TransportResponse transportResp = null;
                         try {
@@ -2042,6 +2106,7 @@ public class Client implements AutoCloseable {
 
                             spanRecorder.recordQuerySuccess(operationSpan, metrics);
                             metricsRecorder.recordQuerySuccess(requestSettings, metrics);
+                            logRecoveredRetries("Query", i, lastException);
                             return new QueryResponse(transportResp, responseFormat, requestSettings, metrics);
 
                         } catch (Exception e) {
@@ -2051,7 +2116,7 @@ public class Client implements AutoCloseable {
                             if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(requestSettings.getQueryId())) {
                                 if (i < maxAttempts) {
                                     metricsRecorder.recordQueryRetry(requestSettings, lastException);
-                                    selectedEndpoint = logRetryAndSelectNextNode("Query", i, maxAttempts, requestSettings.getQueryId(), selectedEndpoint, e);
+                                    selectedEndpoint = nodeSelector.getNextAliveNode(selectedEndpoint);
                                 } else {
                                     nodeSelector.getNextAliveNode(selectedEndpoint);
                                 }
@@ -2059,10 +2124,17 @@ public class Client implements AutoCloseable {
                                 throw lastException;
                             }
                         }
+
+                        if (retryCallback != null && i < maxAttempts) {
+                            try {
+                                retryCallback.onRetry();
+                            } catch (IOException ioe) {
+                                throw new ClientException("Failed to reset stream before next attempt", ioe);
+                            }
+                        }
                     }
 
                     String errMsg = requestExMsg("Query", maxAttempts + 1, durationSince(startTime).toMillis(), requestSettings.getQueryId());
-                    LOG.warn(errMsg);
                     throw (lastException == null ? new ClientException(errMsg) : lastException);
                 } catch (RuntimeException | Error e) {
                     // Taken before any recorder runs, like the duration of a successful operation, which the
@@ -2082,16 +2154,16 @@ public class Client implements AutoCloseable {
     }
 
     /**
-     * Logs a single consolidated warning for a failed but retryable request attempt and returns
-     * the next endpoint to try. Keeping this in one place ensures a retry is logged exactly once
-     * with a consistent shape across the insert and query paths.
+     * Logs one warning for an operation that succeeded after retries. Individual attempts are not logged, so that
+     * a retried operation produces at most one message. The message names only the operation, the retry count and
+     * the type of the last retried failure: endpoints, query IDs and exception messages can carry topology or
+     * application data, and the metrics and spans already record each attempt.
      */
-    private Endpoint logRetryAndSelectNextNode(String operation, int attemptIndex, int maxAttempts,
-                                               String queryId, Endpoint endpoint, Exception cause) {
-        LOG.warn("{} failed (attempt {} of {}, queryId: {}), endpoint: {}, cause: {}: {}. Retrying.",
-                operation, attemptIndex + 1, maxAttempts + 1, queryId, endpoint,
-                cause.getClass().getName(), cause.getMessage());
-        return nodeSelector.getNextAliveNode(endpoint);
+    private static void logRecoveredRetries(String operation, int retries, Throwable lastFailure) {
+        if (retries > 0 && LOG.isWarnEnabled()) {
+            LOG.warn("{} succeeded after {} {}; last retried failure: {}", operation, retries,
+                    retries == 1 ? "retry" : "retries", ClientUtils.rootCauseClassName(lastFailure));
+        }
     }
 
     /**

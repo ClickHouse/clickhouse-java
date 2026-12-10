@@ -428,6 +428,33 @@ public abstract class BaseSqlParserFacadeTest {
         Assert.assertEquals(stmt.getTable(), expectedTableName, "Table name mismatch for: " + sql);
     }
 
+    @DataProvider(name = "insertTargetWithSourceTablesDP")
+    public static Object[][] insertTargetWithSourceTablesDP() {
+        return new Object[][] {
+                {"INSERT INTO dst WITH r AS (SELECT 1 AS n) SELECT n FROM r", null, "dst"},
+                {"INSERT INTO dst SELECT * FROM src", null, "dst"},
+                {"INSERT INTO db1.dst SELECT * FROM db2.src", "db1", "db1.dst"},
+                {"INSERT INTO dst WITH r AS (SELECT 1 AS n) SELECT n FROM r JOIN other USING (n)", null, "dst"},
+                {"INSERT INTO dst VALUES (?, (SELECT max(x) FROM src))", null, "dst"},
+                {"INSERT INTO dst (a) VALUES (?)", null, "dst"},
+                {"INSERT INTO dst SELECT 1", null, "dst"},
+                // not an insert: the table read is the only table name
+                {"SELECT * FROM src", null, "src"},
+                {"WITH r AS (SELECT 1 AS n) SELECT n FROM r", null, "r"},
+        };
+    }
+
+    @Test(dataProvider = "insertTargetWithSourceTablesDP")
+    public void testInsertTargetIsNotReplacedBySourceTable(String sql, String expectedDatabase, String expectedTable) {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
+        Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
+        Assert.assertEquals(stmt.getTable(), expectedTable, "Table name mismatch for: " + sql);
+        if (!javaCcBackend) {
+            // JavaCC reports the database only as part of the table name
+            Assert.assertEquals(stmt.getDatabase(), expectedDatabase, "Database mismatch for: " + sql);
+        }
+    }
+
     @Test(dataProvider = "antlr4HeredocStatementsDP")
     public void testHeredocStatementsAntlr4Only(String sql, boolean insert, String expectedTable,
                                                 String expectedValuesList, int expectedArgCount) {
@@ -507,6 +534,10 @@ public abstract class BaseSqlParserFacadeTest {
                         "($$-- still data\nmore data$$, 1)"},
                 {"INSERT INTO t VALUES ($$/* still data\n*/$$, 1)", true, "t", "($$/* still data\n*/$$, 1)"},
                 {"SELECT $$line1\nline2$$ AS x FROM t", false, "t", null},
+                // A heredoc is an interval string, like a quoted string literal
+                {"SELECT now() + INTERVAL $$1 day$$ AS d FROM t", false, "t", null},
+                {"SELECT now() + INTERVAL $tag$1 day$tag$ AS d FROM t", false, "t", null},
+                {"INSERT INTO t VALUES (now() - INTERVAL $$1 day$$, 1)", true, "t", "(now() - INTERVAL $$1 day$$, 1)"},
         };
     }
 
@@ -611,6 +642,32 @@ public abstract class BaseSqlParserFacadeTest {
                 {"INSERT INTO t VALUES ($$a;b$$, 1)", "($$a;b$$, 1)"},
                 // Empty body
                 {"INSERT INTO t VALUES ($$$$, 1)", "($$$$, 1)"},
+        };
+    }
+
+    @Test(dataProvider = "javaCcHeredocClusterNameDP")
+    public void testHeredocClusterNameJavaCcOnly(String sql, String expectedTable) {
+        // The ANTLR4 grammars do not accept a heredoc cluster name yet, so the expectations only hold
+        // for the JavaCC backend.
+        if (!javaCcBackend) {
+            return;
+        }
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
+        Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
+        Assert.assertFalse(stmt.isInsert(), "Should not be an INSERT: " + sql);
+        Assert.assertFalse(stmt.isHasResultSet(), "Should have no result set: " + sql);
+        Assert.assertEquals(stmt.getTable(), expectedTable, "Table name mismatch for: " + sql);
+    }
+
+    @DataProvider
+    public static Object[][] javaCcHeredocClusterNameDP() {
+        return new Object[][] {
+                // A heredoc is a cluster name, like a quoted string literal
+                {"ALTER TABLE t ON CLUSTER $$c$$ DELETE WHERE 1", "t"},
+                {"ALTER TABLE t ON CLUSTER $tag$c$tag$ ADD COLUMN b Int", "t"},
+                {"UPDATE t ON CLUSTER $$c$$ SET a = 1 WHERE 1", "t"},
+                // Contrast: a quoted string literal keeps its existing handling
+                {"ALTER TABLE t ON CLUSTER 'c' DELETE WHERE 1", "t"},
         };
     }
 
@@ -731,6 +788,7 @@ public abstract class BaseSqlParserFacadeTest {
                 {"INSERT INTO function VALUES (?)", false, 1},
                 {"INSERT INTO TABLE function VALUES (?)", false, 1},
                 {"INSERT INTO function (id) VALUES (?)", false, 1},
+                {"INSERT INTO shards VALUES (?)", false, 1},
                 // Contrast: a function inside the values list is already reported as a function
                 {"INSERT INTO t VALUES (now(), ?)", true, 1},
         };
@@ -751,6 +809,8 @@ public abstract class BaseSqlParserFacadeTest {
                 {"INSERT INTO db.t VALUES (?)", "db.t"},
                 {"INSERT INTO function VALUES (?)", "function"},
                 {"INSERT INTO TABLE function VALUES (?)", "function"},
+                {"INSERT INTO shards VALUES (?)", "shards"},
+                {"INSERT INTO shards (segments) VALUES (?)", "shards"},
         };
     }
 
@@ -1070,6 +1130,11 @@ public abstract class BaseSqlParserFacadeTest {
                 {"SELECT * FROM t WHERE hasToken(message, 'DDLWorker')", 0},
                 {"SELECT * FROM t WHERE hasAllTokens(message, ['peak', 'memory'])", 0},
                 {"SELECT * FROM t WHERE hasAnyTokens(message, tokens('01442_merge_detach_attach'))", 0},
+                {"SELECT 1 AS shards, 2 AS segments", 0},
+                {"SELECT shards, segments FROM t WHERE shards = ?", 1},
+                {"SELECT * FROM (SELECT * FROM t shards) WHERE x = ?", 1},
+                {"CREATE TABLE shards (segments UInt8) ENGINE = MergeTree ORDER BY segments", 0},
+                {"GRANT MOVE PARTITION BETWEEN SHARDS ON *.* TO u", 0},
         };
     }
 
@@ -1640,5 +1705,37 @@ public abstract class BaseSqlParserFacadeTest {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement("SELECT hex(x'AB') WHERE v = ?");
         Assert.assertFalse(stmt.isInsert(), "Statement is recognized as an insert");
         Assert.assertFalse(stmt.isUseFunction(), "Function usage is reported for a statement that is not an insert");
+    }
+
+    @Test(dataProvider = "testShuffleClauseDP")
+    public void testShuffleClause(String sql, int[] paramPositions, boolean hasResultSet) {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
+        Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
+        assertEquals(stmt.getArgCount(), paramPositions.length, "Parameter count for: " + sql);
+        assertEquals(Arrays.copyOf(stmt.getParamPositions(), stmt.getArgCount()), paramPositions,
+                "Parameter positions for: " + sql);
+        assertEquals(stmt.isHasResultSet(), hasResultSet, "Result set flag mismatch for: " + sql);
+    }
+
+    @DataProvider
+    public static Object[][] testShuffleClauseDP() {
+        return new Object[][]{
+                {"SELECT * FROM t SHUFFLE", new int[]{}, true},
+                {"SELECT * FROM t SHUFFLE LIMIT ?", new int[]{30}, true},
+                {"SELECT * FROM t WHERE a = ? SHUFFLE LIMIT ?", new int[]{26, 42}, true},
+                {"SELECT a, count() FROM t GROUP BY a SHUFFLE LIMIT ? OFFSET ?", new int[]{50, 59}, true},
+                {"SELECT DISTINCT a FROM t SHUFFLE LIMIT 5 SETTINGS allow_experimental_shuffle_query = 1", new int[]{}, true},
+                {"SELECT 1 AS shuffle", new int[]{}, true},
+                {"INSERT INTO dst SELECT * FROM src SHUFFLE LIMIT ?", new int[]{48}, false},
+                /* a placeholder inside a string literal is not a parameter */
+                {"SELECT '?' AS q FROM t SHUFFLE LIMIT ?", new int[]{37}, true},
+        };
+    }
+
+    @Test
+    public void testShuffleIsNotTakenAsTable() {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement("SELECT * FROM t SHUFFLE LIMIT ?");
+        Assert.assertFalse(stmt.isHasErrors());
+        assertEquals(stmt.getTable(), "t");
     }
 }

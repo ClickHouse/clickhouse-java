@@ -12,6 +12,7 @@ Main modules:
 
 - `clickhouse-data`: shared data types and low-level conversion utilities
 - `clickhouse-client` and `clickhouse-http-client`: legacy v1 client stack
+- `clickhouse-annotation-processor`: annotation processors that the build of `client-v2` and `jdbc-v2` uses (not published)
 - `client-v2`: current HTTP client implementation
 - `clickhouse-jdbc` and `jdbc-v2`: JDBC drivers and compatibility layers
 - `clickhouse-r2dbc`: R2DBC integration
@@ -51,7 +52,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 
 ## Editing expectations
 
-- Identify the affected module before editing.
+- Identify the affected module before editing. `docs/source-map.md` maps packages, classes, and stack traces to modules.
 - Read nearby code and follow existing local patterns before introducing new abstractions.
 - Prefer focused tests near the affected module over repo-wide runs.
 
@@ -65,6 +66,13 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 
 ## Testing expectations
 
+- Extend an existing test class first. Create a new test class only when the change adds a new production
+  class that has no existing test class.
+- Test behavior that depends on ClickHouse server semantics, protocols, data types, or read/write paths with
+  integration tests against a ClickHouse instance. Do not use a unit test with hand-built server output as a
+  substitute for this integration coverage.
+- Use unit tests only for server-independent code, such as utilities, parsers, converters, and isolated
+  validation logic.
 - Add negative tests when a change affects validation, error handling, parsing, serialization, or
   compatibility-sensitive behavior. The test should prove the failure path produces the correct
   result/exception, not just that the original bug no longer reproduces.
@@ -85,7 +93,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 - Prefer **integration** tests over unit-only tests for read/deserialization and other
   behavior that flows through the client's actual runtime path (`client-v2`
   `BinaryStreamReader`, the query/insert path); a unit test on a helper can pass while the
-  live path stays broken.
+  live path stays broken. Run these tests against a ClickHouse instance.
 
 ## Architecture conventions
 
@@ -115,6 +123,14 @@ For review requests, follow `docs/ai-review.md` as the shared review standard ac
 
 Before treating implementation work as done, self-review your own diff against `docs/ai-review.md` —
 not only when a review is explicitly requested.
+
+## Issue triage
+
+To set, check, or explain the Priority of an issue, follow [`.claude/skills/issue-priority/SKILL.md`](.claude/skills/issue-priority/SKILL.md). It is the single source of truth for the priority rules.
+
+To classify an issue (its impacts, its area, and its native classes), follow [`.claude/skills/issue-classification/SKILL.md`](.claude/skills/issue-classification/SKILL.md).
+
+A vulnerability that is not public yet goes into a private security report (**Security** → **Report a vulnerability**), never into an issue or a pull request. The classification skill defines such a vulnerability, and the priority skill says how to handle the public issue.
 
 ## Optional nested AGENTS.md
 

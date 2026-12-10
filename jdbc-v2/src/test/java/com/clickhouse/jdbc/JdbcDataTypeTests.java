@@ -1813,6 +1813,80 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
     }
 
     @Test(groups = { "integration" })
+    public void testReadArraysOfNullableTypes() throws SQLException {
+        Properties props = new Properties();
+        props.put(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), "true");
+
+        String sql = "SELECT toInt32(1) AS lead, "
+                + "[toNullable(toUInt64(0)), NULL, "
+                + "toNullable(toUInt64(18446744073709551615))] AS uint64_values, "
+                + "[toNullable(toDateTime64('2026-01-01 13:34:56.780', 6, 'UTC')), NULL, "
+                + "toNullable(toDateTime64('2025-10-20 08:32:13.678', 6, 'UTC'))] AS datetime_values, "
+                + "['first', NULL, 'last']::Array(Nullable(String)) AS string_values, "
+                + "toInt64(777) AS trail";
+
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            assertEquals(rs.getInt("lead"), 1);
+
+            Object[] uint64Values = (Object[]) rs.getArray("uint64_values").getArray();
+            assertEquals(uint64Values, new Object[] {
+                    BigInteger.ZERO, null, new BigInteger("18446744073709551615")
+            });
+
+            Object[] dateTimeValues = (Object[]) rs.getArray("datetime_values").getArray();
+            assertEquals(dateTimeValues, new Object[] {
+                    Timestamp.valueOf("2026-01-01 13:34:56.780"),
+                    null,
+                    Timestamp.valueOf("2025-10-20 08:32:13.678")
+            });
+
+            Object[] stringValues = (Object[]) rs.getArray("string_values").getArray();
+            assertEquals(stringValues, new Object[] {"first", null, "last"});
+            assertTrue(stringValues[0] instanceof String);
+            assertTrue(stringValues[2] instanceof String);
+
+            assertEquals(rs.getLong("trail"), 777L);
+            assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testReadArrayOfNullableTuple() throws SQLException {
+        if (isVersionMatch("(,26.1)")) {
+            throw new SkipException("Nullable Tuple requires ClickHouse 26.1 or later");
+        }
+
+        Properties props = new Properties();
+        if (isVersionMatch("(,26.9)")) {
+            props.setProperty(
+                    ClientConfigProperties.serverSetting("allow_experimental_nullable_tuple_type"), "1");
+        }
+
+        String sql = "SELECT toInt32(1) AS lead, "
+                + "[CAST((1, 30, 500), 'Tuple(months Int32, days Int32, nanos Int64)'), NULL, "
+                + "CAST((4, 5, 6), 'Tuple(months Int32, days Int32, nanos Int64)')] AS tuple_values, "
+                + "toInt64(777) AS trail";
+
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            assertEquals(rs.getInt("lead"), 1);
+
+            Object[] tupleValues = (Object[]) rs.getArray("tuple_values").getArray();
+            assertEquals((Object[]) tupleValues[0], new Object[] {1, 30, 500L});
+            assertNull(tupleValues[1]);
+            assertEquals((Object[]) tupleValues[2], new Object[] {4, 5, 6L});
+
+            assertEquals(rs.getLong("trail"), 777L);
+            assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = { "integration" })
     public void testNestedType() throws SQLException {
         runQuery("DROP TABLE IF EXISTS test_nested_jdbc");
         runQuery("CREATE TABLE test_nested_jdbc (order Int8, "
@@ -1993,6 +2067,79 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 assertEquals(new String(rs.getObject("str", byte[].class), "UTF-8"), expected[0]);
                 assertEquals(new String(rs.getBytes("fixed"), "UTF-8").replace("\0", ""), expected[1]);
             }
+            assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "testFixedStringTextReadDP")
+    public void testFixedStringTextRead(String expression, String expected, boolean binaryStringSupport)
+            throws Exception {
+        Properties props = new Properties();
+        props.put(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), String.valueOf(binaryStringSupport));
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT " + expression + " AS v")) {
+            assertTrue(rs.next());
+            assertEquals(rs.getString(1), expected);
+            assertEquals(rs.getString("v"), expected);
+            assertEquals(rs.getObject(1), expected);
+            assertEquals(rs.getObject("v", String.class), expected);
+            assertEquals(rs.getObject(1, Object.class), expected);
+            assertEquals(rs.getObject("v", Map.of("FixedString", String.class)), expected);
+            assertFalse(rs.wasNull());
+            assertFalse(rs.next());
+        }
+    }
+
+    @DataProvider(name = "testFixedStringTextReadDP")
+    public Object[][] testFixedStringTextReadDP() {
+        Object[][] values = {
+                { "toFixedString('Dario', 10)", "Dario" },
+                { "toFixedString('Dario  ', 10)", "Dario  " },
+                { "toFixedString('abcd', 4)", "abcd" },
+                { "toFixedString('', 4)", "" },
+                { "toFixedString('a\u00e9\u20ac\ud83d\ude00', 14)", "a\u00e9\u20ac\ud83d\ude00" },
+                { "toFixedString(left('Jos\u00e9', 4), 4)", "Jos" },
+                { "toFixedString(left('a\u00e9', 2), 4)", "a" },
+                { "toFixedString(left('a\u20ac', 2), 2)", "a" },
+                { "toFixedString(left('a\u20ac', 3), 6)", "a" },
+                { "toFixedString(left('a\ud83d\ude00', 2), 2)", "a" },
+                { "toFixedString(left('a\ud83d\ude00', 3), 5)", "a" },
+                { "toFixedString(left('a\ud83d\ude00', 4), 4)", "a" },
+                { "toFixedString(left('\u00e9\u20ac\ud83d\ude00', 8), 10)", "\u00e9\u20ac" },
+                { "CAST(unhex('6100620000') AS FixedString(5))", "a\0b" },
+                { "CAST(unhex('61FF62') AS FixedString(4))", "a\uFFFDb" },
+                { "CAST('ab' AS Nullable(FixedString(4)))", "ab" },
+                { "CAST('ab' AS LowCardinality(FixedString(4)))", "ab" },
+                { "CAST('ab' AS LowCardinality(Nullable(FixedString(4))))", "ab" },
+                { "CAST('ab' AS SimpleAggregateFunction(any, FixedString(4)))", "ab" },
+        };
+        List<Object[]> rows = new ArrayList<>();
+        for (Object[] value : values) {
+            rows.add(new Object[] { value[0], value[1], false });
+            rows.add(new Object[] { value[0], value[1], true });
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = { "integration" })
+    public void testFixedStringTextReadKeepsOtherValues() throws Exception {
+        try (Connection conn = getJdbcConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT toFixedString('ab', 4) AS fixed, 'ab\\0\\0' AS str, "
+                     + "[toFixedString('ab', 4)] AS arr, CAST(NULL AS Nullable(FixedString(4))) AS nul")) {
+            assertTrue(rs.next());
+            byte[] padded = { 'a', 'b', 0, 0 };
+            assertEquals(rs.getBytes("fixed"), padded);
+            assertEquals(rs.getBinaryStream("fixed").readAllBytes(), padded);
+            assertEquals(rs.getObject("fixed", byte[].class), padded);
+            assertEquals(rs.getString("str"), "ab\0\0");
+            assertEquals(rs.getObject("str"), "ab\0\0");
+            assertEquals(java.lang.reflect.Array.get(rs.getArray("arr").getArray(), 0), "ab\0\0");
+            assertNull(rs.getString("nul"));
+            assertTrue(rs.wasNull());
+            assertNull(rs.getObject("nul"));
+            assertTrue(rs.wasNull());
             assertFalse(rs.next());
         }
     }

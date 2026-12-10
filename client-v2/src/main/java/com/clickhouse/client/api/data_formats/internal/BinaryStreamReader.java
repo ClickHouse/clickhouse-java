@@ -214,12 +214,12 @@ public class BinaryStreamReader {
                 case Enum8: {
                     byte enum8Val = (byte) readUnsignedByte();
                     String name = actualColumn.getEnumConstants().nameNullable(enum8Val);
-                    return (T) new EnumValue(name == null ? "<unknown>" : name, enum8Val);
+                    return (T) new EnumValue(name == null ? "<unknown>" : name, enum8Val, ClickHouseDataType.Enum8);
                 }
                 case Enum16: {
                     short enum16Val = (short) readUnsignedShortLE();
                     String name = actualColumn.getEnumConstants().nameNullable(enum16Val);
-                    return (T) new EnumValue(name == null ? "<unknown>" : name, enum16Val);
+                    return (T) new EnumValue(name == null ? "<unknown>" : name, enum16Val, ClickHouseDataType.Enum16);
                 }
                 case Date:
                     return (T) readDateAsLocalDate();
@@ -303,7 +303,6 @@ public class BinaryStreamReader {
         } catch (EOFException e) {
             throw e;
         } catch (Exception e) {
-            log.debug("Failed to read value for column {}, {}", column.getColumnName(), e.getLocalizedMessage());
             throw new ClientException("Failed to read value for column " + column.getColumnName(), e);
         }
     }
@@ -775,14 +774,17 @@ public class BinaryStreamReader {
      */
     public ArrayValue readArray(ClickHouseColumn column) throws IOException {
         int len = readVarInt(input);
+        return readArray(column, len);
+    }
 
+    public ArrayValue readArray(ClickHouseColumn column, int len) throws IOException {
         ArrayValue array;
         ClickHouseColumn itemTypeColumn = column.getNestedColumns().get(0);
         if (len == 0) {
-            Class<?> itemClass = resolveArrayItemClass(itemTypeColumn);
-            array = new ArrayValue(itemClass, 0);
+            Class<?> itemClass = itemTypeColumn.getDataType().getPrimitiveClass();
+            array = new ArrayValue(itemClass == null ? Object.class : itemClass, 0);
         } else if (column.getArrayNestedLevel() == 1) {
-            array = readArrayItem(itemTypeColumn, len);
+            array = readArrayToArrayValue(itemTypeColumn, len);
         } else {
             array = new ArrayValue(ArrayValue.class, len);
             for (int i = 0; i < len; i++) {
@@ -793,20 +795,10 @@ public class BinaryStreamReader {
         return array;
     }
 
-    public ArrayValue readArrayItem(ClickHouseColumn itemTypeColumn, int len) throws IOException {
-        if (len == 0) {
-            // Nothing to read for an empty array; typing it via resolveArrayItemClass avoids the
-            // primitive branch below reading a phantom element and indexing a zero-length array.
-            return new ArrayValue(resolveArrayItemClass(itemTypeColumn), 0);
-        }
+    public ArrayValue readArrayToArrayValue(ClickHouseColumn itemTypeColumn, int len) throws IOException {
         ArrayValue array;
-        if (itemTypeColumn.isNullable()) {
-            Class<?> itemClass = resolveArrayItemClass(itemTypeColumn);
-            array = new ArrayValue(itemClass, len);
-            for (int i = 0; i < len; i++) {
-                array.set(i, readValue(itemTypeColumn));
-            }
-        } else if (itemTypeColumn.getDataType() == ClickHouseDataType.Variant
+        if (itemTypeColumn.isNullable()
+                || itemTypeColumn.getDataType() == ClickHouseDataType.Variant
                 || itemTypeColumn.getDataType() == ClickHouseDataType.Dynamic
                 || itemTypeColumn.getDataType() == ClickHouseDataType.Geometry) {
             array = new ArrayValue(Object.class, len);
@@ -845,64 +837,6 @@ public class BinaryStreamReader {
             }
         }
         return array;
-    }
-
-    /**
-     * Resolves the Java class that {@link #readValue} actually returns for a given column
-     * so that it can be used as the component type of an array.
-     *
-     * <p>For unsigned integer types, {@code readValue} widens the value (e.g. UInt8 → Short,
-     * UInt32 → Long), so we use {@link ClickHouseDataType#getWiderObjectClass()} or
-     * {@link ClickHouseDataType#getWiderPrimitiveClass()} which mirrors that widening.
-     * For Enum types, {@code readValue} returns {@link EnumValue} rather than the
-     * declared {@code String.class}. All other types use {@link ClickHouseDataType#getObjectClass()}
-     * or {@link ClickHouseDataType#getPrimitiveClass()}.
-     *
-     * @param itemTypeColumn the element column of the array
-     * @return the Java class to use as the array component type; never {@code null}
-     */
-    private static Class<?> resolveArrayItemClass(ClickHouseColumn itemTypeColumn) {
-        ClickHouseDataType dataType = itemTypeColumn.getDataType();
-        if (itemTypeColumn.isNullable()) {
-            switch (dataType) {
-                case UInt8:
-                case UInt16:
-                case UInt32:
-                case UInt64:
-                    return dataType.getWiderObjectClass();
-                case Enum8:
-                case Enum16:
-                    return EnumValue.class;
-                default:
-                    Class<?> cls = dataType.getObjectClass();
-                    return cls == null ? Object.class : cls;
-            }
-        } else {
-            switch (dataType) {
-                case UInt8:
-                case UInt16:
-                case UInt32:
-                case UInt64:
-                    return dataType.getWiderPrimitiveClass();
-                case Enum8:
-                case Enum16:
-                    return EnumValue.class;
-                case Variant:
-                case Dynamic:
-                case Geometry:
-                    return Object.class;
-                case Array:
-                    return ArrayValue.class;
-                case Tuple:
-                case Nested:
-                    return Object[].class;
-                case Map:
-                    return Map.class;
-                default:
-                    Class<?> cls = dataType.getPrimitiveClass();
-                    return cls == null ? Object.class : cls;
-            }
-        }
     }
 
     /**
@@ -1035,9 +969,24 @@ public class BinaryStreamReader {
 
         public final int value;
 
+        /**
+         * Type of the value: {@link ClickHouseDataType#Enum8} (1 byte) or {@link ClickHouseDataType#Enum16} (2 bytes).
+         */
+        public final ClickHouseDataType dataType;
+
+        /**
+         * Creates a value of the smallest Enum type that holds it: {@code Enum8} when the value is in -128..127,
+         * {@code Enum16} otherwise.
+         */
         public EnumValue(String name, int value) {
+            this(name, value, value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE ?
+                    ClickHouseDataType.Enum8 : ClickHouseDataType.Enum16);
+        }
+
+        public EnumValue(String name, int value, ClickHouseDataType dataType) {
             this.name = name;
             this.value = value;
+            this.dataType = dataType;
         }
 
         @Override
@@ -1062,6 +1011,10 @@ public class BinaryStreamReader {
 
         public String getName() {
             return name;
+        }
+
+        public ClickHouseDataType getDataType() {
+            return dataType;
         }
 
         @Override

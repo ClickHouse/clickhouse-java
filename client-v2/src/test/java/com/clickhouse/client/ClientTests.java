@@ -62,6 +62,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static java.time.temporal.ChronoUnit.MILLIS;
 import static java.time.temporal.ChronoUnit.SECONDS;
 import static org.testng.AssertJUnit.fail;
@@ -319,6 +320,22 @@ public class ClientTests extends BaseIntegrationTest {
             Assert.assertEquals(client.getServerVersion(), "unknown");
             client.loadServerInfo();
             Assert.assertNotNull(client.getServerVersion());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testServerTimeZoneAfterLoadingServerInfo() throws Exception {
+        try (Client client = newClient().build()) {
+            // Before loadServerInfo() the client returns the configured value.
+            Assert.assertEquals(client.getServerTimeZone(), "UTC");
+
+            String expected = client.queryAll("SELECT timezone()").get(0).getString(1);
+            client.loadServerInfo();
+            Assert.assertEquals(client.getServerTimeZone(), expected);
+        }
+
+        try (Client client = newClient().setServerTimeZone("Europe/Berlin").build()) {
+            Assert.assertEquals(client.getServerTimeZone(), "Europe/Berlin");
         }
     }
 
@@ -595,6 +612,7 @@ public class ClientTests extends BaseIntegrationTest {
         try (Client client = newClient().build()) {
             client.execute("DROP TABLE IF EXISTS server_settings_test_table");
             client.execute("CREATE TABLE server_settings_test_table (v Float) ORDER BY ()");
+            waitForTableOnAllReplicas(client, "server_settings_test_table");
 
             final String queryId = UUID.randomUUID().toString();
             InsertSettings insertSettings = new InsertSettings()
@@ -718,10 +736,10 @@ public class ClientTests extends BaseIntegrationTest {
         Assert.assertEquals(actualIds, new ArrayList<>(queryIds));
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testExecutionTimeout() throws Exception{
         final String query = "SELECT count(), sum(sipHash64(number)) " +
-                "FROM numbers(1000000000) " +
+                "FROM numbers(5000000000) " +
                 "SETTINGS max_threads = 1;";
 
         long startTime = System.currentTimeMillis();

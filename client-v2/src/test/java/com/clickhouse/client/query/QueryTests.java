@@ -62,6 +62,7 @@ import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -93,6 +94,8 @@ import java.util.function.Supplier;
 import java.util.stream.BaseStream;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 
 @Test(groups = {"integration"})
 public class QueryTests extends BaseIntegrationTest {
@@ -355,6 +358,7 @@ public class QueryTests extends BaseIntegrationTest {
     @Test(groups = {"integration"})
     public void testQueryAllInsertSelect() {
         client.queryAll("CREATE TABLE IF NOT EXISTS nums (number Int16) ORDER BY number;");
+        waitForTableOnAllReplicas(client, "nums");
         String sql = "INSERT INTO nums SELECT * FROM system.numbers LIMIT 100";
         List<GenericRecord> records = client.queryAll(sql);
         Assert.assertTrue(records.isEmpty());
@@ -1148,7 +1152,10 @@ public class QueryTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testFloatDataTypes() {
-        final boolean usesPreciseFloatParsing = isVersionMatch("[26.7,)");
+        // precise_float_parsing is on by default from 26.7, but a server can turn it off (the ClickHouse Cloud
+        // service of cloud.yml has it off)
+        final boolean usesPreciseFloatParsing = client.queryAll(
+                "SELECT toUInt8(getSetting('precise_float_parsing')) AS precise").get(0).getInteger("precise") == 1;
         final float expectedMaxFloat32 = usesPreciseFloatParsing ? Float.MAX_VALUE : 3.4028233E38F;
         final double expectedMinFloat64 = usesPreciseFloatParsing ? Double.MIN_VALUE : 0.0D;
 
@@ -1493,6 +1500,7 @@ public class QueryTests extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), commandSettings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
 
             // Insert data
@@ -1688,6 +1696,7 @@ public class QueryTests extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), settings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
             // Insert data
             StringBuilder insertStmtBuilder = new StringBuilder();
@@ -1779,6 +1788,7 @@ public class QueryTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table + " (col1 UInt32, col2 String) ORDER BY tuple()").get();
+        waitForTableOnAllReplicas(client, table);
 
         ByteArrayOutputStream insertData = new ByteArrayOutputStream();
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(insertData))) {
@@ -2047,6 +2057,37 @@ public class QueryTests extends BaseIntegrationTest {
         }
     }
 
+    @DataProvider(name = "useTimeZones")
+    public static Object[][] useTimeZones() {
+        return new Object[][]{
+                // time zone ID -> epoch 0 as local date-time in that time zone
+                {"Europe/Berlin", LocalDateTime.of(1970, 1, 1, 1, 0)},
+                {"UTC+05:30", LocalDateTime.of(1970, 1, 1, 5, 30)},
+                {"+05:30", LocalDateTime.of(1970, 1, 1, 5, 30)},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "useTimeZones")
+    public void testUseTimeZone(String timeZoneId, LocalDateTime expected) throws Exception {
+        try (Client client = newClient().useTimeZone(timeZoneId).build()) {
+            assertEpochReadAs(client, new QuerySettings(), expected);
+        }
+        try (Client client = newClient().useTimeZone("UTC").build()) {
+            assertEpochReadAs(client, new QuerySettings().setUseTimeZone(timeZoneId), expected);
+        }
+    }
+
+    private static void assertEpochReadAs(Client client, QuerySettings settings, LocalDateTime expected)
+            throws Exception {
+        try (QueryResponse response = client.query("SELECT toDateTime(0) AS t", settings).get(10, TimeUnit.SECONDS)) {
+            ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+            Assert.assertNotNull(reader.next());
+            ZonedDateTime t = reader.getZonedDateTime("t");
+            Assert.assertEquals(t.toInstant(), Instant.EPOCH);
+            Assert.assertEquals(t.toLocalDateTime(), expected);
+        }
+    }
+
     @Test
     public void testAsyncQuery() {
         try (Client client = newClient().useAsyncRequests(true).build()){
@@ -2096,6 +2137,38 @@ public class QueryTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"})
+    public void testGetStringOfArraysInParallelReaders() throws Exception {
+        final int concurrency = 4;
+        final int rows = 10_000;
+        final String sql = "SELECT number, [toString(number), 'x'] AS s, [number, number + 1] AS n FROM numbers(" + rows + ")";
+        ExecutorService executor = Executors.newFixedThreadPool(concurrency);
+        try {
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < concurrency; i++) {
+                futures.add(executor.submit(() -> {
+                    int count = 0;
+                    try (QueryResponse response = client.query(sql).get();
+                         ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response)) {
+                        while (reader.hasNext()) {
+                            reader.next();
+                            long number = reader.getLong("number");
+                            Assert.assertEquals(reader.getString("s"), "['" + number + "', 'x']");
+                            Assert.assertEquals(reader.getString("n"), "[" + number + ", " + (number + 1) + "]");
+                            count++;
+                        }
+                    }
+                    return count;
+                }));
+            }
+            for (Future<Integer> future : futures) {
+                Assert.assertEquals(future.get(30, TimeUnit.SECONDS).intValue(), rows);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testQueryReadToPOJO() {
         int limit = 10;
         final String sql = "SELECT toInt32(rand32()) as id, toInt32(number * 10) as age, concat('name_', toString(number + 1)) as name, true as bool " +
@@ -2136,6 +2209,7 @@ public class QueryTests extends BaseIntegrationTest {
         final String createTableSQL = QuerySamplePOJO.generateTableCreateSQL(tableName);
         client.execute("DROP TABLE IF EXISTS test_query_all_with_pojo").get();
         client.execute(createTableSQL).get();
+        waitForTableOnAllReplicas(client, tableName);
 
         QuerySamplePOJO pojo = new QuerySamplePOJO();
         TableSchema schema = client.getTableSchema(tableName);
@@ -2172,6 +2246,7 @@ public class QueryTests extends BaseIntegrationTest {
         try {
             client.execute("DROP TABLE IF EXISTS " + tableName).get();
             client.execute(createSQL).get();
+            waitForTableOnAllReplicas(client, tableName);
         } catch (Exception e) {
             throw e;
         }
@@ -2207,6 +2282,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS test_json_values", commandSettings).get(1, TimeUnit.SECONDS);
         try {
             client.execute("CREATE TABLE test_json_values (json JSON) ORDER BY ()", commandSettings).get(1, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, "test_json_values");
             client.execute("INSERT INTO test_json_values VALUES ('{\"a\" : {\"b\" : 42}, \"c\" : [1, 2, 3]}')", commandSettings).get(1, TimeUnit.SECONDS);
 
             QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.CSV).serverSetting("output_format_json_quote_64bit_integers", "1");
@@ -2241,7 +2317,7 @@ public class QueryTests extends BaseIntegrationTest {
     protected Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         boolean isSecure = isCloud();
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isSecure)
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
@@ -2252,6 +2328,8 @@ public class QueryTests extends BaseIntegrationTest {
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
                 .serverSetting(ServerSettings.ASYNC_INSERT, "0");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 
     @Test(groups = {"integration"})
@@ -2261,6 +2339,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("CREATE TABLE `" + tableName + "` " +
                 "(idx UInt8, lowest_value SimpleAggregateFunction(min, UInt8), count SimpleAggregateFunction(sum, Int64), mp SimpleAggregateFunction(maxMap, Map(UInt8, UInt8))) " +
                 "ORDER BY ();").get();
+        waitForTableOnAllReplicas(client, tableName);
 
 
             try (InsertResponse response = client.insert(tableName, new ByteArrayInputStream("1\t2\t3\t{1:2}".getBytes(StandardCharsets.UTF_8)), ClickHouseFormat.TSV).get(30, TimeUnit.SECONDS)) {
@@ -2286,6 +2365,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("CREATE TABLE `" + tableName + "` " +
                 "(idx UInt8, lowest_value SimpleAggregateFunction(min, UInt8), count SimpleAggregateFunction(sum, Int64), date SimpleAggregateFunction(anyLast, DateTime32)) " +
                 "ORDER BY ()").get();
+        waitForTableOnAllReplicas(client, tableName);
 
 
         try (InsertResponse response = client.insert(tableName, new ByteArrayInputStream("1\t2\t3\t2024-12-22T12:00:00".getBytes(StandardCharsets.UTF_8)), ClickHouseFormat.TSV).get(30, TimeUnit.SECONDS)) {
@@ -2311,6 +2391,7 @@ public class QueryTests extends BaseIntegrationTest {
         client.execute("CREATE TABLE `" + tableName + "` " +
                 "(idx UInt8, enum1 Enum8('a' = 1, 'b' = 2, 'c' = 3), enum2 Enum16('atch' = 1, 'batch' = 2, 'catch' = 3)) " +
                 "ORDER BY ()").get();
+        waitForTableOnAllReplicas(client, tableName);
 
         try (InsertResponse response = client.insert(tableName, new ByteArrayInputStream("1\ta\t2".getBytes(StandardCharsets.UTF_8)), ClickHouseFormat.TSV).get(30, TimeUnit.SECONDS)) {
             Assert.assertEquals(response.getWrittenRows(), 1);
@@ -2352,6 +2433,7 @@ public class QueryTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table);
         client.execute(tableCreate);
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (0, 'db'), (1, 'fast'), (2, 'not a java')");
         String[] values = new String[] {"db", "fast", "not a java"};
@@ -2521,8 +2603,10 @@ public class QueryTests extends BaseIntegrationTest {
             client.execute("DROP TABLE IF EXISTS test_duplicate_column_names1").get().close();
             client.execute("DROP TABLE IF EXISTS test_duplicate_column_names2").get().close();
             client.execute("CREATE TABLE test_duplicate_column_names1 (name String ) ORDER BY ()").get().close();
+            waitForTableOnAllReplicas(client, "test_duplicate_column_names1");
             client.execute("INSERT INTO test_duplicate_column_names1 VALUES ('some name')").get().close();
             client.execute("CREATE TABLE test_duplicate_column_names2 (name String ) ORDER BY ()").get().close();
+            waitForTableOnAllReplicas(client, "test_duplicate_column_names2");
             client.execute("INSERT INTO test_duplicate_column_names2 VALUES ('another name')").get().close();
 
             List<GenericRecord> records = client.queryAll("SELECT * FROM test_duplicate_column_names1, test_duplicate_column_names2");

@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc;
 
 import com.clickhouse.client.ClickHouseServerForTest;
+import com.clickhouse.client.RetryAnalyzer;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.Session;
@@ -1054,7 +1055,7 @@ public class StatementTest extends JdbcIntegrationTest {
                 SQLException exExec = Assert.expectThrows(SQLException.class, () -> stmt.execute("SELECT 1"));
                 assertTrue(exExec.getMessage().contains("received format 'TabSeparated'"), "Unexpected message: " + exExec.getMessage());
 
-                try (ResultSet rsMeta = conn.getMetaData().getTables(null, null, "test_empty_format_tb", null)) {
+                try (ResultSet rsMeta = conn.getMetaData().getTables(null, conn.getSchema(), "test_empty_format_tb", null)) {
                     assertTrue(rsMeta.next());
                     assertEquals(rsMeta.getString("TABLE_NAME"), "test_empty_format_tb");
                 }
@@ -1957,7 +1958,12 @@ public class StatementTest extends JdbcIntegrationTest {
 
 
     private void assertQueryTimeout(Statement stmt, int expectedTimeoutSec) {
-        final String slowQuery = "SELECT count(), sum(sipHash64(number)) FROM numbers(1000000000) SETTINGS max_threads = 1;";
+        assertQueryTimeout(stmt, expectedTimeoutSec, "");
+    }
+
+    private void assertQueryTimeout(Statement stmt, int expectedTimeoutSec, String extraSettings) {
+        final String slowQuery = "SELECT count(), sum(sipHash64(number)) FROM numbers(5000000000) " +
+                "SETTINGS max_threads = 1" + extraSettings + ";";
         long start = System.currentTimeMillis();
         expectThrows(SQLTimeoutException.class, () -> {
             try (ResultSet rs = stmt.executeQuery(slowQuery)) {
@@ -1970,7 +1976,7 @@ public class StatementTest extends JdbcIntegrationTest {
                 "Expected timeout ~" + expectedMs + "ms, but execution took " + elapsed + "ms");
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testConnectionLevelExecutionTimeoutOverriddenByStatement() throws Exception {
         Properties config = new Properties();
         final int connExecTimeout = 7;
@@ -2003,7 +2009,7 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testAsyncOperationsEnabledTimeout() throws Exception {
         Properties config = new Properties();
         config.setProperty(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), "true");
@@ -2017,7 +2023,7 @@ public class StatementTest extends JdbcIntegrationTest {
             stmt.setQueryTimeout(stmtExecTimeout);
             assertEquals(stmt.getQueryTimeout(), stmtExecTimeout);
             assertNull(stmt.getLocalSettings().getMaxExecutionTime());
-            assertQueryTimeout(stmt, stmtExecTimeout);
+            assertQueryTimeout(stmt, stmtExecTimeout, ", max_execution_time = 10");
 
             stmt.setQueryTimeout(0);
             assertEquals(stmt.getQueryTimeout(), 0);
@@ -2025,7 +2031,7 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testAsyncOperationsEnabledWithConnectionLevelTimeout() throws Exception {
         Properties config = new Properties();
         final int connExecTimeout = 7;
@@ -2051,7 +2057,7 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
-    @Test(groups = {"integration"})
+    @Test(groups = {"integration"}, retryAnalyzer = RetryAnalyzer.class)
     public void testNoConnectionLevelTimeoutOverriddenAndReset() throws Exception {
         try (Connection conn = getJdbcConnection();
              StatementImpl stmt = (StatementImpl) conn.createStatement()) {

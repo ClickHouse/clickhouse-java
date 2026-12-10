@@ -101,6 +101,7 @@ For each change:
 - The declared `valueType` must match parsing behavior and the default value must parse into that type.
 - If the property affects connection, retry, timeout, compression, SQL rendering, or authentication behavior, treat it as compatibility-sensitive and add focused tests.
 - If the property becomes user-visible in `client-v2` or `jdbc-v2`, consider whether `docs/features.md` should be updated.
+- A new `ClientConfigProperties` or `DriverProperties` constant has a short, useful `@ConfigDescription` annotation. `Driver#getPropertyInfo` returns this description. The build fails when a constant has no description.
 
 # Existing configuration property changed
 
@@ -113,6 +114,7 @@ For each change:
 ## Context Check
 
 - For `ClientConfigProperties`, no key change is allowed accidentally.
+- If the units, the default, or the meaning change, update the `@ConfigDescription` annotation of the property.
 - If the default changes, review behavior for callers who never set the property explicitly.
 - If the value type changes, verify parsing, stored defaults, docs, and all call sites that cast or compare values.
 - If the property is passed through JDBC URLs, HTTP parameters, or headers, check the full end-to-end path.
@@ -201,6 +203,35 @@ For each change:
 - In settings objects, verify propagation from public setter to actual request execution.
 - In DTOs or metadata objects, confirm that serialization, deserialization, and tests cover the new field.
 - In JDBC or client settings, check whether the new field changes feature surface and needs documentation.
+
+# Integration test creates a table
+
+## Common Sense / Lint Check
+
+- The `CREATE TABLE` statement does not specify an engine unless the test validates engine-specific behavior.
+
+## Context Check
+
+- The test environment selects the default table engine for standalone and cluster runs. An explicit engine must not bypass that configuration accidentally.
+
+# Binary read path or nested type changed
+
+Applies to `client-v2` `BinaryStreamReader` and to `Array`, `Map`, `Tuple`, `Nested`, `Dynamic`, and `Variant` reads, including nullable elements.
+
+## Common Sense / Lint Check
+
+- `BinaryStreamReader` stays a fast reader. The change does not add conversion, wrappers, copies, or a more convenient Java class on the read loop.
+- The Java class stored for a nested element, key, or value is the class the scalar read of that same ClickHouse type returns.
+- The component class is taken from the value just read. It is not taken from `ClickHouseDataType.getObjectClass()`, `getWiderObjectClass()`, or `getPrimitiveClass()` unless that catalog class is proven to be the class the reader returns.
+- Nullable and non-nullable forms of the same element stay consistent. An all-null array is not treated as proof, because `null` fits any reference array.
+- Java type mapping is not final. A more specific returned class is called out as a behavior change.
+
+## Context Check
+
+- A primitive-read change is reviewed together with every container that embeds that primitive.
+- A container-read change is checked against the scalar read, including `Nullable` elements and a value after the container so a shifted read is visible.
+- Convenience conversions stay in the value-converter classes and in JDBC or R2DBC mapping, not in `BinaryStreamReader`.
+- Focused tests cover a non-null element, a null element, and at least one type whose catalog class differs from the read value (`UInt64`, `DateTime` / `DateTime64`, or `Tuple`).
 
 # Conditional logic or guard changed
 
