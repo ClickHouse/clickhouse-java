@@ -371,7 +371,9 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                 setFixedStringRow(ps, 1, exact, 10);
                 ps.addBatch();
                 setFixedStringRow(ps, 2, tooLong, 20);
-                Assert.assertThrows(SQLException.class, ps::addBatch);
+                SQLException e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                Assert.assertEquals(e.getSQLState(), "HY000");
+                Assert.assertEquals(e.getCause().getClass(), IllegalArgumentException.class);
                 setFixedStringRow(ps, 3, shorter, 30);
                 ps.addBatch();
                 Assert.assertEquals(ps.executeBatch(), new int[] { 1, 1 });

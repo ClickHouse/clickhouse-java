@@ -481,8 +481,11 @@ public interface BinaryDataProcessor {
 
         @Override
         public void serialize(ClickHouseValue value, ClickHouseOutputStream output) throws IOException {
-            byte[] bytes = ClickHouseChecker.notLongerThan(value.asBinary(), "value", length);
-            if (bytes.length != length) {
+            byte[] bytes = value.asBinary();
+            if (bytes.length > length) {
+                throw new IllegalArgumentException(
+                        "Value of length " + bytes.length + " is longer than FixedString(" + length + ")");
+            } else if (bytes.length != length) {
                 byte[] b = new byte[length];
                 System.arraycopy(bytes, 0, b, 0, bytes.length);
                 output.write(b);

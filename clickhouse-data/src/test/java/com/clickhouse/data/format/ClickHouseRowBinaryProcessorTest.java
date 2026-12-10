@@ -530,7 +530,9 @@ public class ClickHouseRowBinaryProcessorTest extends BaseDataProcessorTest {
         ByteArrayOutputStream bas = new ByteArrayOutputStream();
         try (ClickHouseOutputStream out = ClickHouseOutputStream.of(bas)) {
             if (expected == null) {
-                Assert.assertThrows(IllegalArgumentException.class, () -> serialize(v, config, column, out));
+                IllegalArgumentException e = Assert.expectThrows(IllegalArgumentException.class,
+                        () -> serialize(v, config, column, out));
+                Assert.assertEquals(e.getMessage(), "Value of length 4 is longer than FixedString(3)");
             } else {
                 serialize(v, config, column, out);
             }

@@ -42,6 +42,8 @@ import com.clickhouse.jdbc.SqlExceptionUtils;
 public class InputBasedPreparedStatement extends AbstractPreparedStatement implements ClickHousePreparedStatement {
     private static final Logger log = LoggerFactory.getLogger(InputBasedPreparedStatement.class);
 
+    private static final String SQL_STATE_CLIENT_ERROR = "HY000";
+
     private final Calendar defaultCalendar;
     private final ZoneId timeZoneForDate;
     private final ZoneId timeZoneForTs;
@@ -411,7 +413,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             processor.getColumns();
         } catch (RuntimeException e) {
             resetDataProcessor();
-            throw SqlExceptionUtils.clientError(e);
+            throw new SQLException(e.getMessage(), SQL_STATE_CLIENT_ERROR, e);
         }
 
         boolean copying = false;
@@ -428,10 +430,11 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             written = true;
         } catch (IOException | RuntimeException e) {
             if (i < values.length) {
-                throw SqlExceptionUtils.clientError(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s",
-                        i + 1, columns[i], e.getMessage()), e);
+                throw new SQLException(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s", i + 1,
+                        columns[i], e.getMessage()), SQL_STATE_CLIENT_ERROR, e);
             }
-            throw SqlExceptionUtils.clientError("Failed to add the row to the batch, so the batch is cleared", e);
+            throw new SQLException("Failed to add the row to the batch, so the batch is cleared",
+                    SQL_STATE_CLIENT_ERROR, e);
         } finally {
             if (copying && !written) {
                 // part of the row can be in the stream already
