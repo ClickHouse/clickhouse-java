@@ -3,6 +3,7 @@ package com.clickhouse.jdbc.internal;
 import com.clickhouse.client.api.DataTypeUtils;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.data_formats.internal.InetAddressConverter;
+import com.clickhouse.client.api.data_formats.internal.SerializerUtils;
 import com.clickhouse.client.api.data_formats.internal.StringValue;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
@@ -384,6 +385,9 @@ public class JdbcUtils {
             } else if (type == byte[].class && value instanceof String) {
                 return ((String)value).getBytes(StandardCharsets.UTF_8);
             } else if (type == Boolean.class) {
+                if (value instanceof String || value instanceof StringValue) {
+                    return SerializerUtils.stringToBoolean(value.toString());
+                }
                 String str = value.toString();
                 return !("false".equalsIgnoreCase(str) || "0".equalsIgnoreCase(str));
             } else if (type == Byte.class) {

@@ -71,7 +71,7 @@ final class ReaderKnownIssues {
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "integer accessors of a Variant truncate fractions and wrap "
                     + "overflowing values").accessors(BYTE, SHORT, INTEGER, LONG, BIG_INTEGER).types(WIDE_NUMBERS)),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getBoolean of a Variant returns true for any number other "
-                    + "than 0 and false for any string other than 'true'").accessors(BOOLEAN)),
+                    + "than 0").accessors(BOOLEAN).types(NUMBERS + "|" + ENUMS)),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getFloat of a Variant returns infinity for values out of the "
                     + "float range").accessors(FLOAT).types("Float64|Int256|UInt128|UInt256")),
             inVariant(KnownIssue.of(MISSING_EXCEPTION, "getEnum8 of a Variant truncates Enum16 values")
@@ -129,8 +129,8 @@ final class ReaderKnownIssues {
             KnownIssue.of(MISSING_EXCEPTION, "integer accessors truncate fractions and wrap overflowing values, "
                     + "the overflow check compares already truncated values")
                     .accessors(BYTE, SHORT, INTEGER, LONG, BIG_INTEGER).types(NUMBERS),
-            KnownIssue.of(MISSING_EXCEPTION, "getBoolean returns true for any number other than 0 and false for "
-                    + "any string other than 'true'").accessors(BOOLEAN),
+            KnownIssue.of(MISSING_EXCEPTION, "getBoolean returns true for any number other than 0")
+                    .accessors(BOOLEAN).types(NUMBERS + "|" + ENUMS),
             KnownIssue.of(MISSING_EXCEPTION, "getFloat returns infinity for values out of the float range")
                     .accessors(FLOAT).types("Float64|Int256|UInt128|UInt256"),
             KnownIssue.of(MISSING_EXCEPTION, "getEnum8 truncates Enum16 values").accessors(ENUM8).types("Enum.*16.*"),

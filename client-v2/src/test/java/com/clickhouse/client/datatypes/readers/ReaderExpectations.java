@@ -38,8 +38,9 @@ import static com.clickhouse.client.datatypes.readers.ReaderAccessor.*;
  * <p>An accessor is a valid conversion for a column when it is listed in {@link #VALID_ACCESSORS} for the column
  * category; any other accessor must throw {@link ClientException}. A valid conversion must be lossless for the
  * value: integer accessors require an integral value in range, {@code getBigDecimal} a finite value,
- * {@code getBoolean} a value of 0 or 1, otherwise {@link ClientException} is expected. {@code getFloat} and
- * {@code getDouble} may round, as documented, but must not overflow. {@code getString} returns the text
+ * {@code getBoolean} a value of 0 or 1 (for a string: {@code true}, {@code false}, {@code 1} or {@code 0}),
+ * otherwise {@link ClientException} is expected. {@code getFloat} and {@code getDouble} may round, as documented,
+ * but must not overflow. {@code getString} returns the text
  * ClickHouse writes for the value, the same as in the {@code TabSeparated} format but unescaped.
  *
  * <p>For a {@code NULL} value valid accessors return {@code null}, or throw {@link NullValueException} when
@@ -438,8 +439,13 @@ final class ReaderExpectations {
         if (value instanceof Boolean) {
             return Expected.value(value);
         } else if (value instanceof String && category == Category.STRING) {
-            return "true".equals(value) || "false".equals(value) ? Expected.value(Boolean.valueOf((String) value))
-                    : Expected.exception(ClientException.class);
+            String text = (String) value;
+            if ("1".equals(text) || "true".equalsIgnoreCase(text)) {
+                return Expected.value(true);
+            } else if ("0".equals(text) || "false".equalsIgnoreCase(text)) {
+                return Expected.value(false);
+            }
+            return Expected.exception(ClientException.class);
         }
         BigDecimal number = number(value);
         if (number != null && number.compareTo(BigDecimal.ZERO) == 0) {

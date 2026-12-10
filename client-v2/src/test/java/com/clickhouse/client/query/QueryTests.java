@@ -605,6 +605,50 @@ public class QueryTests extends BaseIntegrationTest {
         }
     }
 
+    @DataProvider(name = "stringToBooleanCases")
+    static Object[][] getStringToBooleanCases() {
+        return new Object[][]{
+                {"1", Boolean.TRUE},
+                {"0", Boolean.FALSE},
+                {"true", Boolean.TRUE},
+                {"TRUE", Boolean.TRUE},
+                {"false", Boolean.FALSE},
+                {"False", Boolean.FALSE},
+                {"yes", null},
+                {"abc", null},
+                {"", null},
+                {" 1", null},
+                {"2", null},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "stringToBooleanCases")
+    public void testGetBooleanOfString(String text, Boolean expected) throws Exception {
+        String literal = "'" + text + "'";
+        String sql = "SELECT " + literal + " AS s, toNullable(" + literal + ") AS ns, toLowCardinality(" + literal
+                + ") AS lcs";
+        String[] columns = {"s", "ns", "lcs"};
+        try (QueryResponse response = client.query(sql).get()) {
+            ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+            Assert.assertNotNull(reader.next());
+            for (String column : columns) {
+                assertGetBoolean(() -> reader.getBoolean(column), expected, column);
+            }
+        }
+        GenericRecord record = client.queryAll(sql).get(0);
+        for (String column : columns) {
+            assertGetBoolean(() -> record.getBoolean(column), expected, column);
+        }
+    }
+
+    private static void assertGetBoolean(Supplier<Boolean> getter, Boolean expected, String column) {
+        if (expected == null) {
+            Assert.assertThrows(ClientException.class, getter::get);
+        } else {
+            Assert.assertEquals(getter.get(), expected, column);
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testBinaryStreamReader() throws Exception {
         final String table = "dynamic_schema_test_table";
