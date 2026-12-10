@@ -932,12 +932,12 @@ This object should be closed as soon as possible to release a connection because
 
 #### Closing a Response Before the End {#closing-a-response-before-the-end}
 
-When the application closes a `QueryResponse` before it reads all rows (also with `close()` of its reader, of its `InputStream` or of `Records`), the client reads the remaining part of the response and discards it, to put the HTTP connection back into the pool. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
+If the application closes a `QueryResponse` before it reads all rows, the client reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `close()` of the reader or of the `InputStream` of the response, and to `close()` of `Records`. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
 
 To make this time short:
 - Add `LIMIT` to the query when the application needs only some rows.
-- Set a limit on the server: [`max_result_rows`](/reference/settings/session-settings/max-result#max_result_rows) with [`result_overflow_mode`](/reference/settings/session-settings/other#result_overflow_mode) `'break'` (with the default `'throw'`, a larger result fails with `TOO_MANY_ROWS_OR_BYTES`), or `QuerySettings#setMaxExecutionTime(seconds)`.
-- To stop a query that runs, send [`KILL QUERY`](/reference/statements/kill#kill-query) with its query ID before the response closes. The server then stops the query, and `close()` returns at once:
+- Set a limit on the server: [`max_result_rows`](/reference/settings/session-settings/max-result#max_result_rows) with [`result_overflow_mode`](/reference/settings/session-settings/other#result_overflow_mode) `'break'` (with the default `'throw'`, the query fails when the result gets to the limit), or `QuerySettings#setMaxExecutionTime(seconds)`.
+- To stop a query that runs, send [`KILL QUERY`](/reference/statements/kill#kill-query) with its query ID while the response closes. The server stops the query, and `close()` reads only the data that the server sent before it stopped:
 
 ```java
 try (QueryResponse response = client.query(sql).get()) {
@@ -946,21 +946,31 @@ try (QueryResponse response = client.query(sql).get()) {
         reader.next();
         // process row data
         if (noMoreRowsNeeded()) {
-            String kill = "KILL QUERY WHERE query_id = '" + response.getQueryId() + "'";
-            try (QueryResponse killResponse = client.query(kill, new QuerySettings().clearSession()).get()) {
-                // the server stops the query
-            } catch (ServerException e) {
-                if (e.getCode() != ServerException.NOTHING_TO_KILL) {
-                    throw e;
-                }
-            }
+            CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> killQuery(client, response.getQueryId()));
+            response.close(); // reads the rest of the response until the server stops the query
+            kill.join();
             break;
+        }
+    }
+}
+
+static void killQuery(Client client, String queryId) {
+    String sql = "KILL QUERY WHERE query_id = '" + queryId + "'";
+    try (QueryResponse response = client.query(sql, new QuerySettings().clearSession()).get()) {
+        // the server stops the query
+    } catch (Exception e) {
+        Throwable cause = e instanceof ExecutionException ? e.getCause() : e;
+        if (!(cause instanceof ServerException)
+                || ((ServerException) cause).getCode() != ServerException.NOTHING_TO_KILL) {
+            throw new CompletionException(e);
         }
     }
 }
 ```
 
-`KILL QUERY` uses a second connection of the pool. `clearSession()` removes the session ID from it: in the session of the query, the server rejects it with `SESSION_IS_LOCKED`. Since ClickHouse 26.11, `KILL QUERY` fails with `NOTHING_TO_KILL` when the query already ended (setting [`kill_throw_if_noop`](/reference/settings/session-settings/other#kill_throw_if_noop)).
+Send `KILL QUERY` at the same time as `close()`, not before it. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `KILL QUERY` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails.
+
+`KILL QUERY` uses a second connection of the pool. `clearSession()` removes the session ID from it: in the session of the query, the server rejects it with `SESSION_IS_LOCKED`. `KILL QUERY` stops a query only on the server that gets it: when a load balancer sends the connections to more than one server, use `KILL QUERY ON CLUSTER <cluster>`. Since ClickHouse 26.11, `KILL QUERY` without `ON CLUSTER` fails with `NOTHING_TO_KILL` when the query already ended (setting [`kill_throw_if_noop`](/reference/settings/session-settings/other#kill_throw_if_noop)). The example ignores this error.
 
 ### Examples {#examples}
 
