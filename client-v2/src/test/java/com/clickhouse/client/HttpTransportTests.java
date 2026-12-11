@@ -28,6 +28,7 @@ import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
+import com.clickhouse.client.api.query.Records;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
@@ -75,6 +76,7 @@ import java.io.StringWriter;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -2963,5 +2965,118 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
         }
+    }
+
+    @DataProvider(name = "serverCompressionModes")
+    private static Object[][] serverCompressionModes() {
+        return new Object[][] {
+                { false },
+                { true },
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "serverCompressionModes")
+    public void testMidStreamReadTimeoutThrowsDataTransferException(boolean compressResponse) throws Exception {
+        String sql = "SELECT number, randomString(2097152) AS pad, if(number = 0, 0, sleepEachRow(1)) AS s "
+                + "FROM system.numbers LIMIT 2";
+        try (Client client = newClient()
+                .compressServerResponse(compressResponse)
+                .useHttpCompression(false)
+                .binaryStringSupport(true)
+                .setSocketTimeout(400, ChronoUnit.MILLIS)
+                .setMaxRetries(0)
+                .build()) {
+            String rawQueryId = UUID.randomUUID().toString();
+            QuerySettings rawSettings = new QuerySettings()
+                    .setQueryId(rawQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            DataTransferException ex = Assert.expectThrows(DataTransferException.class, () -> {
+                try (QueryResponse response = client.query(sql, rawSettings).get(10, TimeUnit.SECONDS)) {
+                    InputStream stream = response.getInputStream();
+                    byte[] buf = new byte[8192];
+                    int firstRead = stream.read(buf);
+                    assertTrue(firstRead > 0, "Expected initial response bytes before stall, got: " + firstRead);
+                    while (stream.read(buf) != -1) {
+                        // keep draining until second block triggers socket timeout
+                    }
+                }
+            });
+            assertEquals(ex.getQueryId(), rawQueryId);
+            assertTrue(hasSocketTimeoutCause(ex), "Expected SocketTimeoutException cause, got: " + ex);
+
+            String readerQueryId = UUID.randomUUID().toString();
+            QuerySettings readerSettings = new QuerySettings()
+                    .setQueryId(readerQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            DataTransferException readerEx = Assert.expectThrows(DataTransferException.class, () -> {
+                try (QueryResponse response = client.query(sql, readerSettings).get(10, TimeUnit.SECONDS)) {
+                    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+                    assertNotNull(reader.next(), "Expected first row before stall");
+                    while (reader.next() != null) {
+                        // keep reading rows until second block triggers socket timeout
+                    }
+                }
+            });
+            assertEquals(readerEx.getQueryId(), readerQueryId);
+            assertTrue(hasSocketTimeoutCause(readerEx), "Expected SocketTimeoutException cause, got: " + readerEx);
+
+            String queryAllId = UUID.randomUUID().toString();
+            QuerySettings queryAllSettings = new QuerySettings()
+                    .setQueryId(queryAllId)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+            DataTransferException queryAllEx = Assert.expectThrows(
+                    DataTransferException.class, () -> client.queryAll(sql, queryAllSettings));
+            assertEquals(queryAllEx.getQueryId(), queryAllId);
+            assertTrue(hasSocketTimeoutCause(queryAllEx), "Expected SocketTimeoutException cause, got: " + queryAllEx);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testQueryRecordsReleasesConnectionWhenReaderFails() throws Exception {
+        try (Client client = newClient()
+                .compressServerResponse(true)
+                .useHttpCompression(false)
+                .setMaxConnections(1)
+                .setConnectionRequestTimeout(2, ChronoUnit.SECONDS)
+                .build()) {
+            QuerySettings smallLimit = new QuerySettings()
+                    .setOption(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey(), 64);
+
+            ExecutionException failure = Assert.expectThrows(ExecutionException.class, () -> {
+                try (Records records = client.queryRecords("SELECT randomString(4096)", smallLimit)
+                        .get(10, TimeUnit.SECONDS)) {
+                    Assert.fail("Expected reader initialization to fail, got " + records);
+                }
+            });
+            assertTrue(failure.getCause() instanceof DataTransferException,
+                    "Expected DataTransferException cause, got: " + failure.getCause());
+
+            List<GenericRecord> followUp = client.queryAll("SELECT 42 AS answer");
+            assertEquals(followUp.size(), 1);
+            assertEquals(followUp.get(0).getInteger("answer"), 42);
+        }
+    }
+
+    private static boolean hasSocketTimeoutCause(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof SocketTimeoutException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

@@ -914,6 +914,42 @@ public class HttpAPIClientHelperTest {
         assertTrue(logged.contains("remainder failed"), logged);
     }
 
+    @Test
+    public void testShortPlainTextNonClickHouseErrorIsReadWhenResponseCompressionIsEnabled() {
+        HttpAPIClientHelper helper = newHelper();
+        ClassicHttpResponse shortText = compressedPlainTextResponse(0, "404 page not found");
+
+        String logged = captureStdErr(() -> {
+            ServerException serverError = readNonClickHouseError(helper, shortText);
+            assertEquals(serverError.getMessage(), "404 page not found (transport error: 502)");
+        });
+        assertFalse(logged.contains("Failed to read error message"), logged);
+
+        ServerException whitespaceError = readNonClickHouseError(helper, compressedPlainTextResponse(0, "   \n"));
+        assertEquals(whitespaceError.getMessage(), "<empty body response> (transport error: 502)");
+
+        InputStream failingAtZero = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                throw new IOException("connection reset");
+            }
+        };
+        HttpEntity compressedFailing = new CompressedBlockEntity(
+                new InputStreamEntity(failingAtZero, ContentType.TEXT_PLAIN),
+                false, true, false, 1024, CompressedBlockInputStream.DEFAULT_MAX_BLOCK_SIZE,
+                true, LZ4Factory.fastestInstance(), CompressionMethod.LZ4);
+        String loggedFailure = captureStdErr(() -> {
+            ServerException serverError = readNonClickHouseError(helper, responseWithEntity(compressedFailing));
+            assertEquals(serverError.getMessage(), "unknown server error (transport error: 502)");
+        });
+        assertTrue(loggedFailure.contains("Failed to read error message"), loggedFailure);
+    }
+
     /**
      * A body shorter than a compressed block is a truncated read, not a plain-text error page.
      * It must stay an unreadable server error instead of being decoded from a partial header.
@@ -1268,12 +1304,12 @@ public class HttpAPIClientHelperTest {
 
         @Override
         public int read() {
-            throw new ClientException("Invalid LZ4 magic byte");
+            throw new DataTransferException("Invalid LZ4 magic byte");
         }
 
         @Override
         public int read(byte[] b, int off, int len) {
-            throw new ClientException("Invalid LZ4 magic byte");
+            throw new DataTransferException("Invalid LZ4 magic byte");
         }
 
         @Override

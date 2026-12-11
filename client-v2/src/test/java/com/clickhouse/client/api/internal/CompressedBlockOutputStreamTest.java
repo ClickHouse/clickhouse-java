@@ -1,5 +1,6 @@
 package com.clickhouse.client.api.internal;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -209,7 +210,15 @@ public class CompressedBlockOutputStreamTest {
 
         Assert.expectThrows(IOException.class, () -> out.write(1));
         Assert.expectThrows(IOException.class, () -> out.write(new byte[] { 1, 2 }, 0, 2));
-        Assert.expectThrows(IOException.class, out::flush);
+        // flush() after close() is a no-op so FilterOutputStream double-close on Java 8 succeeds
+        out.flush();
+
+        ByteArrayOutputStream wrappedBaos = new ByteArrayOutputStream();
+        BufferedOutputStream buffered = new BufferedOutputStream(streamFactory.apply(wrappedBaos, 64));
+        buffered.write(new byte[] { 4, 5, 6 });
+        buffered.close();
+        buffered.close();
+        Assert.assertEquals(decompressAll(wrappedBaos.toByteArray(), 64), new byte[] { 4, 5, 6 });
 
         // Verify underlying stream is closed even when flush throws
         AtomicBoolean innerClosed = new AtomicBoolean(false);

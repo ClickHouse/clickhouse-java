@@ -128,6 +128,38 @@ public class CompressionStreamRoundTripTests extends BaseIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" }, dataProvider = "compressionMethods")
+    public void testIncompressibleBlocksAtMinimumMaxBlockSize(CompressionMethod method, String serverMethod)
+            throws Exception {
+        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
+        int oneMiB = 1024 * 1024;
+        try (Client client = new Client.Builder()
+                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
+                .setUsername(ClickHouseServerForTest.getUsername())
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
+                .compressServerResponse(true)
+                .useHttpCompression(false)
+                .compressionMethod(method)
+                .setMaxCompressionBlockSize(oneMiB)
+                .binaryStringSupport(true)
+                .serverSetting("network_compression_method", serverMethod)
+                .build()) {
+            String sql = "SELECT toInt32(number + 10) AS lead, "
+                    + "randomString(" + oneMiB + ") AS payload, "
+                    + "toFloat64(number + 0.5) AS trail "
+                    + "FROM numbers(3)";
+            List<GenericRecord> records = client.queryAll(sql);
+            assertEquals(records.size(), 3);
+            for (int i = 0; i < 3; i++) {
+                GenericRecord record = records.get(i);
+                assertEquals(record.getInteger("lead"), 10 + i);
+                assertEquals(record.getByteArray("payload").length, oneMiB);
+                assertEquals(record.getDouble("trail"), i + 0.5, 0.0);
+            }
+        }
+    }
+
     private Client newCompressedClient(CompressionMethod method, String serverMethod) {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         boolean secure = isCloud();

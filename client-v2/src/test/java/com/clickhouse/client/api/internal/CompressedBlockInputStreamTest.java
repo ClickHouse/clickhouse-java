@@ -7,8 +7,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Random;
 
-import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.data.ClickHouseByteUtils;
 import com.clickhouse.data.ClickHouseCityHash;
@@ -245,7 +245,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        ClientException ex = Assert.expectThrows(ClientException.class,
+        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("Invalid LZ4 magic byte"));
     }
@@ -261,7 +261,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        ClientException ex = Assert.expectThrows(ClientException.class,
+        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("checksum mismatch"));
     }
@@ -309,13 +309,14 @@ public class CompressedBlockInputStreamTest {
                 () -> new CompressedBlockInputStream(bais, LZ4_FACTORY.fastDecompressor(), -1));
         Assert.expectThrows(IllegalArgumentException.class,
                 () -> new CompressedBlockInputStream(
-                        bais, LZ4_FACTORY.fastDecompressor(), 64, 8));
+                        bais, LZ4_FACTORY.fastDecompressor(), 64, 0));
         Assert.expectThrows(IllegalArgumentException.class,
                 () -> new CompressedBlockInputStream(
                         bais, LZ4_FACTORY.fastDecompressor(), 64,
-                        CompressedBlockInputStream.MAX_COMPRESSED_BLOCK_SIZE + 1));
+                        CompressedBlockInputStream.MAX_UNCOMPRESSED_BLOCK_SIZE + 1));
 
-        try (CompressedBlockInputStream in = new CompressedBlockInputStream(bais, LZ4_FACTORY.fastDecompressor(), 64)) {
+        try (CompressedBlockInputStream in = new CompressedBlockInputStream(
+                bais, LZ4_FACTORY.fastDecompressor(), 64, 1)) {
             byte[] buf = new byte[10];
             Assert.expectThrows(NullPointerException.class, () -> in.read(null, 0, 1));
             Assert.expectThrows(IndexOutOfBoundsException.class, () -> in.read(buf, -1, 1));
@@ -359,20 +360,67 @@ public class CompressedBlockInputStreamTest {
         Assert.assertTrue(ex.getMessage().contains(expectedMessagePart), "Unexpected message: " + ex.getMessage());
     }
 
-    @Test
-    public void testConfiguredBlockSizeLimit() {
+    @Test(dataProvider = "compressionAlgorithms")
+    public void testConfiguredBlockSizeLimit(byte magic) throws IOException {
+        int oneMiB = 1024 * 1024;
+        byte[] incompressible = new byte[oneMiB];
+        new Random(7).nextBytes(incompressible);
+        byte[] validBlock = createBlock(magic, incompressible);
+        Assert.assertTrue(validBlock.length - 16 > oneMiB, "compressedSizeWithHeader must exceed 1 MiB");
+
+        try (CompressedBlockInputStream in = new CompressedBlockInputStream(
+                new ByteArrayInputStream(validBlock), LZ4_FACTORY.fastDecompressor(), 8192, oneMiB)) {
+            ByteArrayOutputStream decompressed = new ByteArrayOutputStream(oneMiB);
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                decompressed.write(buf, 0, n);
+            }
+            Assert.assertEquals(decompressed.toByteArray(), incompressible);
+        }
+
         int maxBlockSize = 1024;
-        byte[] header = new byte[CompressedBlockInputStream.HEADER_LENGTH];
-        header[CompressedBlockInputStream.MAGIC_NUM_POS] = CompressedBlockInputStream.MAGIC_LZ4;
-        CompressedBlockInputStream.setInt32(header, 17, maxBlockSize + 1);
-        CompressedBlockInputStream.setInt32(header, 21, 64);
+        byte[] overUncompressedHeader = new byte[CompressedBlockInputStream.HEADER_LENGTH];
+        overUncompressedHeader[CompressedBlockInputStream.MAGIC_NUM_POS] = magic;
+        CompressedBlockInputStream.setInt32(overUncompressedHeader, 17, 64);
+        CompressedBlockInputStream.setInt32(overUncompressedHeader, 21, maxBlockSize + 1);
+        CompressedBlockInputStream overUncompressed = new CompressedBlockInputStream(
+                new ByteArrayInputStream(overUncompressedHeader), LZ4_FACTORY.fastDecompressor(), 64, maxBlockSize);
+        DataTransferException ex1 = Assert.expectThrows(DataTransferException.class,
+                () -> overUncompressed.read(new byte[1], 0, 1));
+        Assert.assertTrue(ex1.getMessage().contains("exceeds configured limit"), ex1.getMessage());
+
+        int maxCompressedWithHeader = CompressedBlockInputStream.maxCompressedSizeWithHeader(magic, maxBlockSize);
+        byte[] overCompressedHeader = new byte[CompressedBlockInputStream.HEADER_LENGTH];
+        overCompressedHeader[CompressedBlockInputStream.MAGIC_NUM_POS] = magic;
+        CompressedBlockInputStream.setInt32(overCompressedHeader, 17, maxCompressedWithHeader + 1);
+        CompressedBlockInputStream.setInt32(overCompressedHeader, 21, maxBlockSize);
+        CompressedBlockInputStream overCompressed = new CompressedBlockInputStream(
+                new ByteArrayInputStream(overCompressedHeader), LZ4_FACTORY.fastDecompressor(), 64, maxBlockSize);
+        DataTransferException ex2 = Assert.expectThrows(DataTransferException.class,
+                () -> overCompressed.read(new byte[1], 0, 1));
+        Assert.assertTrue(ex2.getMessage().contains("exceeds limit"), ex2.getMessage());
+    }
+
+    @DataProvider(name = "corruptedCodecPayloads")
+    public static Object[][] corruptedCodecPayloads() {
+        byte[] garbage = new byte[] { (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF };
+        return new Object[][] {
+                { CompressedBlockInputStream.MAGIC_LZ4, garbage, 64, "LZ4 decompression failed" },
+                { CompressedBlockInputStream.MAGIC_ZSTD_3, garbage, 64, "ZSTD decompression failed" },
+        };
+    }
+
+    @Test(dataProvider = "corruptedCodecPayloads")
+    public void testCorruptedCodecPayloadThrowsDataTransferException(
+            byte magic, byte[] badPayload, int uncompressedSize, String expectedMessage) {
+        byte[] block = createBlockWithCustomUncompressedSize(magic, badPayload, uncompressedSize);
         CompressedBlockInputStream input = new CompressedBlockInputStream(
-                new ByteArrayInputStream(header), LZ4_FACTORY.fastDecompressor(), 64, maxBlockSize);
+                new ByteArrayInputStream(block), LZ4_FACTORY.fastDecompressor(), 1024);
 
         DataTransferException ex = Assert.expectThrows(DataTransferException.class,
                 () -> input.read(new byte[1], 0, 1));
-
-        Assert.assertTrue(ex.getMessage().contains("exceeds configured limit"), ex.getMessage());
+        Assert.assertTrue(ex.getMessage().contains(expectedMessage), ex.getMessage());
     }
 
     @Test

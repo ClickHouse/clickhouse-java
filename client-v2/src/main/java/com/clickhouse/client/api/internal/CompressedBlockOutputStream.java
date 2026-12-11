@@ -89,7 +89,9 @@ public abstract class CompressedBlockOutputStream extends OutputStream {
 
     @Override
     public void flush() throws IOException {
-        ensureOpen();
+        if (closed) {
+            return;
+        }
         if (inBuffer.position() > 0) {
             compressedBuffer.clear();
             compressedBuffer.put(16, getMagicNumber());

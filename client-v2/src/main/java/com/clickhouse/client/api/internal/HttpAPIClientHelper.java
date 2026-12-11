@@ -476,17 +476,22 @@ public class HttpAPIClientHelper {
                     }
                 } else if (offset > 0) {
                     msg = errorBodyText(buffer, offset);
+                    if (msg.isEmpty()) {
+                        msg = "<empty body response>";
+                    }
                 }
                 break;
             } catch (ClickHouseException e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
-                    if (stream.getHeaderBytesRead() < CompressedBlockInputStream.HEADER_LENGTH) {
-                        throw e;
+                    int bytesRead = stream.getHeaderBytesRead();
+                    if (bytesRead <= 0) {
+                        LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
+                        break;
                     }
                     body = stream.getInputStream();
                     byte[] lzHeader = stream.getHeaderBuffer(); // Here is read part of original body
-                    int headerLength = lzHeader == null ? 0 : Math.min(lzHeader.length, buffer.length);
+                    int headerLength = lzHeader == null ? 0 : Math.min(Math.min(bytesRead, lzHeader.length), buffer.length);
                     if (headerLength > 0) {
                         System.arraycopy(lzHeader, 0, buffer, 0, headerLength);
                     }

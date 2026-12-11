@@ -1,6 +1,5 @@
 package com.clickhouse.client.api.internal;
 
-import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.data.ClickHouseByteUtils;
 import com.clickhouse.data.ClickHouseCityHash;
@@ -37,7 +36,7 @@ public class CompressedBlockInputStream extends InputStream {
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("bufferSize must be greater than 0");
         }
-        if (maxBlockSize < 9 || maxBlockSize > MAX_COMPRESSED_BLOCK_SIZE) {
+        if (maxBlockSize < 1 || maxBlockSize > MAX_UNCOMPRESSED_BLOCK_SIZE) {
             throw new IllegalArgumentException("Invalid maxBlockSize: " + maxBlockSize);
         }
         this.decompressor = decompressor;
@@ -85,7 +84,7 @@ public class CompressedBlockInputStream extends InputStream {
     // ClickHouse DBMS_MAX_COMPRESSED_SIZE (CompressionInfo.h): exactly 1 GiB (2^30).
     // The server accepts this value and rejects one byte more, for both the compressed-size
     // and the decompressed-size fields. This is the protocol ceiling, not a normal block
-    // (the server writes at most max_compress_block_size, 1 MiB by default).
+    // (HTTP response compression uses DBMS_DEFAULT_BUFFER_SIZE, 1 MiB).
     // Both fields are UInt32 and are read here as a signed int, so a value >= 2 GiB arrives
     // negative and fails the < 0 check. If the server raises DBMS_MAX_COMPRESSED_SIZE, raise
     // these caps as well; a valid larger block would otherwise be rejected as corrupted.
@@ -158,7 +157,7 @@ public class CompressedBlockInputStream extends InputStream {
             case MAGIC_NONE:
                 break;
             default:
-                throw new ClientException("Invalid LZ4 magic byte: '" + magicNumber + "'");
+                throw new DataTransferException("Invalid LZ4 magic byte: '" + magicNumber + "'");
         }
 
         // 4 bytes - size of the compressed data including 9 bytes of the header
@@ -170,16 +169,17 @@ public class CompressedBlockInputStream extends InputStream {
         if (compressedSizeWithHeader < offset || compressedSizeWithHeader > MAX_COMPRESSED_BLOCK_SIZE) {
             throw new DataTransferException("Corrupted stream: invalid compressed block size " + compressedSizeWithHeader);
         }
-        if (compressedSizeWithHeader > maxBlockSize) {
-            throw new DataTransferException("Corrupted stream: compressed block size " + compressedSizeWithHeader
-                    + " exceeds configured limit " + maxBlockSize);
-        }
         if (uncompressedSize < 0 || uncompressedSize > MAX_UNCOMPRESSED_BLOCK_SIZE) {
             throw new DataTransferException("Corrupted stream: invalid uncompressed block size " + uncompressedSize);
         }
         if (uncompressedSize > maxBlockSize) {
             throw new DataTransferException("Corrupted stream: uncompressed block size " + uncompressedSize
                     + " exceeds configured limit " + maxBlockSize);
+        }
+        int maxCompressedSize = maxCompressedSizeWithHeader(magicNumber, maxBlockSize);
+        if (compressedSizeWithHeader > maxCompressedSize) {
+            throw new DataTransferException("Corrupted stream: compressed block size " + compressedSizeWithHeader
+                    + " exceeds limit " + maxCompressedSize + " for maxBlockSize " + maxBlockSize);
         }
 
         final byte[] block =  new byte[compressedSizeWithHeader];
@@ -196,7 +196,7 @@ public class CompressedBlockInputStream extends InputStream {
 
         long[] real = ClickHouseCityHash.cityHash128(block, 0, compressedSizeWithHeader);
         if (real[0] != getInt64(headerBuff, 0) || real[1] != ClickHouseByteUtils.getInt64(headerBuff, 8)) {
-            throw new ClientException("Corrupted stream: checksum mismatch");
+            throw new DataTransferException("Corrupted stream: checksum mismatch");
         }
 
         if (buffer.capacity() < uncompressedSize) {
@@ -205,7 +205,12 @@ public class CompressedBlockInputStream extends InputStream {
 
         switch (magicNumber) {
             case MAGIC_LZ4: {
-                int consumed = decompressor.decompress(block, offset, buffer.array(), 0, uncompressedSize);
+                int consumed;
+                try {
+                    consumed = decompressor.decompress(block, offset, buffer.array(), 0, uncompressedSize);
+                } catch (RuntimeException e) {
+                    throw new DataTransferException("Corrupted stream: LZ4 decompression failed", e);
+                }
                 if (consumed != remaining) {
                     throw new DataTransferException("Corrupted stream: LZ4 compressed size mismatch (expected "
                             + remaining + ", consumed " + consumed + ")");
@@ -213,7 +218,16 @@ public class CompressedBlockInputStream extends InputStream {
                 break;
             }
             case MAGIC_ZSTD_3: {
-                long decompressed = Zstd.decompressByteArray(buffer.array(), 0, uncompressedSize, block, offset, remaining);
+                long decompressed;
+                try {
+                    decompressed = Zstd.decompressByteArray(buffer.array(), 0, uncompressedSize, block, offset, remaining);
+                } catch (RuntimeException e) {
+                    throw new DataTransferException("Corrupted stream: ZSTD decompression failed", e);
+                }
+                if (Zstd.isError(decompressed)) {
+                    throw new DataTransferException("Corrupted stream: ZSTD decompression failed ("
+                            + Zstd.getErrorName(decompressed) + ")");
+                }
                 if (decompressed != uncompressedSize) {
                     throw new DataTransferException("Corrupted stream: ZSTD decompressed size mismatch (expected "
                             + uncompressedSize + ", got " + decompressed + ")");
@@ -229,11 +243,31 @@ public class CompressedBlockInputStream extends InputStream {
                 System.arraycopy(block, offset, buffer.array(), 0, uncompressedSize);
                 break;
             default:
-                throw new ClientException("bug: Should not reach here");
+                throw new AssertionError("Unexpected magic byte: " + magicNumber);
         }
         buffer.position(0);
         buffer.limit(uncompressedSize);
         return uncompressedSize;
+    }
+
+    static int maxCompressedSizeWithHeader(byte magicNumber, int maxUncompressedSize) {
+        long bound;
+        switch (magicNumber) {
+            case MAGIC_LZ4:
+                bound = 9L + maxUncompressedSize + (maxUncompressedSize / 255) + 16L;
+                break;
+            case MAGIC_ZSTD_3:
+                long zstdBound = Zstd.compressBound(maxUncompressedSize);
+                bound = Zstd.isError(zstdBound) ? MAX_COMPRESSED_BLOCK_SIZE : 9L + zstdBound;
+                break;
+            case MAGIC_NONE:
+                bound = 9L + maxUncompressedSize;
+                break;
+            default:
+                bound = MAX_COMPRESSED_BLOCK_SIZE;
+                break;
+        }
+        return (int) Math.min(bound, (long) MAX_COMPRESSED_BLOCK_SIZE);
     }
 
     /**
