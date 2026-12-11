@@ -46,6 +46,7 @@ public class ClickHouseSqlStatement {
     private final Set<String> tempTables;
     private final int valueGroups;
     private final boolean funcUsed;
+    private final String tableIdentifier;
 
     public ClickHouseSqlStatement(String sql) {
         this(sql, StatementType.UNKNOWN, null, null, null, null, null, null, null, null, null, null, null, null,0, false);
@@ -59,6 +60,14 @@ public class ClickHouseSqlStatement {
             String input, String compressAlgorithm, String compressLevel, String format, String file,
             List<Integer> parameters, Map<String, Integer> positions, Map<String, String> settings,
             Set<String> tempTables, int valueGroups, boolean funcUsed) {
+        this(sql, stmtType, cluster, database, table, input, compressAlgorithm, compressLevel, format, file,
+                parameters, positions, settings, tempTables, valueGroups, funcUsed, null);
+    }
+
+    public ClickHouseSqlStatement(String sql, StatementType stmtType, String cluster, String database, String table,
+            String input, String compressAlgorithm, String compressLevel, String format, String file,
+            List<Integer> parameters, Map<String, Integer> positions, Map<String, String> settings,
+            Set<String> tempTables, int valueGroups, boolean funcUsed, String tableIdentifier) {
         this.sql = sql;
         this.stmtType = stmtType;
 
@@ -72,6 +81,7 @@ public class ClickHouseSqlStatement {
         this.file = file;
         this.valueGroups = valueGroups;
         this.funcUsed = funcUsed;
+        this.tableIdentifier = tableIdentifier;
 
         if (parameters != null && !parameters.isEmpty()) {
             this.parameters = Collections.unmodifiableList(parameters);
@@ -196,6 +206,14 @@ public class ClickHouseSqlStatement {
 
     public String getTable() {
         return this.table;
+    }
+
+    /**
+     * Returns the table identifier as the statement writes it, with the database and the quotes, or {@code null}
+     * when the statement has no table identifier.
+     */
+    public String getTableIdentifier() {
+        return this.tableIdentifier;
     }
 
     public String getInput() {
