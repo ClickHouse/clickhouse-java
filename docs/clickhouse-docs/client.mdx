@@ -193,6 +193,7 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 | `useHttpCompression(boolean enabled)` | `enabled` - flag to enable/disable | Sets if HTTP compression should be used for client/server communications if corresponding options are enabled | - | - |
 | `appCompressedData(boolean enabled)` | `enabled` - flag to enable/disable | Tell client that compression will be handled by application. | `false` | `app_compressed_data` |
 | `setLZ4UncompressedBufferSize(int size)` | `size` - size in bytes | Sets size of a buffer that will receive uncompressed portion of a data stream. | `65536` | `compression.lz4.uncompressed_buffer_size` |
+| `setMaxCompressionBlockSize(int size)` | `size` - size in bytes (`1048576` to `1073741824`, i.e. 1 MiB to 1 GiB) | Sets the maximum uncompressed block size accepted when reading native compressed response blocks. | `67108864` | `compression.max_block_size` |
 | `disableNativeCompression` | `disable` - flag to disable | Disable native compression. If set to true then native compression will be disabled. | `false` | `disable_native_compression` |
 
 </Tab>
@@ -1346,6 +1347,7 @@ Compression settings can be configured globally on `Client.Builder` or overridde
 | `client.use_http_compression` (`USE_HTTP_COMPRESSION`) | `useHttpCompression(boolean)` | `InsertSettings.useHttpCompression(boolean)` / `QuerySettings.setOption("client.use_http_compression", boolean)` | `false` | Read & Write | Switches from ClickHouse native block compression to standard HTTP header-based compression (`enable_http_compression=1`). |
 | `app_compressed_data` (`APP_COMPRESSED_DATA`) | `appCompressedData(boolean)` | `InsertSettings.appCompressedData(boolean, String)` | `false` | Write | Indicates the insert stream is already compressed by the application; sets `useHttpCompression(true)` and `Content-Encoding`. |
 | `compression.lz4.uncompressed_buffer_size` (`COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE`) | `setLZ4UncompressedBufferSize(int)` | `setOption("compression.lz4.uncompressed_buffer_size", int)` | `65536` (64 KB) | Read & Write | Uncompressed block buffer size (in bytes) for native block compression and decompression. |
+| `compression.max_block_size` (`COMPRESSION_MAX_BLOCK_SIZE`) | `setMaxCompressionBlockSize(int)` | `QuerySettings.setOption("compression.max_block_size", int)` | `67108864` (64 MiB) | Read (Native) | Maximum uncompressed block size in bytes (1 MiB to 1 GiB) accepted when reading native compressed response blocks. |
 | `disable_native_compression` (`DISABLE_NATIVE_COMPRESSION`) | `disableNativeCompression(boolean)` | Client-level only | `false` | Read & Write | Disables JNI/native `lz4-java` bindings (`LZ4Factory.fastestInstance()`) and falls back to the pure Java implementation (`LZ4Factory.fastestJavaInstance()`). |
 
 
