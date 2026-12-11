@@ -920,7 +920,7 @@ try {
 
 ### killQuery(String queryId) {#killquerystring-queryid}
 
-Stops a query on the server: sends [`KILL QUERY`](/reference/statements/kill#kill-query) `WHERE query_id = '<queryId>'`. The client sends it without the session ID (see [Sessions](#sessions)): in the session of the query, the server rejects it with `SESSION_IS_LOCKED`. The method returns when the server accepted the `KILL QUERY`. When the query does not run (it ended or did not start), the method does not throw an error: it ignores the `NOTHING_TO_KILL` error that ClickHouse 26.11 and later return (setting [`kill_throw_if_noop`](/reference/settings/session-settings/other#kill_throw_if_noop)).
+Stops a query on the server: sends [`KILL QUERY`](/reference/statements/kill#kill-query) `WHERE query_id = '<queryId>'`. The client sends it without the session ID (see [Sessions](#sessions)): in the session of the query, the server rejects it with `SESSION_IS_LOCKED`. The `KILL QUERY` runs in the calling thread (also with async operations) on a connection of the pool: when all connections are in use, the method waits for a free one. The method returns when the `KILL QUERY` ended. It does not wait until the query stops (no `SYNC`), and it does not tell if a query was found. When the query does not run (it ended or did not start), the method does not throw an error: it ignores the `NOTHING_TO_KILL` error that ClickHouse 26.11 and later return (setting [`kill_throw_if_noop`](/reference/settings/session-settings/other#kill_throw_if_noop)).
 
 **Signatures**
 
@@ -933,7 +933,7 @@ void killQuery(String queryId, String clusterName)
 
 `queryId` - ID of the query to stop, for example `QueryResponse#getQueryId()`.
 
-`clusterName` - name of the cluster. With a cluster name, the client sends `KILL QUERY ON CLUSTER <clusterName>`: each server of the cluster gets the `KILL QUERY`, and the server that runs the query stops it. Use it when the connections of the client can go to different servers of the cluster, for example through a load balancer: a `KILL QUERY` stops a query only on the server that gets it.
+`clusterName` - name of the cluster, or `null`. With a cluster name, the client sends `KILL QUERY ON CLUSTER <clusterName>`: each server of the cluster gets the `KILL QUERY`, and the server that runs the query stops it. Use it when the connections of the client can go to different servers of the cluster, for example through a load balancer or on ClickHouse Cloud (cluster `default`): a `KILL QUERY` stops a query only on the server that gets it. The server runs `ON CLUSTER` as a distributed DDL query: it needs Keeper, and the method returns when each server of the cluster ran the `KILL QUERY` (at most [`distributed_ddl_task_timeout`](/reference/settings/session-settings/distributed-ddl#distributed_ddl_task_timeout)).
 
 **Examples**
 
@@ -1002,13 +1002,15 @@ try (QueryResponse response = client.query(sql).get()) {
 }
 ```
 
-Call `killQuery` at the same time as `close()`, not before it. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `killQuery` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails. `killQuery` uses a second connection of the pool.
+Call `killQuery` at the same time as `close()`, not before it. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `killQuery` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails. `killQuery` uses a second connection of the pool: when all connections of the pool can be in use, call `killQuery` on a second `Client`.
 
-A `KILL QUERY` stops a query only on the server that gets it. When the connections of the client can go to different servers of a cluster (for example, through a load balancer), give the name of the cluster. The client then sends `KILL QUERY ON CLUSTER`, and the server of the cluster that runs the query stops it:
+A `KILL QUERY` stops a query only on the server that gets it. When the connections of the client can go to different servers of a cluster (for example, through a load balancer, or on ClickHouse Cloud with the cluster `default`), give the name of the cluster. The client then sends `KILL QUERY ON CLUSTER`, and the server of the cluster that runs the query stops it:
 
 ```java
 CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(response.getQueryId(), "my_cluster"));
 ```
+
+`queryRecords` asks the server to run the full query before it sends the first row (`wait_end_of_query`). Thus, for `Records`, `killQuery` cannot make the query shorter: use `LIMIT` or a limit on the server, or read with `Client#query` and a reader.
 
 ### Examples {#examples}
 

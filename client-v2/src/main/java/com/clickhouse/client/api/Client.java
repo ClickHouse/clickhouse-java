@@ -2828,12 +2828,18 @@ public class Client implements AutoCloseable {
     /**
      * <p>Stops a query on the server: sends {@code KILL QUERY ON CLUSTER <clusterName> WHERE query_id = '<queryId>'}.
      * A {@code KILL QUERY} stops a query only on the server that gets it. Set a cluster name when the requests of
-     * the client can go to different servers of a cluster, for example through a load balancer.</p>
+     * the client can go to different servers of a cluster, for example through a load balancer or on ClickHouse
+     * Cloud (cluster {@code default}). With a cluster name, the server runs the {@code KILL QUERY} as a distributed
+     * DDL query: it needs Keeper, and it ends when each server of the cluster ran it (or after
+     * {@code distributed_ddl_task_timeout}).</p>
      *
      * <p>The method sends the {@code KILL QUERY} on a connection of the pool, without the session of the client
      * (see {@link QuerySettings#clearSession()}): in the session of the query, the server rejects it with
-     * {@code SESSION_IS_LOCKED}. The method returns when the server accepted the {@code KILL QUERY}. When the query
-     * does not run (it ended or did not start), the method does nothing: it does not throw the
+     * {@code SESSION_IS_LOCKED}. When all connections of the pool are in use, the method waits for a free
+     * connection. The {@code KILL QUERY} has a random query ID, and it runs in the calling thread, also when
+     * async operations are enabled. The method returns when the {@code KILL QUERY} ended. It does not wait until the
+     * query stops ({@code KILL QUERY} without {@code SYNC}), and it does not tell if a query was found. When the
+     * query does not run (it ended or did not start), the method does nothing: it does not throw the
      * {@code NOTHING_TO_KILL} error of servers with {@code kill_throw_if_noop} enabled (the default since
      * ClickHouse 26.11).</p>
      *
@@ -2853,30 +2859,27 @@ public class Client implements AutoCloseable {
         String sql = "KILL QUERY"
                 + (clusterName == null ? "" : " ON CLUSTER " + SQLUtils.enquoteIdentifier(clusterName))
                 + " WHERE query_id = " + SQLUtils.enquoteLiteral(queryId);
-        int operationTimeout = getOperationTimeout();
-        try {
-            CompletableFuture<QueryResponse> future = query(sql, new QuerySettings().clearSession());
-            try (QueryResponse response = operationTimeout == 0
-                    ? future.get() : future.get(operationTimeout, TimeUnit.MILLISECONDS)) {
-                // nothing to read: the server stops the query
-            }
-        } catch (TimeoutException e) {
-            throw new ClientException("Operation has likely timed out after " + operationTimeout + " milliseconds.", e);
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            Throwable cause = e instanceof ExecutionException ? e.getCause() : e;
-            if (cause instanceof ServerException
-                    && ((ServerException) cause).getCode() == ServerException.NOTHING_TO_KILL) {
+        // Not on the operation executor: the caller can be a task of that executor, and the KILL QUERY would wait
+        // for it. Not with the query ID generator: it can give the ID of the query to stop. With wait_end_of_query,
+        // an error of a distributed (ON CLUSTER) KILL QUERY comes in the HTTP status, not after the first data.
+        QuerySettings settings = new QuerySettings()
+                .clearSession()
+                .setQueryId(UUID.randomUUID().toString())
+                .waitEndOfQuery(true)
+                .setOption(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), false);
+        try (QueryResponse response = query(sql, settings).get()) {
+            // nothing to read: the server stops the query
+        } catch (ServerException e) {
+            if (e.getCode() == ServerException.NOTHING_TO_KILL) {
                 // The query is not running (it ended or did not start): there is nothing to stop.
                 LOG.debug("Query was not killed because it is not running");
                 return;
             }
-            if (cause instanceof ClickHouseException) {
-                throw (ClickHouseException) cause;
-            }
-            throw new ClientException("Failed to kill query", cause);
+            throw e;
+        } catch (ClickHouseException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ClientException("Failed to kill query", e);
         }
     }
 

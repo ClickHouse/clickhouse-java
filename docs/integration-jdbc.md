@@ -698,7 +698,7 @@ public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold
 
 ### Closing a result set before the end
 
-If the application closes a `ResultSet` before it reads all rows, the driver reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `Statement#close()`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, use `Statement#setMaxRows` with `jdbc_use_max_result_rows=true` or `Statement#setQueryTimeout`, or call `Statement#cancel()` from another thread while `close()` runs. See [Closing a `ResultSet` Before the End](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#closing-a-resultset-before-the-end) in the official documentation.
+If the application closes a `ResultSet` before it reads all rows, the driver reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `Statement#close()`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, use `Statement#setMaxRows` with `jdbc_use_max_result_rows=true` or `Statement#setQueryTimeout` (with `async=false`, the default), or call `Statement#cancel()` from another thread while `ResultSet#close()` runs. After `Statement#close()` starts, `cancel()` does nothing. See [Closing a `ResultSet` Before the End](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#closing-a-resultset-before-the-end) in the official documentation.
 
 ### Read Specific Features 
 

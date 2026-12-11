@@ -55,6 +55,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -757,19 +758,31 @@ public class ClientTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"}, dataProvider = "killQueryWhileResponseClosesDP")
-    public void testKillQueryWhileResponseCloses(boolean async, boolean withSession) throws Exception {
-        if (withSession && (isCloud() || isCluster())) {
+    public void testKillQueryWhileResponseCloses(boolean async, boolean withSession, boolean fixedQueryId) throws Exception {
+        if (isCloud()) {
+            throw new SkipException("A load balancer can send the KILL QUERY to another replica");
+        }
+        if (withSession && isCluster()) {
             throw new SkipException("A session is bound to one server");
         }
+        final String queryId = "kill'query\\" + UUID.randomUUID();
         Client.Builder builder = newClient().useAsyncRequests(async);
         if (withSession) {
             builder.setSessionId(generateSessionId("kill_query_"));
         }
+        if (fixedQueryId) {
+            builder.setQueryIdGenerator(() -> queryId);
+        }
         try (Client client = builder.build()) {
-            final String queryId = UUID.randomUUID().toString();
+            // The time limit only ends the test sooner when the query is not stopped.
+            QuerySettings settings = new QuerySettings().setMaxExecutionTime(60);
+            if (!fixedQueryId) {
+                settings.setQueryId(queryId);
+            }
             long closeMillis;
-            try (QueryResponse response = client.query("SELECT number FROM numbers(10000000000)",
-                    new QuerySettings().setQueryId(queryId)).get(30, TimeUnit.SECONDS)) {
+            try (QueryResponse response = client.query("SELECT number FROM numbers(10000000000)", settings)
+                    .get(30, TimeUnit.SECONDS)) {
+                Assert.assertEquals(response.getQueryId(), queryId);
                 ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
                 for (int i = 0; i < 10; i++) {
                     Assert.assertNotNull(reader.next());
@@ -789,10 +802,39 @@ public class ClientTests extends BaseIntegrationTest {
     @DataProvider(name = "killQueryWhileResponseClosesDP")
     private static Object[][] killQueryWhileResponseClosesDP() {
         return new Object[][]{
-                {false, false},
-                {true, false},
-                {false, true},
+                {false, false, false},
+                {true, false, false},
+                {false, true, false},
+                {false, false, true},
         };
+    }
+
+    @Test(groups = {"integration"})
+    public void testKillQueryFromOperationExecutor() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (Client client = newClient().useAsyncRequests(true).setSharedOperationExecutor(executor).build()) {
+            // The only thread of the executor waits until the callback is attached, so the callback runs on it.
+            CountDownLatch attached = new CountDownLatch(1);
+            executor.submit(() -> {
+                attached.await();
+                return null;
+            });
+            CompletableFuture<Void> done = client.query("SELECT 1").thenAccept(response -> {
+                try {
+                    client.killQuery(response.getQueryId());
+                } finally {
+                    try {
+                        response.close();
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                }
+            });
+            attached.countDown();
+            done.get(30, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test(groups = {"integration"}, dataProvider = "killQueryWhenQueryIsNotRunningDP")
