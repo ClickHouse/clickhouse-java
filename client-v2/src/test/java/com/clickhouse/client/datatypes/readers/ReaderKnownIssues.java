@@ -101,9 +101,6 @@ final class ReaderKnownIssues {
                     .types(FLOATS + "|" + FRACTION_DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|Map\\(.*")),
             inVariant(KnownIssue.of(WRONG_VALUE, "getBigInteger of a Variant converts large values through long")
                     .accessors(BIG_INTEGER).types(FLOATS + "|Decimal\\(38, 0\\)")),
-            inVariant(KnownIssue.of(WRONG_VALUE, "negative Time64 values with a fraction in a Variant add the "
-                    + "fraction to the negative seconds").accessors(DURATION, TEMPORAL_AMOUNT, INSTANT, LOCAL_DATE_TIME)
-                    .types("Time64\\(\\d\\)")),
             inVariant(KnownIssue.of(WRONG_VALUE, "IPv4-mapped IPv6 values in a Variant are read as 4 byte IPv4 "
                     + "addresses").accessors(BYTE_ARRAY).types("IPv6").readersOnly()),
 
