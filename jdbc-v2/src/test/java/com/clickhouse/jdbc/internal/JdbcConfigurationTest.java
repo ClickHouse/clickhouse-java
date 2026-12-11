@@ -273,9 +273,9 @@ public class JdbcConfigurationTest {
 
         List<String> expectedParserChoices = Arrays.asList(expected.get(DriverProperties.SQL_PARSER.getKey()));
         List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
-        assertThrows(UnsupportedOperationException.class, () -> parserChoices.add("changed"));
-        assertThrows(UnsupportedOperationException.class, () -> parserChoices.remove(0));
         try {
+            assertThrows(UnsupportedOperationException.class, () -> parserChoices.add("changed"));
+            assertThrows(UnsupportedOperationException.class, () -> parserChoices.remove(0));
             parserChoices.set(0, "changed");
             parserChoices.sort(Comparator.reverseOrder());
             assertEquals(DriverProperties.SQL_PARSER.getChoices(), expectedParserChoices);
@@ -283,11 +283,31 @@ public class JdbcConfigurationTest {
                 .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
             assertEquals(Arrays.asList(parser.choices), expectedParserChoices);
         } finally {
-            for (int i = 0; i < expectedParserChoices.size(); i++) {
-                parserChoices.set(i, expectedParserChoices.get(i));
+            restoreList(parserChoices, expectedParserChoices);
+        }
+
+        List<String> noChoices = DriverProperties.SCHEMA_TERM.getChoices();
+        assertTrue(noChoices.isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> noChoices.set(0, "changed"));
+    }
+
+    /**
+     * Puts the values back into a list that a test changed, so that a failed test does not change the list for the
+     * next tests. A list that cannot be changed is left as it is.
+     */
+    private static void restoreList(List<String> list, List<String> values) {
+        try {
+            list.clear();
+            list.addAll(values);
+        } catch (UnsupportedOperationException e) {
+            try {
+                for (int i = 0; i < values.size(); i++) {
+                    list.set(i, values.get(i));
+                }
+            } catch (UnsupportedOperationException ignored) {
+                // an unmodifiable list: the test changed nothing
             }
         }
-        assertEquals(DriverProperties.SCHEMA_TERM.getChoices(), List.of());
     }
 
     @DataProvider(name = "sslModeValues")
