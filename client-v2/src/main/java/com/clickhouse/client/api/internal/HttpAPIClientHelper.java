@@ -481,7 +481,7 @@ public class HttpAPIClientHelper {
                     }
                 }
                 break;
-            } catch (ClickHouseException e) {
+            } catch (Exception e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
                     int bytesRead = stream.getHeaderBytesRead();
@@ -498,8 +498,6 @@ public class HttpAPIClientHelper {
                     offset = headerLength;
                     continue;
                 }
-                throw e;
-            } catch (Exception e) {
                 LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
                 if (msg == null && offset > 0) {
                     msg = errorBodyText(buffer, offset);
@@ -531,7 +529,7 @@ public class HttpAPIClientHelper {
             int rBytes = -1;
             try {
                 rBytes = body.read(buffer);
-            } catch (ClickHouseException e) {
+            } catch (IOException e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
                     if (stream.getHeaderBytesRead() < CompressedBlockInputStream.HEADER_LENGTH) {
@@ -541,6 +539,8 @@ public class HttpAPIClientHelper {
                     byte[] headerBuffer = stream.getHeaderBuffer();
                     System.arraycopy(headerBuffer, 0, buffer, 0, headerBuffer.length);
                     rBytes = headerBuffer.length;
+                } else {
+                    throw e;
                 }
             }
             if (rBytes == -1) {
@@ -713,13 +713,10 @@ public class HttpAPIClientHelper {
 
         private final ClassicHttpResponse delegate;
 
-        private final String queryId;
-
         private boolean dataStreamCreated;
 
-        TransportResponseImpl(ClassicHttpResponse delegate, String queryId) {
+        TransportResponseImpl(ClassicHttpResponse delegate) {
             this.delegate = delegate;
-            this.queryId = queryId;
         }
 
         @Override
@@ -736,7 +733,8 @@ public class HttpAPIClientHelper {
 
         @Override
         public String getQueryId() {
-            return queryId;
+            return HttpAPIClientHelper.getHeaderVal(delegate
+                    .getFirstHeader(ClickHouseHttpProto.HEADER_QUERY_ID), null);
         }
 
         @Override
@@ -787,74 +785,6 @@ public class HttpAPIClientHelper {
         ResponseBodyInputStream(InputStream in, String queryId) {
             super(in);
             this.queryId = queryId;
-        }
-
-        @Override
-        public int read() throws IOException {
-            try {
-                return super.read();
-            } catch (DataTransferException e) {
-                throw withQueryId(e);
-            } catch (IOException e) {
-                throw transferFailure(e);
-            }
-        }
-
-        @Override
-        public int read(byte[] b) throws IOException {
-            try {
-                return super.read(b);
-            } catch (DataTransferException e) {
-                throw withQueryId(e);
-            } catch (IOException e) {
-                throw transferFailure(e);
-            }
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            try {
-                return super.read(b, off, len);
-            } catch (DataTransferException e) {
-                throw withQueryId(e);
-            } catch (IOException e) {
-                throw transferFailure(e);
-            }
-        }
-
-        @Override
-        public long skip(long n) throws IOException {
-            try {
-                return super.skip(n);
-            } catch (DataTransferException e) {
-                throw withQueryId(e);
-            } catch (IOException e) {
-                throw transferFailure(e);
-            }
-        }
-
-        @Override
-        public int available() throws IOException {
-            try {
-                return super.available();
-            } catch (DataTransferException e) {
-                throw withQueryId(e);
-            } catch (IOException e) {
-                throw transferFailure(e);
-            }
-        }
-
-        private DataTransferException transferFailure(IOException cause) {
-            DataTransferException failure = new DataTransferException("Failed to read response body", cause);
-            failure.setQueryId(queryId);
-            return failure;
-        }
-
-        private DataTransferException withQueryId(DataTransferException failure) {
-            if (failure.getQueryId() == null || failure.getQueryId().isEmpty()) {
-                failure.setQueryId(queryId);
-            }
-            return failure;
         }
 
         @Override
@@ -957,7 +887,7 @@ public class HttpAPIClientHelper {
             switch (statusCode) {
                 case HttpStatus.SC_OK:
                     closeResponse = false;
-                    return new TransportResponseImpl(httpResponse, getQueryId(httpResponse, req));
+                    return new TransportResponseImpl(httpResponse);
                 case HttpStatus.SC_PROXY_AUTHENTICATION_REQUIRED:
                     throw new ClientMisconfigurationException("Proxy authentication required. Please check your proxy settings.");
                 case HttpStatus.SC_BAD_GATEWAY:

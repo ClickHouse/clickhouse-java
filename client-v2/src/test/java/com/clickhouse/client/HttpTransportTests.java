@@ -322,13 +322,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
             try (QueryResponse readResponse = client.query(query).get(10, TimeUnit.SECONDS);
                  ClickHouseBinaryFormatReader readReader = client.newBinaryFormatReader(readResponse)) {
-                Throwable readFailure = Assert.expectThrows(ClickHouseException.class, () -> {
+                Assert.expectThrows(ClientException.class, () -> {
                     while (readReader.next() != null) {
                         // read to the end
                     }
                 });
-                Assert.assertTrue(readFailure instanceof DataTransferException || readFailure instanceof ClientException,
-                        "Expected the failed query to be reported while reading, but was: " + describeCauseChain(readFailure));
             }
 
             // A command does not read the response body, so closing it still reports the failure.
@@ -2976,7 +2974,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"}, dataProvider = "serverCompressionModes")
-    public void testMidStreamReadTimeoutThrowsDataTransferException(boolean compressResponse) throws Exception {
+    public void testMidStreamReadTimeoutExceptions(boolean compressResponse) throws Exception {
         String sql = "SELECT number, randomString(2097152) AS pad, if(number = 0, 0, sleepEachRow(1)) AS s "
                 + "FROM system.numbers LIMIT 2";
         try (Client client = newClient()
@@ -2995,7 +2993,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     .serverSetting("http_response_buffer_size", "1")
                     .serverSetting("short_circuit_function_evaluation", "force_enable");
 
-            DataTransferException ex = Assert.expectThrows(DataTransferException.class, () -> {
+            Assert.expectThrows(SocketTimeoutException.class, () -> {
                 try (QueryResponse response = client.query(sql, rawSettings).get(10, TimeUnit.SECONDS)) {
                     InputStream stream = response.getInputStream();
                     byte[] buf = new byte[8192];
@@ -3006,8 +3004,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                 }
             });
-            assertEquals(ex.getQueryId(), rawQueryId);
-            assertTrue(hasSocketTimeoutCause(ex), "Expected SocketTimeoutException cause, got: " + ex);
 
             String readerQueryId = UUID.randomUUID().toString();
             QuerySettings readerSettings = new QuerySettings()
@@ -3018,7 +3014,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     .serverSetting("http_response_buffer_size", "1")
                     .serverSetting("short_circuit_function_evaluation", "force_enable");
 
-            DataTransferException readerEx = Assert.expectThrows(DataTransferException.class, () -> {
+            ClientException readerEx = Assert.expectThrows(ClientException.class, () -> {
                 try (QueryResponse response = client.query(sql, readerSettings).get(10, TimeUnit.SECONDS)) {
                     ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
                     assertNotNull(reader.next(), "Expected first row before stall");
@@ -3027,7 +3023,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                 }
             });
-            assertEquals(readerEx.getQueryId(), readerQueryId);
             assertTrue(hasSocketTimeoutCause(readerEx), "Expected SocketTimeoutException cause, got: " + readerEx);
 
             String queryAllId = UUID.randomUUID().toString();
@@ -3036,9 +3031,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     .serverSetting("max_block_size", "1")
                     .serverSetting("max_threads", "1")
                     .serverSetting("short_circuit_function_evaluation", "force_enable");
-            DataTransferException queryAllEx = Assert.expectThrows(
-                    DataTransferException.class, () -> client.queryAll(sql, queryAllSettings));
-            assertEquals(queryAllEx.getQueryId(), queryAllId);
+            ClientException queryAllEx = Assert.expectThrows(
+                    ClientException.class, () -> client.queryAll(sql, queryAllSettings));
+            assertTrue(queryAllEx.getCause() instanceof DataTransferException,
+                    "Expected DataTransferException cause, got: " + queryAllEx.getCause());
+            assertEquals(((DataTransferException) queryAllEx.getCause()).getQueryId(), queryAllId);
             assertTrue(hasSocketTimeoutCause(queryAllEx), "Expected SocketTimeoutException cause, got: " + queryAllEx);
         }
     }
@@ -3060,8 +3057,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     Assert.fail("Expected reader initialization to fail, got " + records);
                 }
             });
-            assertTrue(failure.getCause() instanceof DataTransferException,
-                    "Expected DataTransferException cause, got: " + failure.getCause());
+            assertTrue(failure.getCause() instanceof ClientException,
+                    "Expected ClientException cause, got: " + failure.getCause());
+            assertTrue(hasCause(failure, java.io.StreamCorruptedException.class),
+                    "Expected StreamCorruptedException in cause chain, got: " + describeCauseChain(failure));
 
             List<GenericRecord> followUp = client.queryAll("SELECT 42 AS answer");
             assertEquals(followUp.size(), 1);
@@ -3070,9 +3069,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     private static boolean hasSocketTimeoutCause(Throwable throwable) {
+        return hasCause(throwable, SocketTimeoutException.class);
+    }
+
+    private static boolean hasCause(Throwable throwable, Class<? extends Throwable> expectedType) {
         Throwable current = throwable;
         while (current != null) {
-            if (current instanceof SocketTimeoutException) {
+            if (expectedType.isInstance(current)) {
                 return true;
             }
             current = current.getCause();

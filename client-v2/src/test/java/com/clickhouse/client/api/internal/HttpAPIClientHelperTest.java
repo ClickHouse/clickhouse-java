@@ -98,11 +98,12 @@ public class HttpAPIClientHelperTest {
     }
 
     @Test
-    public void testResponseReadFailureIsDataTransferExceptionWithQueryId() throws Exception {
+    public void testResponseStreamPreservesUnderlyingIOException() throws Exception {
+        IOException socketClosed = new IOException("socket closed");
         InputStream failing = new InputStream() {
             @Override
             public int read() throws IOException {
-                throw new IOException("socket closed");
+                throw socketClosed;
             }
         };
         ClassicHttpResponse response = mock(ClassicHttpResponse.class);
@@ -118,36 +119,10 @@ public class HttpAPIClientHelperTest {
 
         try (TransportResponse transportResponse = helper.executeRequest(request);
              InputStream input = transportResponse.createDataInputStream()) {
-            DataTransferException failure = Assert.expectThrows(DataTransferException.class, input::read);
-            assertEquals(failure.getQueryId(), "query-123");
-            assertTrue(failure.getCause() instanceof IOException);
-        }
-    }
-
-    @Test
-    public void testResponseSkipFailureIsNormalized() throws Exception {
-        InputStream failing = new InputStream() {
-            @Override
-            public int read() throws IOException {
-                throw new IOException("socket closed");
-            }
-        };
-        ClassicHttpResponse response = mock(ClassicHttpResponse.class);
-        when(response.getCode()).thenReturn(200);
-        when(response.getEntity()).thenReturn(new InputStreamEntity(failing, ContentType.APPLICATION_OCTET_STREAM));
-        HttpAPIClientHelper helper = newHelper();
-        injectMockHttpClient(helper, response);
-        Map<String, Object> requestConfig = new HashMap<>();
-        requestConfig.put(ClientConfigProperties.COMPRESS_SERVER_RESPONSE.getKey(), false);
-        requestConfig.put(ClientConfigProperties.QUERY_ID.getKey(), "query-skip");
-        TransportRequest request = helper.createRequest(
-                new HttpEndpoint("localhost", 8123, false, "/"), requestConfig, "SELECT 1");
-
-        try (TransportResponse transportResponse = helper.executeRequest(request);
-             InputStream input = transportResponse.createDataInputStream()) {
-            DataTransferException failure = Assert.expectThrows(DataTransferException.class, () -> input.skip(1));
-            assertEquals(failure.getQueryId(), "query-skip");
-            assertTrue(failure.getCause() instanceof IOException);
+            IOException readFailure = Assert.expectThrows(IOException.class, input::read);
+            assertSame(readFailure, socketClosed);
+            IOException skipFailure = Assert.expectThrows(IOException.class, () -> input.skip(1));
+            assertSame(skipFailure, socketClosed);
         }
     }
 
@@ -1303,13 +1278,13 @@ public class HttpAPIClientHelperTest {
         }
 
         @Override
-        public int read() {
-            throw new DataTransferException("Invalid LZ4 magic byte");
+        public int read() throws IOException {
+            throw new java.io.StreamCorruptedException("Invalid LZ4 magic byte");
         }
 
         @Override
-        public int read(byte[] b, int off, int len) {
-            throw new DataTransferException("Invalid LZ4 magic byte");
+        public int read(byte[] b, int off, int len) throws IOException {
+            throw new java.io.StreamCorruptedException("Invalid LZ4 magic byte");
         }
 
         @Override

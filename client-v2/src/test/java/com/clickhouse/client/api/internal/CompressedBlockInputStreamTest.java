@@ -5,13 +5,24 @@ import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StreamCorruptedException;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
 import java.util.Random;
 
-import com.clickhouse.client.api.DataTransferException;
+import com.clickhouse.client.api.ClientException;
+import com.clickhouse.client.api.data_formats.RowBinaryFormatReader;
+import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
+import com.clickhouse.client.api.metadata.TableSchema;
+import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseByteUtils;
 import com.clickhouse.data.ClickHouseCityHash;
+import com.clickhouse.data.ClickHouseColumn;
 import com.github.luben.zstd.Zstd;
 import net.jpountz.lz4.LZ4Factory;
 import org.testng.Assert;
@@ -30,28 +41,30 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 8192);
 
-        DataTransferException exception = Assert.expectThrows(DataTransferException.class,
+        IOException exception = Assert.expectThrows(IOException.class,
                 () -> input.read(new byte[1], 0, 1));
 
+        Assert.assertFalse(exception instanceof EOFException);
         Assert.assertEquals(exception.getMessage(), "Incomplete read: 10 of 25");
     }
 
     @Test
-    public void eofExceptionBeforeAnyByteIsATransferFailure() {
+    public void eofExceptionBeforeAnyByteIsWrappedInIOException() {
         EOFException eof = new EOFException("end");
         CompressedBlockInputStream input = new CompressedBlockInputStream(
                 streamThatThrows(eof, new byte[0]),
                 LZ4_FACTORY.fastDecompressor(),
                 64);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        IOException ex = Assert.expectThrows(IOException.class,
                 () -> input.read(new byte[1], 0, 1));
+        Assert.assertFalse(ex instanceof EOFException);
         Assert.assertEquals(ex.getMessage(), "Incomplete read: 0 of 25");
         Assert.assertSame(ex.getCause(), eof);
     }
 
     @Test
-    public void eofExceptionAfterABlockIsATransferFailure() throws IOException {
+    public void eofExceptionAfterABlockIsWrappedInIOException() throws IOException {
         byte[] payload = "abc".getBytes(StandardCharsets.UTF_8);
         byte[] block = createBlock(CompressedBlockInputStream.MAGIC_NONE, payload);
         EOFException eof = new EOFException("end");
@@ -63,8 +76,9 @@ public class CompressedBlockInputStreamTest {
         byte[] read = new byte[payload.length];
         Assert.assertEquals(input.read(read), payload.length);
         Assert.assertEquals(read, payload);
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        IOException ex = Assert.expectThrows(IOException.class,
                 () -> input.read(new byte[1], 0, 1));
+        Assert.assertFalse(ex instanceof EOFException);
         Assert.assertEquals(ex.getMessage(), "Incomplete read: 0 of 25");
         Assert.assertSame(ex.getCause(), eof);
     }
@@ -78,14 +92,15 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 64);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        IOException ex = Assert.expectThrows(IOException.class,
                 () -> input.read(new byte[1], 0, 1));
+        Assert.assertFalse(ex instanceof EOFException);
         Assert.assertEquals(ex.getMessage(), "Incomplete read: 10 of 25");
         Assert.assertSame(ex.getCause(), eof);
     }
 
     @Test
-    public void eofExceptionAtBlockPayloadIsATransferFailure() {
+    public void eofExceptionAtBlockPayloadIsWrappedInIOException() {
         byte[] block = createBlock(CompressedBlockInputStream.MAGIC_NONE, generateData(32));
         byte[] header = Arrays.copyOf(block, CompressedBlockInputStream.HEADER_LENGTH);
         CompressedBlockInputStream input = new CompressedBlockInputStream(
@@ -93,32 +108,33 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 64);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        IOException ex = Assert.expectThrows(IOException.class,
                 () -> input.read(new byte[1], 0, 1));
+        Assert.assertFalse(ex instanceof EOFException);
         Assert.assertEquals(ex.getMessage(), "Incomplete read: 0 of 32");
         Assert.assertTrue(ex.getCause() instanceof EOFException);
     }
 
     @Test
-    public void wrapsSourceReadFailure() {
+    public void propagatesNonEofSourceIOExceptionUnchanged() {
+        SocketTimeoutException timeout = new SocketTimeoutException("read timed out");
         InputStream failing = new InputStream() {
             @Override
             public int read() throws IOException {
-                throw new IOException("socket closed");
+                throw timeout;
             }
 
             @Override
             public int read(byte[] b, int off, int len) throws IOException {
-                throw new IOException("socket closed");
+                throw timeout;
             }
         };
         CompressedBlockInputStream input = new CompressedBlockInputStream(
                 failing, LZ4_FACTORY.fastDecompressor(), 64);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        SocketTimeoutException ex = Assert.expectThrows(SocketTimeoutException.class,
                 () -> input.read(new byte[1], 0, 1));
-        Assert.assertEquals(ex.getMessage(), "Incomplete read: 0 of 25");
-        Assert.assertEquals(ex.getCause().getMessage(), "socket closed");
+        Assert.assertSame(ex, timeout);
     }
 
     @DataProvider(name = "compressionAlgorithms")
@@ -245,7 +261,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("Invalid LZ4 magic byte"));
     }
@@ -261,7 +277,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("checksum mismatch"));
     }
@@ -277,7 +293,8 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class, () -> input.read(new byte[1], 0, 1));
+        IOException ex = Assert.expectThrows(IOException.class, () -> input.read(new byte[1], 0, 1));
+        Assert.assertFalse(ex instanceof EOFException);
         Assert.assertEquals(ex.getMessage(), "Unexpected end of stream");
     }
 
@@ -292,8 +309,36 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class, () -> input.read(new byte[1], 0, 1));
+        IOException ex = Assert.expectThrows(IOException.class, () -> input.read(new byte[1], 0, 1));
+        Assert.assertFalse(ex instanceof EOFException);
         Assert.assertTrue(ex.getMessage().startsWith("Incomplete read:"));
+    }
+
+    @Test(dataProvider = "compressionAlgorithms")
+    public void testTruncatedSecondBlockFailsBinaryReaderInsteadOfSilentEndOfStream(byte magic) throws Exception {
+        byte[] block1Payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(42).putInt(99).array();
+        byte[] row3 = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(123).array();
+        byte[] block1 = createBlock(magic, block1Payload);
+        byte[] block2HeaderOnly = Arrays.copyOf(createBlock(magic, row3), CompressedBlockInputStream.HEADER_LENGTH);
+
+        ByteArrayOutputStream combined = new ByteArrayOutputStream();
+        combined.write(block1);
+        combined.write(block2HeaderOnly);
+
+        TableSchema schema = new TableSchema(Collections.singletonList(ClickHouseColumn.of("id", "Int32")));
+        try (CompressedBlockInputStream compressed = new CompressedBlockInputStream(
+                new ByteArrayInputStream(combined.toByteArray()), LZ4_FACTORY.fastDecompressor(), 64);
+             RowBinaryFormatReader reader = new RowBinaryFormatReader(
+                     compressed, new QuerySettings().setUseTimeZone("UTC"), schema,
+                     new BinaryStreamReader.DefaultByteBufferAllocator())) {
+            Map<String, Object> first = reader.next();
+            Assert.assertNotNull(first);
+            Assert.assertEquals(first.get("id"), Integer.valueOf(42));
+
+            ClientException failure = Assert.expectThrows(ClientException.class, reader::next);
+            Assert.assertTrue(failure.getCause() instanceof IOException);
+            Assert.assertFalse(failure.getCause() instanceof EOFException);
+        }
     }
 
     @Test
@@ -355,7 +400,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains(expectedMessagePart), "Unexpected message: " + ex.getMessage());
     }
@@ -386,7 +431,7 @@ public class CompressedBlockInputStreamTest {
         CompressedBlockInputStream.setInt32(overUncompressedHeader, 21, maxBlockSize + 1);
         CompressedBlockInputStream overUncompressed = new CompressedBlockInputStream(
                 new ByteArrayInputStream(overUncompressedHeader), LZ4_FACTORY.fastDecompressor(), 64, maxBlockSize);
-        DataTransferException ex1 = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex1 = Assert.expectThrows(StreamCorruptedException.class,
                 () -> overUncompressed.read(new byte[1], 0, 1));
         Assert.assertTrue(ex1.getMessage().contains("exceeds configured limit"), ex1.getMessage());
 
@@ -397,7 +442,7 @@ public class CompressedBlockInputStreamTest {
         CompressedBlockInputStream.setInt32(overCompressedHeader, 21, maxBlockSize);
         CompressedBlockInputStream overCompressed = new CompressedBlockInputStream(
                 new ByteArrayInputStream(overCompressedHeader), LZ4_FACTORY.fastDecompressor(), 64, maxBlockSize);
-        DataTransferException ex2 = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex2 = Assert.expectThrows(StreamCorruptedException.class,
                 () -> overCompressed.read(new byte[1], 0, 1));
         Assert.assertTrue(ex2.getMessage().contains("exceeds limit"), ex2.getMessage());
     }
@@ -412,13 +457,13 @@ public class CompressedBlockInputStreamTest {
     }
 
     @Test(dataProvider = "corruptedCodecPayloads")
-    public void testCorruptedCodecPayloadThrowsDataTransferException(
+    public void testCorruptedCodecPayloadThrowsStreamCorruptedException(
             byte magic, byte[] badPayload, int uncompressedSize, String expectedMessage) {
         byte[] block = createBlockWithCustomUncompressedSize(magic, badPayload, uncompressedSize);
         CompressedBlockInputStream input = new CompressedBlockInputStream(
                 new ByteArrayInputStream(block), LZ4_FACTORY.fastDecompressor(), 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains(expectedMessage), ex.getMessage());
     }
@@ -434,7 +479,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("uncompressed block size mismatch"),
                 "Unexpected message: " + ex.getMessage());
@@ -452,7 +497,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("ZSTD decompressed size mismatch"),
                 "Unexpected message: " + ex.getMessage());
@@ -471,7 +516,7 @@ public class CompressedBlockInputStreamTest {
                 LZ4_FACTORY.fastDecompressor(),
                 1024);
 
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class,
+        StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class,
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("LZ4 compressed size mismatch"),
                 "Unexpected message: " + ex.getMessage());

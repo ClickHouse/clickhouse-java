@@ -1001,8 +1001,8 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 |---------|-------------|----------|
 | Bad SQL, unknown column, placeholder type mismatch, missing table | `ServerException` (e.g. code `60` table-not-found) | **Not retryable** — a retry produces the same error. Inspect `getCode()` and fix the query. |
 | Server aborted an excessively heavy query | `ServerException` code `159` (`TIMEOUT_EXCEEDED`) | The query exceeded `max_execution_time`. Raise the limit or optimize the query; do not retry unconditionally. The client does not retry it by default; add the `ServerTimeoutExceeded` fault cause to `client_retry_on_failures` to retry it. |
-| Transport connect/read timeout | `DataTransferException` / timeout | Often transient. A read is idempotent, so re-running the whole query is safe. |
-| Connection dropped **mid-stream** (after you began iterating) | `DataTransferException` while reading | You cannot resume from the middle — some rows were already consumed. Close the `QueryResponse` and re-run the entire query. Make consumers tolerant of re-reading from the start. |
+| Transport connect/read timeout before response headers | `ConnectionInitiationException` / `DataTransferException` | Often transient. A read is idempotent, so re-running the whole query is safe. |
+| Connection dropped or timed out **mid-stream** (after you began iterating) | `ClientException` (or `IOException` on `QueryResponse#getInputStream()`) | You cannot resume from the middle — some rows were already consumed. Close the `QueryResponse` and re-run the entire query. Make consumers tolerant of re-reading from the start. |
 
 See [integration-testing.md — Fetching Data](integration-testing.md#fetching-data) for read-path test scenarios to cover (data types, formats, failure handling).
 
@@ -1522,10 +1522,11 @@ This is the shared exception reference used by the read ([Step 6](#step-6--read-
 | Exception | Meaning | Typical cause |
 |-----------|---------|---------------|
 | [`ServerException`](../client-v2/src/main/java/com/clickhouse/client/api/ServerException.java) | ClickHouse rejected the request | Bad SQL, type mismatch, missing table; inspect `getCode()` for the CH error code, `isRetryable()`, and `getQueryId()` |
-| [`ClientException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientException.java) | Client-side failure | Serialization, reader/writer, or usage error |
+| [`ClientException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientException.java) | Client-side or response-reading failure | Serialization, format reader/writer, mid-stream response read failure, or usage error |
 | [`ClientMisconfigurationException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientMisconfigurationException.java) | Invalid configuration | Mixed auth mechanisms; runtime mechanism switch |
-| [`ConnectionInitiationException`](../client-v2/src/main/java/com/clickhouse/client/api/ConnectionInitiationException.java) | Could not establish a connection | Wrong endpoint, TLS handshake, proxy failure |
-| [`DataTransferException`](../client-v2/src/main/java/com/clickhouse/client/api/DataTransferException.java) | Failure while streaming the request/response body | Dropped connection mid-transfer |
+| [`ConnectionInitiationException`](../client-v2/src/main/java/com/clickhouse/client/api/ConnectionInitiationException.java) | Could not establish a connection | Wrong endpoint, connect/pool timeout, stale connection |
+| [`DataTransferException`](../client-v2/src/main/java/com/clickhouse/client/api/DataTransferException.java) | I/O failure while sending the request or awaiting response headers | Socket timeout or broken pipe during request execution |
+| [`TransportException`](../client-v2/src/main/java/com/clickhouse/client/api/TransportException.java) | Transport-protocol failure | TLS/SSL handshake or framing failure (`SSLException`) |
 
 ```java
 import com.clickhouse.client.api.Client;

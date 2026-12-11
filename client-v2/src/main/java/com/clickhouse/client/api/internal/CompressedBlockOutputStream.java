@@ -1,6 +1,5 @@
 package com.clickhouse.client.api.internal;
 
-import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.data.ClickHouseCityHash;
 import com.github.luben.zstd.Zstd;
 import net.jpountz.lz4.LZ4Compressor;
@@ -10,6 +9,12 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
+/**
+ * {@link OutputStream} that encodes ClickHouse native compressed blocks (LZ4 and ZSTD).
+ * <p>
+ * As a stream codec, this class throws {@link IOException} (never {@code ClickHouseException}); transport request
+ * execution wraps request-stream {@link IOException}s into {@code DataTransferException}.
+ */
 public abstract class CompressedBlockOutputStream extends OutputStream {
 
     public static final int UNCOMPRESSED_BUFF_SIZE = 64 * 1024; // 64K is most optimal for LZ4 compression
@@ -100,7 +105,7 @@ public abstract class CompressedBlockOutputStream extends OutputStream {
             int maxCompressedLen = compressedBuffer.capacity() - CompressedBlockInputStream.HEADER_LENGTH;
             int compressed = compressData(inBuffer, uncompressedLen, compressedBuffer, compressedBuffer);
             if (compressed <= 0 || compressed > maxCompressedLen) {
-                throw new DataTransferException("Invalid compressed block size: " + compressed);
+                throw new IOException("Invalid compressed block size: " + compressed);
             }
             int compressedSizeWithHeader = compressed + 9;
             CompressedBlockInputStream.setInt32(compressedBuffer.array(), 17, compressedSizeWithHeader); // compressed size with header

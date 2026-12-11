@@ -12,7 +12,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-import com.clickhouse.client.api.DataTransferException;
 import net.jpountz.lz4.LZ4Factory;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -280,7 +279,7 @@ public class CompressedBlockOutputStreamTest {
     }
 
     @Test
-    public void testInvalidCompressedSizeFromCompressorThrowsDataTransferException() throws IOException {
+    public void testInvalidCompressedSizeFromCompressorThrowsIOException() throws IOException {
         CompressedBlockOutputStream bogusStream = new CompressedBlockOutputStream(new ByteArrayOutputStream(), 64, 64) {
             @Override
             protected byte getMagicNumber() {
@@ -294,7 +293,7 @@ public class CompressedBlockOutputStreamTest {
             }
         };
         bogusStream.write(1);
-        DataTransferException ex = Assert.expectThrows(DataTransferException.class, bogusStream::flush);
+        IOException ex = Assert.expectThrows(IOException.class, bogusStream::flush);
         Assert.assertTrue(ex.getMessage().contains("Invalid compressed block size"));
     }
 

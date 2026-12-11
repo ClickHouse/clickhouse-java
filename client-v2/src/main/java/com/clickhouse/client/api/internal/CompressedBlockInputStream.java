@@ -1,6 +1,5 @@
 package com.clickhouse.client.api.internal;
 
-import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.data.ClickHouseByteUtils;
 import com.clickhouse.data.ClickHouseCityHash;
 import com.github.luben.zstd.Zstd;
@@ -9,9 +8,24 @@ import net.jpountz.lz4.LZ4FastDecompressor;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StreamCorruptedException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
+/**
+ * {@link InputStream} that decodes ClickHouse native compressed blocks (LZ4, ZSTD, and uncompressed).
+ * <p>
+ * As a stream codec, this class throws {@link IOException} (never {@code ClickHouseException}):
+ * <ul>
+ *     <li>Clean EOF before the next block header returns {@code -1}.</li>
+ *     <li>Truncated headers or payloads throw {@link IOException} (never {@link EOFException}, so binary format
+ *     readers do not treat a truncated compressed block as clean end-of-result).</li>
+ *     <li>Invalid magic bytes, out-of-range block sizes, checksum mismatches, and codec errors throw
+ *     {@link StreamCorruptedException}.</li>
+ *     <li>Other {@link IOException}s from the underlying stream (such as {@code SocketTimeoutException}) propagate
+ *     unchanged.</li>
+ * </ul>
+ */
 public class CompressedBlockInputStream extends InputStream {
 
     private final LZ4FastDecompressor decompressor;
@@ -111,15 +125,13 @@ public class CompressedBlockInputStream extends InputStream {
             try {
                 count = in.read(b, off + n, len - n);
             } catch (EOFException ex) {
-                throw new DataTransferException("Incomplete read: " + n + " of " + len, ex);
-            } catch (IOException ex) {
-                throw new DataTransferException("Incomplete read: " + n + " of " + len, ex);
+                throw new IOException("Incomplete read: " + n + " of " + len, ex);
             }
             if (count < 0) {
                 if (n == 0) {
                     return false;
                 }
-                throw new DataTransferException("Incomplete read: " + n + " of " + len);
+                throw new IOException("Incomplete read: " + n + " of " + len);
             }
             n += count;
             if (b == headerBuff) {
@@ -157,7 +169,7 @@ public class CompressedBlockInputStream extends InputStream {
             case MAGIC_NONE:
                 break;
             default:
-                throw new DataTransferException("Invalid LZ4 magic byte: '" + magicNumber + "'");
+                throw new StreamCorruptedException("Invalid LZ4 magic byte: '" + magicNumber + "'");
         }
 
         // 4 bytes - size of the compressed data including 9 bytes of the header
@@ -167,18 +179,18 @@ public class CompressedBlockInputStream extends InputStream {
 
         int offset = 9;
         if (compressedSizeWithHeader < offset || compressedSizeWithHeader > MAX_COMPRESSED_BLOCK_SIZE) {
-            throw new DataTransferException("Corrupted stream: invalid compressed block size " + compressedSizeWithHeader);
+            throw new StreamCorruptedException("Corrupted stream: invalid compressed block size " + compressedSizeWithHeader);
         }
         if (uncompressedSize < 0 || uncompressedSize > MAX_UNCOMPRESSED_BLOCK_SIZE) {
-            throw new DataTransferException("Corrupted stream: invalid uncompressed block size " + uncompressedSize);
+            throw new StreamCorruptedException("Corrupted stream: invalid uncompressed block size " + uncompressedSize);
         }
         if (uncompressedSize > maxBlockSize) {
-            throw new DataTransferException("Corrupted stream: uncompressed block size " + uncompressedSize
+            throw new StreamCorruptedException("Corrupted stream: uncompressed block size " + uncompressedSize
                     + " exceeds configured limit " + maxBlockSize);
         }
         int maxCompressedSize = maxCompressedSizeWithHeader(magicNumber, maxBlockSize);
         if (compressedSizeWithHeader > maxCompressedSize) {
-            throw new DataTransferException("Corrupted stream: compressed block size " + compressedSizeWithHeader
+            throw new StreamCorruptedException("Corrupted stream: compressed block size " + compressedSizeWithHeader
                     + " exceeds limit " + maxCompressedSize + " for maxBlockSize " + maxBlockSize);
         }
 
@@ -191,12 +203,12 @@ public class CompressedBlockInputStream extends InputStream {
 
         readFully = readFully(block, offset, remaining);
         if (!readFully) {
-            throw new DataTransferException("Unexpected end of stream");
+            throw new IOException("Unexpected end of stream");
         }
 
         long[] real = ClickHouseCityHash.cityHash128(block, 0, compressedSizeWithHeader);
         if (real[0] != getInt64(headerBuff, 0) || real[1] != ClickHouseByteUtils.getInt64(headerBuff, 8)) {
-            throw new DataTransferException("Corrupted stream: checksum mismatch");
+            throw new StreamCorruptedException("Corrupted stream: checksum mismatch");
         }
 
         if (buffer.capacity() < uncompressedSize) {
@@ -209,10 +221,10 @@ public class CompressedBlockInputStream extends InputStream {
                 try {
                     consumed = decompressor.decompress(block, offset, buffer.array(), 0, uncompressedSize);
                 } catch (RuntimeException e) {
-                    throw new DataTransferException("Corrupted stream: LZ4 decompression failed", e);
+                    throw streamCorrupted("Corrupted stream: LZ4 decompression failed", e);
                 }
                 if (consumed != remaining) {
-                    throw new DataTransferException("Corrupted stream: LZ4 compressed size mismatch (expected "
+                    throw new StreamCorruptedException("Corrupted stream: LZ4 compressed size mismatch (expected "
                             + remaining + ", consumed " + consumed + ")");
                 }
                 break;
@@ -222,21 +234,21 @@ public class CompressedBlockInputStream extends InputStream {
                 try {
                     decompressed = Zstd.decompressByteArray(buffer.array(), 0, uncompressedSize, block, offset, remaining);
                 } catch (RuntimeException e) {
-                    throw new DataTransferException("Corrupted stream: ZSTD decompression failed", e);
+                    throw streamCorrupted("Corrupted stream: ZSTD decompression failed", e);
                 }
                 if (Zstd.isError(decompressed)) {
-                    throw new DataTransferException("Corrupted stream: ZSTD decompression failed ("
+                    throw new StreamCorruptedException("Corrupted stream: ZSTD decompression failed ("
                             + Zstd.getErrorName(decompressed) + ")");
                 }
                 if (decompressed != uncompressedSize) {
-                    throw new DataTransferException("Corrupted stream: ZSTD decompressed size mismatch (expected "
+                    throw new StreamCorruptedException("Corrupted stream: ZSTD decompressed size mismatch (expected "
                             + uncompressedSize + ", got " + decompressed + ")");
                 }
                 break;
             }
             case MAGIC_NONE:
                 if (remaining != uncompressedSize) {
-                    throw new DataTransferException("Corrupted stream: uncompressed block size mismatch (expected "
+                    throw new StreamCorruptedException("Corrupted stream: uncompressed block size mismatch (expected "
                             + uncompressedSize + ", got " + remaining + ")");
                 }
                 // block is not compressed - just put it.
@@ -248,6 +260,12 @@ public class CompressedBlockInputStream extends InputStream {
         buffer.position(0);
         buffer.limit(uncompressedSize);
         return uncompressedSize;
+    }
+
+    private static StreamCorruptedException streamCorrupted(String message, Throwable cause) {
+        StreamCorruptedException ex = new StreamCorruptedException(message);
+        ex.initCause(cause);
+        return ex;
     }
 
     static int maxCompressedSizeWithHeader(byte magicNumber, int maxUncompressedSize) {

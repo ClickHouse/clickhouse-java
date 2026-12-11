@@ -2300,9 +2300,6 @@ public class Client implements AutoCloseable {
         return query(sqlQuery, params, requestSettings).thenApply(response -> {
             try {
                 return new Records(response, newBinaryFormatReader(response));
-            } catch (DataTransferException e) {
-                closeOnFailure(response, e);
-                throw e;
             } catch (Exception e) {
                 ClientException wrapped = new ClientException("Failed to get query response", e);
                 closeOnFailure(response, wrapped);
@@ -2364,12 +2361,7 @@ public class Client implements AutoCloseable {
                 return records;
             }
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof DataTransferException) {
-                throw (DataTransferException) e.getCause();
-            }
             throw new ClientException("Failed to get query response", e.getCause());
-        } catch (DataTransferException e) {
-            throw e;
         } catch (Exception e) {
             throw new ClientException("Failed to get query response", e);
         }
@@ -2445,12 +2437,7 @@ public class Client implements AutoCloseable {
                 return records;
             }
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof DataTransferException) {
-                throw (DataTransferException) e.getCause();
-            }
             throw new ClientException("Failed to get query response", e.getCause());
-        } catch (DataTransferException e) {
-            throw e;
         } catch (Exception e) {
             throw new ClientException("Failed to get query response", e);
         }
@@ -2530,13 +2517,8 @@ public class Client implements AutoCloseable {
         } catch (TimeoutException e) {
             throw new ClientException("Operation has likely timed out after " + getOperationTimeout() + " milliseconds.", e);
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof DataTransferException) {
-                throw (DataTransferException) e.getCause();
-            }
             throw new ClientException("Failed to get table schema", e.getCause());
         } catch (ServerException e) {
-            throw e;
-        } catch (DataTransferException e) {
             throw e;
         } catch (Exception e) {
             throw new ClientException("Failed to get table schema", e);
