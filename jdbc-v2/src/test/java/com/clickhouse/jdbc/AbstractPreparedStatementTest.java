@@ -2214,9 +2214,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS `" + table + "`");
                 stmt.execute("CREATE TABLE IF NOT EXISTS `" + table + "` (`id` Nullable(String), `uuid` UUID) ORDER BY ();");
-                waitForTableOnAllReplicas(table);
             }
             try (PreparedStatementImpl ps = (PreparedStatementImpl) conn.prepareStatement(sql)) {
+                waitForTableOnAllReplicas(table);
                 UUID uuid = UUID.randomUUID();
                 ps.setString(1, "testId01");
                 ps.setObject(2, uuid);
@@ -2254,9 +2254,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS `" + table + "`");
                 stmt.execute("CREATE TABLE IF NOT EXISTS `" + table + "` (`id` Nullable(String), `name` Nullable(String), `age` Int32, `arr` Array(String)) ORDER BY ();");
-                waitForTableOnAllReplicas(table);
             }
             try (PreparedStatementImpl ps = (PreparedStatementImpl) conn.prepareStatement(sql)) {
+                waitForTableOnAllReplicas(table);
                 Assert.assertEquals(ps.getParametersCount(), 4);
                 Collection<String> arr = new ArrayList<>();
                 ps.setString(1, "testId01");

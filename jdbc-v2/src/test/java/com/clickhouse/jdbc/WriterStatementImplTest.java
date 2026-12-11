@@ -1174,7 +1174,6 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (field1 Int32) ORDER BY ()");
-                waitForTableOnAllReplicas(table);
             }
 
             final int[] closeAttempts = {0};
@@ -1270,10 +1269,10 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (id Int32) ORDER BY ()");
-                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
+                waitForTableOnAllReplicas(table);
                 Assert.assertTrue(ps instanceof WriterStatementImpl,
                         "INSERT into a plain table must keep using the RowBinary writer: " + sqlTemplate);
                 ps.setInt(1, 42);
