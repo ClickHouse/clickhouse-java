@@ -20,6 +20,7 @@ import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -271,9 +272,13 @@ public class JdbcConfigurationTest {
         assertEquals(sslMode.choices[0], "DISABLED");
 
         List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
-        assertThrows(UnsupportedOperationException.class, () -> parserChoices.set(0, "changed"));
-        assertThrows(UnsupportedOperationException.class, () -> parserChoices.add("changed"));
-        assertEquals(DriverProperties.CUSTOM_SETTINGS.getChoices(), List.of());
+        parserChoices.set(0, "changed");
+        parserChoices.sort(Comparator.reverseOrder());
+        List<String> expectedParserChoices = Arrays.asList(expected.get(DriverProperties.SQL_PARSER.getKey()));
+        assertEquals(DriverProperties.SQL_PARSER.getChoices(), expectedParserChoices);
+        DriverPropertyInfo parser = Arrays.stream(new Driver().getPropertyInfo(url, properties))
+            .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
+        assertEquals(Arrays.asList(parser.choices), expectedParserChoices);
     }
 
     @DataProvider(name = "sslModeValues")

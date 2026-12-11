@@ -427,7 +427,8 @@ public enum ClientConfigProperties {
 
     /**
      * Returns the type of the value. {@link #parseValue(String)} converts a string to this type. For a list or a map
-     * value, this is {@code List} or {@code Map}.
+     * value, this is {@code List} or {@code Map}. For {@link #INPUT_OUTPUT_FORMAT}, {@link #parseValue(String)}
+     * returns a {@code String} for a format name that is not a {@link ClickHouseFormat} constant.
      *
      * @return the value type, not {@code null}
      */
