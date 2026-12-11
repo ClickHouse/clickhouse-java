@@ -175,6 +175,20 @@ Recommendations:
 - Use `wait_end_of_query=1` for queries with small results when the application needs complete statistics, or when it must get an error before it processes rows.
 - With `wait_end_of_query=1`, the driver gets no data until the query ends. Make the socket timeout longer than the longest query. The property `socket_timeout` sets it (default `0`, no timeout), and `Connection#setNetworkTimeout` changes it.
 
+### Sessions and Timeouts {#sessions}
+
+The property `clickhouse_setting_session_id` (in the connection properties or in the JDBC URL) sets a ClickHouse session for the connection. The server runs only one query at a time in a session.
+
+After a socket timeout (the property `socket_timeout`, or `Connection#setNetworkTimeout`), the server continues the query. A query that sends no data before it ends, for example an aggregation, runs to its end. Until then, each statement with the same session ID fails with a `SQLException` with the error code `373` (`SESSION_IS_LOCKED`), also in a new connection.
+
+To stop a long query of a session, use these methods. By default, they stop the query on the server:
+- `Statement#setQueryTimeout` sets the server setting `max_execution_time`: the server stops the query at the limit, and the session is free. With `async=true`, the driver applies the query timeout only on the client, and the session stays locked as after a socket timeout.
+- `Statement#cancel()` sends `KILL QUERY` for the query of the statement in a request without the session. When the query stops, the session is free. The `KILL QUERY` has no `SYNC`, so `cancel()` can return before the query stops: a statement that starts before that fails with `SESSION_IS_LOCKED`.
+
+Keep the socket timeout longer than the query timeout. To free the session after a socket timeout:
+- If no code called `Connection#setNetworkTimeout` on the connection, call `Statement#cancel()` of the same statement.
+- After a call of `Connection#setNetworkTimeout` with an executor (a connection pool can also call it), the driver closes the connection when a socket timeout occurs. Then send `KILL QUERY ... SYNC` for the query ID (`StatementImpl#getLastQueryId()`) from a connection without the session. When the query already ended, servers 26.11 and later return `NOTHING_TO_KILL` (code `785`).
+
 ### Client Identification {#client-identification}
 
 There are two ways to identify application originated a request: set `com.clickhouse.client.api.ClientConfigProperties#CLIENT_NAME` via
