@@ -1291,6 +1291,86 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "insertTargetNames")
+    Object[][] insertTargetNames() {
+        // {INSERT target, databases, tables (the first one gets the row), the insert succeeds}
+        Object[][] targets = {
+                {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, true},
+                {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
+                {"\"wq-%s\".\"t\"", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
+                {"`wq_%s.t`", new String[]{"wq_%s"}, new String[]{"`wq_%s.t`", "wq_%s.t"}, true},
+                {"wq_%s.t", new String[]{"wq_%s"}, new String[]{"wq_%s.t", "`wq_%s.t`"}, true},
+                {"`wq``\\\\%s`", new String[0], new String[]{"`wq``\\\\%s`"}, true},
+                {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, true},
+                {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, true},
+                {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, true},
+                {"wq.d%s.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, false},
+        };
+        List<Object[]> rows = new ArrayList<>();
+        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+            for (Object[] target : targets) {
+                rows.add(new Object[]{parser.name(), target[0], target[1], target[2], target[3]});
+            }
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "insertTargetNames")
+    public void testInsertIntoTableNamedByStatement(String parser, String target, String[] databases,
+                                                    String[] tables, boolean expectInsert) throws SQLException {
+        String suffix = UUID.randomUUID().toString().replace('-', '_');
+        String sql = "INSERT INTO " + String.format(target, suffix) + " VALUES (?)";
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties); Statement stmt = connection.createStatement()) {
+            try {
+                for (String database : databases) {
+                    stmt.execute("CREATE DATABASE " + String.format(database, suffix) + onCluster());
+                }
+                for (String table : tables) {
+                    boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
+                    stmt.execute("CREATE TABLE " + String.format(table, suffix) + (inOtherDatabase ? onCluster() : "")
+                            + " (id Int32) ORDER BY ()");
+                }
+
+                if (expectInsert) {
+                    try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                        Assert.assertTrue(ps instanceof WriterStatementImpl, sql);
+                        ps.setInt(1, 7);
+                        Assert.assertEquals(ps.executeUpdate(), 1, sql);
+                    }
+                } else {
+                    Exception e = Assert.expectThrows(Exception.class, () -> {
+                        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                            ps.setInt(1, 7);
+                            ps.executeUpdate();
+                        }
+                    });
+                    Assert.assertTrue(e.getMessage().contains("SYNTAX_ERROR"), e.getMessage());
+                }
+
+                for (int i = 0; i < tables.length; i++) {
+                    String table = String.format(tables[i], suffix);
+                    try (ResultSet rs = stmt.executeQuery("SELECT count() FROM " + table)) {
+                        Assert.assertTrue(rs.next());
+                        Assert.assertEquals(rs.getLong(1), expectInsert && i == 0 ? 1L : 0L, sql + " -> " + table);
+                    }
+                }
+            } finally {
+                for (String table : tables) {
+                    if (Arrays.stream(databases).noneMatch(d -> table.startsWith(d + "."))) {
+                        stmt.execute("DROP TABLE IF EXISTS " + String.format(table, suffix));
+                    }
+                }
+                for (String database : databases) {
+                    stmt.execute("DROP DATABASE IF EXISTS " + String.format(database, suffix) + onCluster());
+                }
+            }
+        }
+    }
+
     @DataProvider(name = "antlr4ParserBackends")
     Object[][] antlr4ParserBackends() {
         return new Object[][]{
