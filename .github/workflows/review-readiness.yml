@@ -12,6 +12,10 @@ name: Review readiness
 # The label job does not check out the pull request and does not run its
 # script, so that script never receives a token that can write. A pull request
 # from a fork still runs the check. Its token cannot change labels.
+#
+# Run the workflow by hand to check a pull request that is already open. The
+# checker and rules come from the branch you select in the dispatch form. The
+# pull request is fetched only so its commits can be diffed.
 
 on:
   pull_request:
@@ -20,13 +24,20 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number"
+        required: true
+        type: string
 
 concurrency:
-  group: review-readiness-${{ github.event.pull_request.number }}
+  group: review-readiness-${{ github.event.pull_request.number || github.event.inputs.pr }}
   cancel-in-progress: true
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   analyze:
@@ -34,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Check out the pull request
+      - name: Check out the repository
         uses: actions/checkout@v4
         with:
           # Full history so both the base tip and the pull request head are present
@@ -42,11 +53,60 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch the base branch and the pull request head
+        if: github.event_name == 'pull_request'
         run: |
           git fetch --no-tags origin "${{ github.event.pull_request.base.ref }}"
           git fetch --no-tags origin "pull/${{ github.event.pull_request.number }}/head"
           git cat-file -e "${{ github.event.pull_request.base.sha }}^{commit}"
           git cat-file -e "${{ github.event.pull_request.head.sha }}^{commit}"
+          {
+            echo "BASE_SHA=${{ github.event.pull_request.base.sha }}"
+            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch the selected pull request
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          case "$PR" in
+            ''|*[!0-9]*)
+              echo "::error::Pull request number must be digits."
+              exit 1
+              ;;
+          esac
+          gh api "repos/${REPO}/pulls/${PR}" > /tmp/pr.json
+          python3 - << 'PY'
+          import json
+          import os
+          import shlex
+
+          pr = json.load(open("/tmp/pr.json"))
+          values = {
+              "BASE_REF": pr["base"]["ref"],
+              "BASE_SHA": pr["base"]["sha"],
+              "HEAD_SHA": pr["head"]["sha"],
+          }
+          for key, value in values.items():
+              if not value or any(ch in value for ch in "\n\r"):
+                  raise SystemExit(f"{key} from the pull request is empty or unsafe.")
+          # GITHUB_ENV applies to later steps. This step still needs the values.
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key, value in values.items():
+                  env.write(f"{key}={value}\n")
+          with open("/tmp/pr-env.sh", "w", encoding="utf-8") as shell:
+              for key, value in values.items():
+                  shell.write(f"export {key}={shlex.quote(value)}\n")
+          PY
+          # shellcheck disable=SC1091
+          . /tmp/pr-env.sh
+          git fetch --no-tags origin "$BASE_REF"
+          git fetch --no-tags origin "pull/${PR}/head"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
 
       - name: Install JDK 21
         uses: actions/setup-java@v4
@@ -64,9 +124,6 @@ jobs:
         run: python3 .github/scripts/review_readiness.py --self-test
 
       - name: Check the pull request diff
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 .github/scripts/review_readiness.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
       - name: Note fork label limit
@@ -80,7 +137,8 @@ jobs:
       always() &&
       needs.analyze.result != 'cancelled' &&
       needs.analyze.result != 'skipped' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -90,10 +148,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NUM: ${{ github.event.pull_request.number }}
+          NUM: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           READY: ${{ needs.analyze.result == 'success' }}
         run: |
           set -eu
+          case "$NUM" in
+            ''|*[!0-9]*)
+              echo "::error::Pull request number must be digits."
+              exit 1
+              ;;
+          esac
           if [ "$READY" = "true" ]; then
             add="ready for review"
             remove="not ready for review"
