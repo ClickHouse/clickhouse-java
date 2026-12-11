@@ -166,8 +166,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
              Statement st = conn.createStatement()) {
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute(dataSet.getCreateTableSql(table, null, isCluster()));
-            waitForTableOnAllReplicas(table);
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
                     assertEquals(ps.getClass(), expectedPreparedStatementClass());
                     for (Object[] row : dataSet.getRows()) {
@@ -273,8 +273,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
              Statement st = conn.createStatement()) {
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute(dataSet.getCreateTableSql(table, null, isCluster()));
-            waitForTableOnAllReplicas(table);
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
                     assertEquals(ps.getClass(), expectedPreparedStatementClass());
                     for (int r = 0; r < batchSplit; r++) {
@@ -630,8 +630,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute("CREATE TABLE " + table
                     + " (id Int32, ts DateTime, abs_v Int32, upper_s String, expr_v Int64, tail Float64) ORDER BY id");
-            waitForTableOnAllReplicas(table);
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table
                         + " (id, ts, abs_v, upper_s, expr_v, tail) VALUES (?, now(), abs(?), upper(?), ? + 100, ?)";
 
@@ -887,8 +887,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute("CREATE TABLE " + table
                     + " (id Int32, label String, payload String, computed Int64, tail Float64) ORDER BY id");
-            waitForTableOnAllReplicas(table);
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table
                         + " (id, label, payload, computed, tail) VALUES (?, upper(?), ?, ? * 2, ?)";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -962,8 +962,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute("CREATE TABLE " + table
                     + " (id Int32, val Int32, d Date, text String, tail Float64) ORDER BY id");
-            waitForTableOnAllReplicas(table);
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table
                         + " (id, val, d, text, tail) VALUES (?, abs(?), '2025-01-15', ?, ?);";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -1049,8 +1049,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
              Statement st = conn.createStatement()) {
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute("CREATE TABLE " + table + " (id Int32, val Int32) ORDER BY id");
-            waitForTableOnAllReplicas(table);
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table + " (id, val) VALUES (?, abs(?))";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     assertEquals(ps.getClass(), expectedPreparedStatementClass());
@@ -1760,12 +1760,12 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("CREATE TABLE `users_tmp` (`id` Int32, `name` Nullable(String), `last_login` Nullable(DateTime64(3, 'GMT0')), `password` Nullable(String)) ORDER BY ();");
                 stmt.execute("CREATE TABLE `users_tmp01` (`id` Int32, `name` Nullable(String), `last_login` Nullable(DateTime64(3, 'GMT0')), `password` Nullable(String)) ORDER BY ();");
                 stmt.execute("CREATE TABLE `users_tmp02` (`id` Int32, `name` Nullable(String), `last_login` Nullable(DateTime64(3, 'GMT0')), `password` Nullable(String)) ORDER BY ();");
+            }
+            try {
                 waitForTableOnAllReplicas("users");
                 waitForTableOnAllReplicas("users_tmp");
                 waitForTableOnAllReplicas("users_tmp01");
                 waitForTableOnAllReplicas("users_tmp02");
-            }
-            try {
                 try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO `users` (`name`, `last_login`, `password`, `id`) VALUES (?, `parseDateTimeBestEffort`(?, ?), ?, 1), (?, `parseDateTimeBestEffort`(?, ?), ?, 2), (?, `parseDateTimeBestEffort`(?, ?), ?, 3), (?, `parseDateTimeBestEffort`(?, ?), ?, 4), (?, `parseDateTimeBestEffort`(?, ?), ?, 5), (?, `parseDateTimeBestEffort`(?, ?), ?, 6), (?, `parseDateTimeBestEffort`(?, ?), ?, 7), (?, `parseDateTimeBestEffort`(?, ?), ?, 8), (?, `parseDateTimeBestEffort`(?, ?), ?, 9), (?, `parseDateTimeBestEffort`(?, ?), ?, 10), (?, `parseDateTimeBestEffort`(?, ?), ?, 11), (?, `parseDateTimeBestEffort`(?, ?), ?, 12), (?, `parseDateTimeBestEffort`(?, ?), ?, 13), (?, `parseDateTimeBestEffort`(?, ?), ?, 14), (?, `parseDateTimeBestEffort`(?, ?), ?, 15)")) {
                     stmt.setObject(1, "Plato Yeshua");
                     stmt.setObject(2, "2014-04-01 08:30:00.000");

@@ -1201,9 +1201,9 @@ public class StatementTest extends JdbcIntegrationTest {
             try (Statement stmt = conn.createStatement()) {
                 int r = stmt.executeUpdate(sqlCreate);
                 assertEquals(r, 0);
-                waitForTableOnAllReplicas("balance");
             }
             try {
+                waitForTableOnAllReplicas("balance");
                 try (Statement stmt = conn.createStatement()) {
                     String sqlInsert = "INSERT INTO balance VALUES (generateUUIDv4(), 'EUR', '42.42', now(), 144, 255);";
                     int r = stmt.executeUpdate(sqlInsert);
@@ -1276,9 +1276,9 @@ public class StatementTest extends JdbcIntegrationTest {
             try (Statement stmt = conn.createStatement()) {
                 int r = stmt.executeUpdate(sqlCreate);
                 assertEquals(r, 0);
-                waitForTableOnAllReplicas("data_types");
             }
             try {
+                waitForTableOnAllReplicas("data_types");
                 try (Statement stmt = conn.createStatement()) {
                     String sqlInsert = "INSERT INTO `data_types` VALUES ('val1', 'val2', 'val3', 'val4')";
                     int r = stmt.executeUpdate(sqlInsert);
