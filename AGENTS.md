@@ -108,6 +108,15 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
   for results lives in `client-v2` `BinaryStreamReader` (where the column and its timezone are
   resolved during a read) — not in `clickhouse-data` `ClickHouseColumn`, which is a dead path
   for that behavior.
+- **Keep exception types aligned with the layer that throws them.** Low-level `InputStream` and
+  `OutputStream` implementations (such as `CompressedBlockInputStream` and
+  `CompressedBlockOutputStream`) must throw `java.io.IOException` (for example
+  `StreamCorruptedException` for malformed framing, and plain `IOException` rather than
+  `EOFException` for truncated compressed blocks), never `ClickHouseException` subclasses.
+  `ConnectionInitiationException`, `DataTransferException`, `TransportException`, and
+  `ServerException` belong at the transport request-execution boundary (`HttpAPIClientHelper`),
+  while format readers and `Client` response helpers wrap stream `IOException`s in
+  `ClientException`. See the Javadoc on `ClickHouseException` and its subclasses.
 
 ## Closeout checklist
 

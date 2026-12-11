@@ -461,33 +461,62 @@ public class HttpAPIClientHelper {
                 if (body == null) {
                     body = httpEntity.getContent();
                 }
+                // Header bytes already fill the buffer. A further read would request a negative or zero length.
+                if (offset >= buffer.length) {
+                    msg = errorBodyText(buffer, buffer.length);
+                    break;
+                }
                 int msgLen = body.read(buffer, offset, buffer.length - offset);
                 if (msgLen > 0) {
-                    msg = new String(buffer, 0, msgLen, StandardCharsets.UTF_8).trim();
+                    // read() must not be trusted past the length we asked for.
+                    int length = Math.min(msgLen, buffer.length - offset);
+                    msg = errorBodyText(buffer, offset + length);
+                    if (msg.isEmpty()) {
+                        msg = "<empty body response>";
+                    }
+                } else if (offset > 0) {
+                    msg = errorBodyText(buffer, offset);
                     if (msg.isEmpty()) {
                         msg = "<empty body response>";
                     }
                 }
                 break;
-            } catch (ClientException e) {
-                // Invalid LZ4 Magic
+            } catch (Exception e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
+                    int bytesRead = stream.getHeaderBytesRead();
+                    if (bytesRead <= 0) {
+                        LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
+                        break;
+                    }
                     body = stream.getInputStream();
                     byte[] lzHeader = stream.getHeaderBuffer(); // Here is read part of original body
-                    offset = Math.min(lzHeader.length, buffer.length);
-                    System.arraycopy(lzHeader, 0, buffer, 0, offset);
+                    int headerLength = lzHeader == null ? 0 : Math.min(Math.min(bytesRead, lzHeader.length), buffer.length);
+                    if (headerLength > 0) {
+                        System.arraycopy(lzHeader, 0, buffer, 0, headerLength);
+                    }
+                    offset = headerLength;
                     continue;
                 }
-                throw e;
-            } catch (Exception e) {
                 LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
+                if (msg == null && offset > 0) {
+                    msg = errorBodyText(buffer, offset);
+                }
                 break;
             }
         }
 
         String errormsg = msg == null ? "unknown server error" : msg;
         return new ServerException(ServerException.CODE_UNKNOWN, errormsg + " (transport error: " + httpCode +")", httpCode, queryId);
+    }
+
+    /**
+     * Decodes {@code buffer[0, length)} and clamps {@code length} to the array.
+     * A zero or negative length decodes as an empty string.
+     */
+    private static String errorBodyText(byte[] buffer, int length) {
+        int boundedLength = length <= 0 ? 0 : Math.min(length, buffer.length);
+        return new String(buffer, 0, boundedLength, StandardCharsets.UTF_8).trim();
     }
 
     private static ServerException readClickHouseError(HttpEntity httpEntity, int serverCode, String queryId, int httpCode) throws Exception {
@@ -500,14 +529,18 @@ public class HttpAPIClientHelper {
             int rBytes = -1;
             try {
                 rBytes = body.read(buffer);
-            } catch (ClientException e) {
-                // Invalid LZ4 Magic
+            } catch (IOException e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
+                    if (stream.getHeaderBytesRead() < CompressedBlockInputStream.HEADER_LENGTH) {
+                        throw e;
+                    }
                     body = stream.getInputStream();
                     byte[] headerBuffer = stream.getHeaderBuffer();
                     System.arraycopy(headerBuffer, 0, buffer, 0, headerBuffer.length);
                     rBytes = headerBuffer.length;
+                } else {
+                    throw e;
                 }
             }
             if (rBytes == -1) {
@@ -1109,9 +1142,10 @@ public class HttpAPIClientHelper {
             return new CompressedEntity(httpEntity, false, CompressorStreamFactory.getSingleton());
         } else if (clientCompression && !appCompressedData) {
             int buffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
+            int maxBlockSize = ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getOrDefault(requestConfig);
             CompressionMethod compressMethod = ClientConfigProperties.COMPRESSION_METHOD.getOrDefault(requestConfig);
             return new CompressedBlockEntity(httpEntity, useHttpCompression, false, true,
-                    buffSize, false, lz4Factory, compressMethod);
+                    buffSize, maxBlockSize, false, lz4Factory, compressMethod);
         } else {
             return httpEntity;
         }
@@ -1129,8 +1163,9 @@ public class HttpAPIClientHelper {
         // data compression
         if (serverCompression && !(httpStatus == HttpStatus.SC_FORBIDDEN || httpStatus == HttpStatus.SC_UNAUTHORIZED)) {
             int buffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
-            return new CompressedBlockEntity(httpEntity, useHttpCompression, true, false, buffSize, true, lz4Factory,
-                    ClientConfigProperties.COMPRESSION_METHOD.getDefObjVal());
+            int maxBlockSize = ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getOrDefault(requestConfig);
+            return new CompressedBlockEntity(httpEntity, useHttpCompression, true, false, buffSize, maxBlockSize,
+                    true, lz4Factory, ClientConfigProperties.COMPRESSION_METHOD.getDefObjVal());
         }
 
         return httpEntity;
@@ -1242,7 +1277,11 @@ public class HttpAPIClientHelper {
         // are returned as-is so their specific type is preserved instead of being reboxed as a generic
         // ClickHouseException.
         if (cause instanceof ClickHouseException) {
-            return (ClickHouseException) cause;
+            ClickHouseException failure = (ClickHouseException) cause;
+            if (failure.getQueryId() == null || failure.getQueryId().isEmpty()) {
+                failure.setQueryId(queryId);
+            }
+            return failure;
         }
 
         if (cause instanceof SSLException) {

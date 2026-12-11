@@ -4,6 +4,7 @@ import com.clickhouse.client.api.ClickHouseException;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientException;
+import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.client.api.ClientFaultCause;
 import com.clickhouse.client.api.ClientMisconfigurationException;
 import com.clickhouse.client.api.ConnectionInitiationException;
@@ -28,6 +29,7 @@ import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
+import com.clickhouse.client.api.query.Records;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
@@ -2105,9 +2107,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
             boolean hasChunkedPrematureCloseSignature = containsMessageInCauseChain(thrown,
                     "closing chunk expected",
                     "premature end of chunk coded message body",
-                    "failed to read header");
+                    "failed to read header",
+                    "bad chunk header",
+                    "truncated chunk");
             Assert.assertTrue(connectionClosedException != null || hasChunkedPrematureCloseSignature,
-                    "Expected chunked/premature-close failure signature, but was: " + thrown);
+                    "Expected chunked/premature-close failure signature, but was: " + describeCauseChain(thrown));
         } finally {
             mockServer.stop();
         }
@@ -2537,6 +2541,22 @@ public class HttpTransportTests extends BaseIntegrationTest {
             current = current.getCause();
         }
         return null;
+    }
+
+    private static String describeCauseChain(Throwable throwable) {
+        StringBuilder chain = new StringBuilder();
+        Throwable current = throwable;
+        while (current != null) {
+            if (chain.length() > 0) {
+                chain.append(" <- ");
+            }
+            chain.append(current.getClass().getName());
+            if (current.getMessage() != null) {
+                chain.append(": ").append(current.getMessage());
+            }
+            current = current.getCause();
+        }
+        return chain.toString();
     }
 
     private static boolean containsMessageInCauseChain(Throwable throwable, String... parts) {
@@ -3068,5 +3088,123 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
         }
+    }
+
+    @DataProvider(name = "serverCompressionModes")
+    private static Object[][] serverCompressionModes() {
+        return new Object[][] {
+                { false },
+                { true },
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "serverCompressionModes")
+    public void testMidStreamReadTimeoutExceptions(boolean compressResponse) throws Exception {
+        String sql = "SELECT number, randomString(2097152) AS pad, if(number = 0, 0, sleepEachRow(1)) AS s "
+                + "FROM system.numbers LIMIT 2";
+        try (Client client = newClient()
+                .compressServerResponse(compressResponse)
+                .useHttpCompression(false)
+                .binaryStringSupport(true)
+                .setSocketTimeout(400, ChronoUnit.MILLIS)
+                .setMaxRetries(0)
+                .build()) {
+            String rawQueryId = UUID.randomUUID().toString();
+            QuerySettings rawSettings = new QuerySettings()
+                    .setQueryId(rawQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            Assert.expectThrows(SocketTimeoutException.class, () -> {
+                try (QueryResponse response = client.query(sql, rawSettings).get(10, TimeUnit.SECONDS)) {
+                    InputStream stream = response.getInputStream();
+                    byte[] buf = new byte[8192];
+                    int firstRead = stream.read(buf);
+                    assertTrue(firstRead > 0, "Expected initial response bytes before stall, got: " + firstRead);
+                    while (stream.read(buf) != -1) {
+                        // keep draining until second block triggers socket timeout
+                    }
+                }
+            });
+
+            String readerQueryId = UUID.randomUUID().toString();
+            QuerySettings readerSettings = new QuerySettings()
+                    .setQueryId(readerQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            ClientException readerEx = Assert.expectThrows(ClientException.class, () -> {
+                try (QueryResponse response = client.query(sql, readerSettings).get(10, TimeUnit.SECONDS)) {
+                    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+                    assertNotNull(reader.next(), "Expected first row before stall");
+                    while (reader.next() != null) {
+                        // keep reading rows until second block triggers socket timeout
+                    }
+                }
+            });
+            assertTrue(hasSocketTimeoutCause(readerEx), "Expected SocketTimeoutException cause, got: " + readerEx);
+
+            String queryAllId = UUID.randomUUID().toString();
+            QuerySettings queryAllSettings = new QuerySettings()
+                    .setQueryId(queryAllId)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+            ClientException queryAllEx = Assert.expectThrows(
+                    ClientException.class, () -> client.queryAll(sql, queryAllSettings));
+            assertTrue(queryAllEx.getCause() instanceof DataTransferException,
+                    "Expected DataTransferException cause, got: " + queryAllEx.getCause());
+            assertEquals(((DataTransferException) queryAllEx.getCause()).getQueryId(), queryAllId);
+            assertTrue(hasSocketTimeoutCause(queryAllEx), "Expected SocketTimeoutException cause, got: " + queryAllEx);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testQueryRecordsReleasesConnectionWhenReaderFails() throws Exception {
+        try (Client client = newClient()
+                .compressServerResponse(true)
+                .useHttpCompression(false)
+                .setMaxConnections(1)
+                .setConnectionRequestTimeout(2, ChronoUnit.SECONDS)
+                .build()) {
+            QuerySettings smallLimit = new QuerySettings()
+                    .setOption(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey(), 64);
+
+            ExecutionException failure = Assert.expectThrows(ExecutionException.class, () -> {
+                try (Records records = client.queryRecords("SELECT randomString(4096)", smallLimit)
+                        .get(10, TimeUnit.SECONDS)) {
+                    Assert.fail("Expected reader initialization to fail, got " + records);
+                }
+            });
+            assertTrue(failure.getCause() instanceof ClientException,
+                    "Expected ClientException cause, got: " + failure.getCause());
+            assertTrue(hasCause(failure, java.io.StreamCorruptedException.class),
+                    "Expected StreamCorruptedException in cause chain, got: " + describeCauseChain(failure));
+
+            List<GenericRecord> followUp = client.queryAll("SELECT 42 AS answer");
+            assertEquals(followUp.size(), 1);
+            assertEquals(followUp.get(0).getInteger("answer"), 42);
+        }
+    }
+
+    private static boolean hasSocketTimeoutCause(Throwable throwable) {
+        return hasCause(throwable, SocketTimeoutException.class);
+    }
+
+    private static boolean hasCause(Throwable throwable, Class<? extends Throwable> expectedType) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (expectedType.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

@@ -369,6 +369,11 @@ public enum ClientConfigProperties {
             return metadata;
         }
     },
+
+    // Default 64 MiB. Allowed range is 1 MiB through the 1 GiB protocol limit.
+    @ConfigDescription("Maximum uncompressed block size in bytes that the client accepts when reading compressed "
+            + "response blocks (LZ4 and ZSTD).")
+    COMPRESSION_MAX_BLOCK_SIZE("compression.max_block_size", Integer.class, "67108864"),
     ;
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientConfigProperties.class);

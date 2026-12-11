@@ -175,6 +175,20 @@ Recommendations:
 - Use `wait_end_of_query=1` for queries with small results when the application needs complete statistics, or when it must get an error before it processes rows.
 - With `wait_end_of_query=1`, the driver gets no data until the query ends. Make the socket timeout longer than the longest query. The property `socket_timeout` sets it (default `0`, no timeout), and `Connection#setNetworkTimeout` changes it.
 
+### Sessions and Timeouts {#sessions}
+
+The property `clickhouse_setting_session_id` (in the connection properties or in the JDBC URL) sets a ClickHouse session for the connection. The server runs only one query at a time in a session.
+
+After a socket timeout (the property `socket_timeout`, or `Connection#setNetworkTimeout`), the server continues the query. A query that sends no data before it ends, for example an aggregation, runs to its end. Until then, each statement with the same session ID fails with a `SQLException` with the error code `373` (`SESSION_IS_LOCKED`), also in a new connection.
+
+To stop a long query of a session, use these methods. By default, they stop the query on the server:
+- `Statement#setQueryTimeout` sets the server setting `max_execution_time`: the server stops the query at the limit, and the session is free. With `async=true`, the driver applies the query timeout only on the client, and the session stays locked as after a socket timeout.
+- `Statement#cancel()` sends `KILL QUERY` for the query of the statement in a request without the session. When the query stops, the session is free. The `KILL QUERY` has no `SYNC`, so `cancel()` can return before the query stops: a statement that starts before that fails with `SESSION_IS_LOCKED`.
+
+Keep the socket timeout longer than the query timeout. To free the session after a socket timeout:
+- If no code called `Connection#setNetworkTimeout` on the connection, call `Statement#cancel()` of the same statement.
+- After a call of `Connection#setNetworkTimeout` with an executor (a connection pool can also call it), the driver closes the connection when a socket timeout occurs. Then send `KILL QUERY ... SYNC` for the query ID (`StatementImpl#getLastQueryId()`) from a connection without the session. When the query already ended, servers 26.11 and later return `NOTHING_TO_KILL` (code `785`).
+
 ### Client Identification {#client-identification}
 
 There are two ways to identify application originated a request: set `com.clickhouse.client.api.ClientConfigProperties#CLIENT_NAME` via
@@ -668,7 +682,7 @@ try (Connection conn = ...) {
 | UUID                        | OTHER                        | java.util.UUID              |
 | IPv4                        | OTHER                        | java.net.Inet4Address       |
 | IPv6                        | OTHER                        | java.net.InetAddress        |
-| JSON                        | OTHER                        | java.lang.String            |
+| JSON                        | OTHER                        | java.util.Map               |
 | AggregateFunction           | OTHER                        | (binary representation)     |
 | SimpleAggregateFunction     | (wrapped type)               | (wrapped class)             |
 
@@ -679,43 +693,45 @@ try (Connection conn = ...) {
 
 **JSON Type**
 
-JSON type is mapped to `Map<String, Object>` by default where keys are JSON object keys and values are JSON object values.
+By default, `getObject()` returns a `JSON` value as a `Map<String, Object>`. The map is flat: each key is the path of a value in the JSON object, and a nested object does not become a nested map. An array of objects is a `List` of such flat maps.
 For example:
 ```json
 {
     "key1": "value1",
-    "key2": ["value2", "value3"]
+    "key2": ["value2", "value3"],
     "key3": {
         "key4": "value4",
         "key5": "value5"
     }
 }
 ```
-will be mapped to:
+is returned as:
 
 ```java
 Map<String, Object> map = new HashMap<>();
 map.put("key1", "value1");
 map.put("key2", Arrays.asList("value2", "value3"));
-map.put("key3", new HashMap<String, Object>() {{
-    put("key4", "value4");
-    put("key5", "value5");
-}});
+map.put("key3.key4", "value4");
+map.put("key3.key5", "value5");
 ```
-There is more convinient option to read JSON as String by passing server setting `jdbc_read_json_as_string=true` to connection properties.
-This makes driver return JSON values as String and can be used to parse using any JSON library.
+
+To read a `JSON` value as a `String`, for example to parse it with a JSON library, set the server setting `output_format_binary_write_json_as_string=1` in the connection properties (property `clickhouse_setting_output_format_binary_write_json_as_string`).
+Then `getString()` and `getObject()` return the JSON text of the value, for example `{"key1":"value1","key2":["value2","value3"],"key3":{"key4":"value4","key5":"value5"}}`.
+Set it in the connection properties or the URL, not only in a settings profile or a `SETTINGS` clause: the driver uses this property to read the column, and without it the result can have no rows or wrong values with no error ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)).
+A user with a `readonly=1` profile cannot change this setting (see **Readonly Profiles** under Connection Properties).
+`ResultSetMetaData#getColumnClassName` reports `java.lang.Object` for a `JSON` column, also with this setting.
 
 ```java
 Properties properties = new Properties();
 properties.setProperty(
                 ClientConfigProperties.serverSetting(ServerSettings.OUTPUT_FORMAT_BINARY_WRITE_JSON_AS_STRING),
                 "1");
-try (Connection conn = DriverManager.getConnection(url, properties)) {
-     try (ResultSet rs = stmt.executeQuery("SELECT * FROM test_json ORDER BY order")) {
-        while (rs.next()) {
-            String json = rs.getString("json");
-            // ...
-        }
+try (Connection conn = DriverManager.getConnection(url, properties);
+     Statement stmt = conn.createStatement();
+     ResultSet rs = stmt.executeQuery("SELECT * FROM test_json ORDER BY order")) {
+    while (rs.next()) {
+        String json = rs.getString("json");
+        // ...
     }
 }
 ```
@@ -867,9 +883,7 @@ By default, the driver reads results in `RowBinaryWithNamesAndTypes`. It can als
 The driver does not include a JSON library. It gives only the interface `JsonParserFactory` and the two factories of the client, `JacksonJsonParserFactory` and `GsonJsonParserFactory`. Add the JSON library of your factory to the application:
 
 - With Maven or Gradle, add `com.fasterxml.jackson.core:jackson-databind` (it brings `jackson-core` and `jackson-annotations`) or `com.google.code.gson:gson`. Take the dependency lines and the latest version from the official repository of the library: [Jackson databind 2.x](https://github.com/FasterXML/jackson-databind/tree/2.x) or [Gson](https://github.com/google/gson). The versions that the factories need are in the client docs (see [Setup of the reader](/integrations/language-clients/java/client#jsoneachrow-setup)).
-- When you add the driver jar to the classpath yourself, for example in a SQL tool, you usually add the `all` jar. Only `JacksonJsonParserFactory` works with it (see below). Add the jars `jackson-databind`, `jackson-core` and `jackson-annotations` of the same Jackson version.
-
-The `all` jar of `clickhouse-jdbc` (and the artifact `clickhouse-jdbc-all`) has no Jackson classes and no Gson classes. It also relocates the `com.google` packages. For this reason, `GsonJsonParserFactory` fails with `NoClassDefFoundError` with that jar, also when Gson is on the classpath. To use `GsonJsonParserFactory`, use `clickhouse-jdbc` without the `all` classifier: it gets `client-v2` and `jdbc-v2` as dependencies.
+- When you add the driver jar to the classpath yourself, for example in a SQL tool, you usually add the `all` jar. This jar (and the artifact `clickhouse-jdbc-all`) has no Jackson classes and no Gson classes. Add the jars `jackson-databind`, `jackson-core` and `jackson-annotations` of the same Jackson version, or the `gson` jar. In version `0.11.3` and earlier, `GsonJsonParserFactory` fails with `NoClassDefFoundError` with the `all` jar, also when Gson is on the classpath: use `JacksonJsonParserFactory`, or `clickhouse-jdbc` without the `all` classifier.
 
 Then set two connection properties:
 
@@ -1187,7 +1201,7 @@ try (Connection conn = DriverManager.getConnection(url, properties)) {
 
 | ClickHouse Type             | Compatible with V1 | JDBC Type (V2)             | Java Class (V2)            | JDBC Type (V1)             | Java Class (V1)                         |
 |-----------------------------|-------------------|----------------------------|----------------------------|----------------------------|-----------------------------------------|
-| JSON                        | ❌                 | OTHER                      | java.lang.String           | not supported              | not supported                           |
+| JSON                        | ❌                 | OTHER                      | java.util.Map              | not supported              | not supported                           |
 | AggregateFunction           | ✅                 | OTHER                      | (binary representation)    | OTHER                      | (binary representation)                 |
 | SimpleAggregateFunction     | ✅                 | (wrapped type)             | (wrapped class)            | (wrapped type)             | (wrapped class)                         |
 | UUID                        | ✅                 | OTHER                      | java.util.UUID             | VARCHAR                    | java.util.UUID                          |

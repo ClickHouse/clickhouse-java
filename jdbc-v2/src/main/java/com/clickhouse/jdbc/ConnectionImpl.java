@@ -472,10 +472,14 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
              * - the target table could not be resolved from the statement
              */
             String table = parsedStatement.getTable();
+            // The parsed table name has no quotes. The schema lookup and the insert use the identifier as the
+            // statement writes it, so that the server reads the same name as in the statement.
+            String tableIdentifier = parsedStatement.getTableIdentifier();
             if (!parsedStatement.isInsertWithSelect() && parsedStatement.getAssignValuesGroups() == 1
                     && !parsedStatement.isUseFunction()
-                    && table != null && !ClickHouseSqlStatement.DEFAULT_TABLE.equals(table)) {
-                TableSchema tableSchema = client.getTableSchema(table, schema);
+                    && table != null && !ClickHouseSqlStatement.DEFAULT_TABLE.equals(table)
+                    && tableIdentifier != null) {
+                TableSchema tableSchema = client.getTableSchema(tableIdentifier, schema);
                 return new WriterStatementImpl(this, sql, tableSchema, parsedStatement);
             }
         }

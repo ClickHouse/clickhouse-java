@@ -565,6 +565,7 @@ public class ConnectionTest extends JdbcIntegrationTest {
             final String arrayType = "Array(" + baseType + ")";
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("CREATE TABLE " +tableName + " (v1 " + arrayType + ") ORDER BY ()");
+                waitForTableOnAllReplicas(tableName);
 
 
                 Struct tuple1 = conn.createStruct(baseType, new Object[]{"v1", (byte)10});
@@ -789,6 +790,7 @@ public class ConnectionTest extends JdbcIntegrationTest {
             final String tupleType = "Tuple(Int8, String, DateTime64)";
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("CREATE TABLE " + tableName +" (v1 " + tupleType + ") ORDER BY ()");
+                waitForTableOnAllReplicas(tableName);
 
                 final java.sql.Timestamp timePart = Timestamp.valueOf(LocalDateTime.now(ZoneId.of("America/Los_Angeles")));
                 timePart.setNanos(333000000);
@@ -859,6 +861,50 @@ public class ConnectionTest extends JdbcIntegrationTest {
             } catch (SQLException e) {
                 Assert.assertTrue(e.getMessage().contains("closed"));
             }
+        }
+    }
+
+    @DataProvider(name = "midStreamCompressionModes")
+    public static Object[][] midStreamCompressionModes() {
+        return new Object[][] {
+                { "false" },
+                { "true" },
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "midStreamCompressionModes")
+    public void testMidStreamTimeoutClosesConnection(String compress) throws Exception {
+        Properties props = new Properties();
+        props.setProperty(ClientConfigProperties.COMPRESS_SERVER_RESPONSE.getKey(), compress);
+        props.setProperty(ClientConfigProperties.RETRY_ON_FAILURE.getKey(), "0");
+        props.setProperty(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), "true");
+        props.setProperty(ClientConfigProperties.serverSetting("max_block_size"), "1");
+        props.setProperty(ClientConfigProperties.serverSetting("max_threads"), "1");
+        props.setProperty(ClientConfigProperties.serverSetting("http_response_buffer_size"), "1");
+        props.setProperty(ClientConfigProperties.serverSetting("wait_end_of_query"), "0");
+        props.setProperty(ClientConfigProperties.serverSetting("short_circuit_function_evaluation"), "force_enable");
+        ExecutorService executorService = Executors.newSingleThreadExecutor();
+        try (Connection conn = getJdbcConnection(props)) {
+            conn.setNetworkTimeout(executorService, 400);
+            String sql = "SELECT number, randomString(2097152) AS pad, if(number = 0, 0, sleepEachRow(1)) AS s "
+                    + "FROM system.numbers LIMIT 2";
+            SQLException error = expectThrows(SQLException.class, () -> {
+                try (Statement stmt = conn.createStatement();
+                     ResultSet rs = stmt.executeQuery(sql)) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getLong(1), 0L);
+                    while (rs.next()) {
+                        // drain until second block stalls past network timeout
+                    }
+                }
+            });
+            assertTrue(ExceptionUtils.getRootCause(error) instanceof SocketTimeoutException,
+                    "Expected SocketTimeoutException root cause, got: " + error);
+            executorService.shutdown();
+            Assert.assertTrue(executorService.awaitTermination(5, TimeUnit.SECONDS));
+            Assert.assertTrue(conn.isClosed());
+        } finally {
+            executorService.shutdownNow();
         }
     }
 

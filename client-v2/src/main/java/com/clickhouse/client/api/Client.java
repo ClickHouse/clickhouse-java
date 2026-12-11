@@ -330,6 +330,9 @@ public class Client implements AutoCloseable {
                 ClientConfigProperties.CA_CERTIFICATE,
                 ClientConfigProperties.SSL_CERTIFICATE,
         };
+        // 1 MiB matches the ClickHouse HTTP response compression buffer (DBMS_DEFAULT_BUFFER_SIZE).
+        private static final int MIN_COMPRESSION_BLOCK_SIZE = 1024 * 1024;
+        private static final int MAX_COMPRESSION_BLOCK_SIZE = 0x40000000;
 
         public Builder() {
             this.endpoints = new LinkedHashSet<>();
@@ -706,6 +709,22 @@ public class Client implements AutoCloseable {
          */
         public Builder setLZ4UncompressedBufferSize(int size) {
             this.configuration.put(ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getKey(), String.valueOf(size));
+            return this;
+        }
+
+        /**
+         * Sets the maximum uncompressed native block size that the client will accept while reading.
+         * The compressed block size is bounded by the codec worst-case expansion for this limit
+         * (capped at the 1 GiB ClickHouse protocol limit). The default is 64 MiB. Allowed values
+         * are 1 MiB through 1 GiB.
+         *
+         * @param size maximum uncompressed block size in bytes
+         * @return this builder
+         */
+        public Builder setMaxCompressionBlockSize(int size) {
+            ValidationUtils.checkRange(size, MIN_COMPRESSION_BLOCK_SIZE, MAX_COMPRESSION_BLOCK_SIZE,
+                    ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
+            this.configuration.put(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey(), String.valueOf(size));
             return this;
         }
 
@@ -1395,6 +1414,14 @@ public class Client implements AutoCloseable {
             // check if endpoint are empty. so can not initiate client
             if (this.endpoints.isEmpty()) {
                 throw new IllegalArgumentException("At least one endpoint is required");
+            }
+
+            String maxCompressionBlockSize =
+                    configuration.get(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
+            if (maxCompressionBlockSize != null) {
+                ValidationUtils.checkRange(Integer.parseInt(maxCompressionBlockSize),
+                        MIN_COMPRESSION_BLOCK_SIZE, MAX_COMPRESSION_BLOCK_SIZE,
+                        ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
             }
 
             CredentialsManager cManager = new CredentialsManager(this.configuration);
@@ -2386,12 +2413,28 @@ public class Client implements AutoCloseable {
 
         return query(sqlQuery, params, requestSettings).thenApply(response -> {
             try {
-
                 return new Records(response, newBinaryFormatReader(response));
             } catch (Exception e) {
-                throw new ClientException("Failed to get query response", e);
+                ClientException wrapped = new ClientException("Failed to get query response", e);
+                closeOnFailure(response, wrapped);
+                throw wrapped;
+            } catch (Throwable t) {
+                closeOnFailure(response, t);
+                throw t;
             }
         });
+    }
+
+    private static void closeOnFailure(AutoCloseable resource, Throwable primary) {
+        if (resource != null) {
+            try {
+                resource.close();
+            } catch (Throwable closeException) {
+                if (closeException != primary) {
+                    primary.addSuppressed(closeException);
+                }
+            }
+        }
     }
 
     public CompletableFuture<Records> queryRecords(String sqlQuery, Map<String, Object> params) {

@@ -156,6 +156,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".simpleNumbers (num UInt8) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("simpleNumbers");
                 assertEquals(stmt.executeUpdate("INSERT INTO " + getDatabase() + ".simpleNumbers VALUES (1), (2), (3)"), 3);
                 try (ResultSet rs = stmt.executeQuery("SELECT num FROM " + getDatabase() + ".simpleNumbers ORDER BY num")) {
                     assertTrue(rs.next());
@@ -175,6 +176,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".simpleFloats (num Float32) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("simpleFloats");
                 assertEquals(stmt.executeUpdate("INSERT INTO " + getDatabase() + ".simpleFloats VALUES (1.1), (2.2), (3.3)"), 3);
                 try (ResultSet rs = stmt.executeQuery("SELECT num FROM " + getDatabase() + ".simpleFloats ORDER BY num")) {
                     assertTrue(rs.next());
@@ -195,6 +197,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".booleans (id UInt8, flag Boolean) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("booleans");
                 assertEquals(stmt.executeUpdate("INSERT INTO " + getDatabase() + ".booleans VALUES (0, true), (1, false), (2, true)"), 3);
                 try (ResultSet rs = stmt.executeQuery("SELECT flag FROM " + getDatabase() + ".booleans ORDER BY id")) {
                     assertTrue(rs.next());
@@ -214,6 +217,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".strings (id UInt8, words String) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("strings");
                 assertEquals(stmt.executeUpdate("INSERT INTO " + getDatabase() + ".strings VALUES (0, 'Hello'), (1, 'World'), (2, 'ClickHouse')"), 3);
                 try (ResultSet rs = stmt.executeQuery("SELECT words FROM " + getDatabase() + ".strings ORDER BY id")) {
                     assertTrue(rs.next());
@@ -233,6 +237,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".nulls (id UInt8, nothing Nullable(String)) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("nulls");
                 assertEquals(stmt.executeUpdate("INSERT INTO " + getDatabase() + ".nulls VALUES (0, 'Hello'), (1, NULL), (2, 'ClickHouse')"), 3);
                 try (ResultSet rs = stmt.executeQuery("SELECT nothing FROM " + getDatabase() + ".nulls ORDER BY id")) {
                     assertTrue(rs.next());
@@ -252,6 +257,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".dates (id UInt8, date Nullable(Date), datetime Nullable(DateTime)) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("dates");
                 assertEquals(stmt.executeUpdate("INSERT INTO " + getDatabase() + ".dates VALUES (0, '2020-01-01', '2020-01-01 10:11:12'), (1, NULL, '2020-01-01 12:10:07'), (2, '2020-01-01', NULL)"), 3);
                 try (ResultSet rs = stmt.executeQuery("SELECT date, datetime FROM " + getDatabase() + ".dates ORDER BY id")) {
                     assertTrue(rs.next());
@@ -310,6 +316,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(props)) {
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("CREATE TABLE IF NOT EXISTS " + getDatabase() + "." + tableName + " (id UInt32, name String, value Float64, status Int8, timestamp DateTime) ORDER BY id");
+                waitForTableOnAllReplicas(tableName);
                 stmt.execute("TRUNCATE TABLE " + getDatabase() + "." + tableName);
 
                 int updateCount = stmt.executeUpdate(insertStatement);
@@ -346,6 +353,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + getDatabase() + ".batch (id UInt8, num UInt8) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("batch");
                 stmt.addBatch("INSERT INTO " + getDatabase() + ".batch VALUES (0, 1)");
                 stmt.addBatch("INSERT INTO " + getDatabase() + ".batch VALUES (1, 2)");
                 stmt.addBatch("INSERT INTO " + getDatabase() + ".batch VALUES (2, 3), (3, 4)");
@@ -375,6 +383,7 @@ public class StatementTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
             try (Statement stmt = conn.createStatement()) {
                 assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + tableClause + " (id UInt8, num UInt8) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("batch_reuse");
                 // add and execute first invalid batch
                 stmt.addBatch("INSERT INTO " + tableClause + " VALUES (0, 'invalid')");
                 assertThrows(SQLException.class, stmt::executeBatch);
@@ -1264,6 +1273,7 @@ public class StatementTest extends JdbcIntegrationTest {
                 assertEquals(r, 0);
             }
             try {
+                waitForTableOnAllReplicas("balance");
                 try (Statement stmt = conn.createStatement()) {
                     String sqlInsert = "INSERT INTO balance VALUES (generateUUIDv4(), 'EUR', '42.42', now(), 144, 255);";
                     int r = stmt.executeUpdate(sqlInsert);
@@ -1338,6 +1348,7 @@ public class StatementTest extends JdbcIntegrationTest {
                 assertEquals(r, 0);
             }
             try {
+                waitForTableOnAllReplicas("data_types");
                 try (Statement stmt = conn.createStatement()) {
                     String sqlInsert = "INSERT INTO `data_types` VALUES ('val1', 'val2', 'val3', 'val4')";
                     int r = stmt.executeUpdate(sqlInsert);
@@ -1753,6 +1764,7 @@ public class StatementTest extends JdbcIntegrationTest {
             Assert.assertNull(stmt.getResultSet());
             Assert.assertEquals(stmt.getUpdateCount(), 0);
             Assert.assertFalse(stmt.getMoreResults());
+            waitForTableOnAllReplicas("test_multi_result");
 
             // no result set and has update count
             Assert.assertFalse(stmt.execute("INSERT INTO test_multi_result VALUES (1), (2), (3)"));
@@ -1883,8 +1895,10 @@ public class StatementTest extends JdbcIntegrationTest {
                 stmt.execute("DROP TABLE IF EXISTS test_jdbc_duplicate_column_names1");
                 stmt.execute("DROP TABLE IF EXISTS test_jdbc_duplicate_column_names2");
                 stmt.execute("CREATE TABLE test_jdbc_duplicate_column_names1 (name String ) ORDER BY ()");
+                waitForTableOnAllReplicas("test_jdbc_duplicate_column_names1");
                 stmt.execute("INSERT INTO test_jdbc_duplicate_column_names1 VALUES ('some name')");
                 stmt.execute("CREATE TABLE test_jdbc_duplicate_column_names2 (name String ) ORDER BY ()");
+                waitForTableOnAllReplicas("test_jdbc_duplicate_column_names2");
                 stmt.execute("INSERT INTO test_jdbc_duplicate_column_names2 VALUES ('another name')");
 
                 try (ResultSet rs = stmt.executeQuery("SELECT * FROM test_jdbc_duplicate_column_names1, test_jdbc_duplicate_column_names2")) {
@@ -1961,6 +1975,7 @@ public class StatementTest extends JdbcIntegrationTest {
 
                 stmt.execute("DROP TABLE IF EXISTS test_unknown_statement_test");
                 stmt.execute("CREATE TABLE test_unknown_statement_test (v Int32) ORDER BY ()");
+                waitForTableOnAllReplicas("test_unknown_statement_test");
 
                 // INSERT via execute(...) must not produce a ResultSet and should return false
                 boolean hasResultSet = stmt.execute("INSERT INTO test_unknown_statement_test VALUES (1);");
