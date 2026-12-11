@@ -504,10 +504,10 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | Scenario                    | Property(ies)                                         | Builder methods                                      |
 |-----------------------------|------------------------------------------------------|------------------------------------------------------|
 | HTTPS with public CA        | -                                                    | `addEndpoint("https://host:8443")`                   |
-| Self-signed server cert     | `root_certificate`                                   | `setRootCertificate("/path/to/ca.crt")`              |
-| mTLS (client certificate)   | `ssl_auth`, `client_certificate`, `client_key`       | `useSSLAuthentication(true)`, `setClientCertificate(...)`, `setClientKey(...)` |
-| Trust store (JKS/PKCS12)    | `ssl_trust_store`, `ssl_trust_store_password`        | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
-| HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `setProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
+| Self-signed server cert     | `sslrootcert`                                        | `setRootCertificate("/path/to/ca.crt")`              |
+| mTLS (client certificate)   | `ssl_authentication`, `sslcert`, `ssl_key`           | `useSSLAuthentication(true)`, `setClientCertificate(...)`, `setClientKey(...)` |
+| Trust store (JKS/PKCS12)    | `trust_store`, `key_store_password`                  | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
+| HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `addProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
 
 See [SSLExamples](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/SSLExamples.java) for a runnable walkthrough and [authentication.md](authentication.md) for full details. See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 
