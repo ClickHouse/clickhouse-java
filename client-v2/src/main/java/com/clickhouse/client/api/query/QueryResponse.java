@@ -78,8 +78,9 @@ public class QueryResponse implements AutoCloseable {
      * <p>
      * If the response body was not read to the end, this method reads the rest of the result and discards it, so that
      * the connection pool can use the connection again. The server does not stop the query, so for a large result
-     * this method can take as long as the full query. To stop a query that runs, send {@code KILL QUERY} with
-     * {@link #getQueryId()}, without the session ID, from another thread while this method runs.
+     * this method can take as long as the full query. To stop a query that runs, call
+     * {@link com.clickhouse.client.api.Client#killQuery(String)} with {@link #getQueryId()} from another thread while
+     * this method runs.
      *
      * @throws Exception if the response cannot be closed
      */

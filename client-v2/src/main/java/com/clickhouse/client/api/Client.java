@@ -46,6 +46,7 @@ import com.clickhouse.client.api.serde.DataSerializationException;
 import com.clickhouse.client.api.serde.POJOFieldDeserializer;
 import com.clickhouse.client.api.serde.POJOFieldSerializer;
 import com.clickhouse.client.api.serde.POJOSerDe;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.client.api.transport.ClientNodeSelector;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
@@ -2811,6 +2812,71 @@ public class Client implements AutoCloseable {
         TransportRequest req = ongoingRequests.get(queryId);
         if (req != null) {
             req.cancel();
+        }
+    }
+
+    /**
+     * Stops a query on the server: sends {@code KILL QUERY WHERE query_id = '<queryId>'}.
+     * See {@link #killQuery(String, String)}.
+     *
+     * @param queryId - ID of the query to stop, for example {@link QueryResponse#getQueryId()}
+     */
+    public void killQuery(String queryId) {
+        killQuery(queryId, null);
+    }
+
+    /**
+     * <p>Stops a query on the server: sends {@code KILL QUERY ON CLUSTER <clusterName> WHERE query_id = '<queryId>'}.
+     * A {@code KILL QUERY} stops a query only on the server that gets it. Set a cluster name when the requests of
+     * the client can go to different servers of a cluster, for example through a load balancer.</p>
+     *
+     * <p>The method sends the {@code KILL QUERY} on a connection of the pool, without the session of the client
+     * (see {@link QuerySettings#clearSession()}): in the session of the query, the server rejects it with
+     * {@code SESSION_IS_LOCKED}. The method returns when the server accepted the {@code KILL QUERY}. When the query
+     * does not run (it ended or did not start), the method does nothing: it does not throw the
+     * {@code NOTHING_TO_KILL} error of servers with {@code kill_throw_if_noop} enabled (the default since
+     * ClickHouse 26.11).</p>
+     *
+     * <p>To stop a query whose response the application does not read to the end, call this method from another
+     * thread while {@link QueryResponse#close()} runs. The server stops the query only after it writes the next
+     * data to the response, so a {@code KILL QUERY} before {@code close()} can wait up to {@code http_send_timeout}
+     * of the server.</p>
+     *
+     * @param queryId - ID of the query to stop, for example {@link QueryResponse#getQueryId()}
+     * @param clusterName - name of the cluster, or {@code null} to stop the query only on the server that gets
+     *                    the {@code KILL QUERY}
+     * @throws ServerException if the server rejects the {@code KILL QUERY}, for example for an unknown cluster
+     * @throws ClickHouseException if the client cannot send the {@code KILL QUERY} or get its response
+     */
+    public void killQuery(String queryId, String clusterName) {
+        Objects.requireNonNull(queryId, "queryId should be not null");
+        String sql = "KILL QUERY"
+                + (clusterName == null ? "" : " ON CLUSTER " + SQLUtils.enquoteIdentifier(clusterName))
+                + " WHERE query_id = " + SQLUtils.enquoteLiteral(queryId);
+        int operationTimeout = getOperationTimeout();
+        try {
+            CompletableFuture<QueryResponse> future = query(sql, new QuerySettings().clearSession());
+            try (QueryResponse response = operationTimeout == 0
+                    ? future.get() : future.get(operationTimeout, TimeUnit.MILLISECONDS)) {
+                // nothing to read: the server stops the query
+            }
+        } catch (TimeoutException e) {
+            throw new ClientException("Operation has likely timed out after " + operationTimeout + " milliseconds.", e);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            Throwable cause = e instanceof ExecutionException ? e.getCause() : e;
+            if (cause instanceof ServerException
+                    && ((ServerException) cause).getCode() == ServerException.NOTHING_TO_KILL) {
+                // The query is not running (it ended or did not start): there is nothing to stop.
+                LOG.debug("Query was not killed because it is not running");
+                return;
+            }
+            if (cause instanceof ClickHouseException) {
+                throw (ClickHouseException) cause;
+            }
+            throw new ClientException("Failed to kill query", cause);
         }
     }
 
