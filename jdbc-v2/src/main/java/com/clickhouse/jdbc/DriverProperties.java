@@ -259,12 +259,12 @@ public enum DriverProperties {
 
     /**
      * Returns the values that the property accepts, or an empty list when the property has no fixed set of values.
-     * The list is a copy: a change of it does not change the choices of the property.
+     * A list of values is a copy: a change of it does not change the choices of the property.
      *
-     * @return a fixed-size list of the values
+     * @return a fixed-size list of the values, or an immutable empty list
      */
     public List<String> getChoices() {
-        return Arrays.asList(choices.toArray(new String[0]));
+        return choices.isEmpty() ? Collections.emptyList() : Arrays.asList(choices.toArray(new String[0]));
     }
 
 

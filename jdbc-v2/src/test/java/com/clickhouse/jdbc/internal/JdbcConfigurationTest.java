@@ -271,14 +271,23 @@ public class JdbcConfigurationTest {
             .filter(info -> info.name.equals(ClientConfigProperties.SSL_MODE.getKey())).findAny().orElseThrow();
         assertEquals(sslMode.choices[0], "DISABLED");
 
-        List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
-        parserChoices.set(0, "changed");
-        parserChoices.sort(Comparator.reverseOrder());
         List<String> expectedParserChoices = Arrays.asList(expected.get(DriverProperties.SQL_PARSER.getKey()));
-        assertEquals(DriverProperties.SQL_PARSER.getChoices(), expectedParserChoices);
-        DriverPropertyInfo parser = Arrays.stream(new Driver().getPropertyInfo(url, properties))
-            .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
-        assertEquals(Arrays.asList(parser.choices), expectedParserChoices);
+        List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
+        assertThrows(UnsupportedOperationException.class, () -> parserChoices.add("changed"));
+        assertThrows(UnsupportedOperationException.class, () -> parserChoices.remove(0));
+        try {
+            parserChoices.set(0, "changed");
+            parserChoices.sort(Comparator.reverseOrder());
+            assertEquals(DriverProperties.SQL_PARSER.getChoices(), expectedParserChoices);
+            DriverPropertyInfo parser = Arrays.stream(new Driver().getPropertyInfo(url, properties))
+                .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
+            assertEquals(Arrays.asList(parser.choices), expectedParserChoices);
+        } finally {
+            for (int i = 0; i < expectedParserChoices.size(); i++) {
+                parserChoices.set(i, expectedParserChoices.get(i));
+            }
+        }
+        assertEquals(DriverProperties.SCHEMA_TERM.getChoices(), List.of());
     }
 
     @DataProvider(name = "sslModeValues")
