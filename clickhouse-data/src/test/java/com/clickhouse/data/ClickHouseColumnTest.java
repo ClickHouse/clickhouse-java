@@ -221,6 +221,46 @@ public class ClickHouseColumnTest {
     }
 
     @Test(groups = { "unit" })
+    public void testDecimalPrecisionFollowsTheServer() {
+        // Decimal(P) is Decimal(P, 0) and a bare Decimal is Decimal(10, 0). The column used to keep the
+        // maximum precision of 76 for both, so the values were 32 bytes wide instead of 4, 8 or 16.
+        ClickHouseColumn column = ClickHouseColumn.of("v", "Decimal(9)");
+        Assert.assertEquals(column.getPrecision(), 9);
+        Assert.assertEquals(column.getScale(), 0);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.Decimal32.getByteLength());
+
+        column = ClickHouseColumn.of("v", "Decimal");
+        Assert.assertEquals(column.getPrecision(), 10);
+        Assert.assertEquals(column.getScale(), 0);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.Decimal64.getByteLength());
+
+        Assert.assertEquals(ClickHouseColumn.of("v", "Decimal(18)").getEstimatedLength(),
+                ClickHouseDataType.Decimal64.getByteLength());
+        Assert.assertEquals(ClickHouseColumn.of("v", "Decimal(38)").getEstimatedLength(),
+                ClickHouseDataType.Decimal128.getByteLength());
+        Assert.assertEquals(ClickHouseColumn.of("v", "Decimal(76)").getEstimatedLength(),
+                ClickHouseDataType.Decimal256.getByteLength());
+
+        column = ClickHouseColumn.of("v", "Decimal(9, 2)");
+        Assert.assertEquals(column.getPrecision(), 9);
+        Assert.assertEquals(column.getScale(), 2);
+        Assert.assertEquals(column.getEstimatedLength(), ClickHouseDataType.Decimal32.getByteLength());
+    }
+
+    @Test(groups = { "unit" })
+    public void testDecimalPrecisionInsideNestedTypes() {
+        ClickHouseColumn nullable = ClickHouseColumn.of("v", "Nullable(Decimal(9))");
+        Assert.assertTrue(nullable.isNullable());
+        Assert.assertEquals(nullable.getPrecision(), 9);
+
+        ClickHouseColumn array = ClickHouseColumn.of("v", "Array(Decimal(18))");
+        Assert.assertEquals(array.getArrayBaseColumn().getPrecision(), 18);
+        Assert.assertEquals(array.getArrayBaseColumn().getScale(), 0);
+        Assert.assertEquals(array.getArrayBaseColumn().getEstimatedLength(),
+                ClickHouseDataType.Decimal64.getByteLength());
+    }
+
+    @Test(groups = { "unit" })
     public void testArray() {
         ClickHouseColumn column = ClickHouseColumn.of("arr",
                 "Array(Array(Array(Array(Array(Map(LowCardinality(String), Tuple(Array(UInt8),LowCardinality(String))))))))");
