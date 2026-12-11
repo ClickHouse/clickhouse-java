@@ -1,0 +1,106 @@
+name: Review readiness
+
+# Labels a pull request "ready for review" or "not ready for review".
+#
+# The diff check rejects a line-ending change, a formatting-only Java or XML
+# diff, and a large format sweep around a small edit. New production Java
+# (src/main) must not use a class or package marked @Deprecated, and PMD's
+# performance rules must not fire on added lines. Deprecated types come from
+# the Temurin 21 JDK that runs this job and from @Deprecated types in this
+# repository. Test sources are not linted.
+#
+# The label job does not check out the pull request and does not run its
+# script, so that script never receives a token that can write. A pull request
+# from a fork still runs the check. Its token cannot change labels.
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+concurrency:
+  group: review-readiness-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Diff and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          # Full history so both the base tip and the pull request head are present
+          # after the fetch below. The checker reads blobs by commit, not the work tree.
+          fetch-depth: 0
+
+      - name: Fetch the base branch and the pull request head
+        run: |
+          git fetch --no-tags origin "${{ github.event.pull_request.base.ref }}"
+          git fetch --no-tags origin "pull/${{ github.event.pull_request.number }}/head"
+          git cat-file -e "${{ github.event.pull_request.base.sha }}^{commit}"
+          git cat-file -e "${{ github.event.pull_request.head.sha }}^{commit}"
+
+      - name: Install JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache PMD
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/clickhouse-java/pmd-bin-7.30.0
+          key: pmd-dist-7.30.0
+
+      - name: Self-test the checker
+        run: python3 .github/scripts/review_readiness.py --self-test
+
+      - name: Check the pull request diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/review_readiness.py --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      - name: Note fork label limit
+        if: always() && github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "Labels are not updated for a pull request opened from a fork." >> "$GITHUB_STEP_SUMMARY"
+
+  label:
+    name: Set review label
+    needs: analyze
+    if: >-
+      always() &&
+      needs.analyze.result != 'cancelled' &&
+      needs.analyze.result != 'skipped' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Set the ready or not-ready label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ github.event.pull_request.number }}
+          READY: ${{ needs.analyze.result == 'success' }}
+        run: |
+          set -eu
+          if [ "$READY" = "true" ]; then
+            add="ready for review"
+            remove="not ready for review"
+          else
+            add="not ready for review"
+            remove="ready for review"
+          fi
+          remove_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$remove")
+          gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${remove_enc}" || true
+          gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=${add}"
