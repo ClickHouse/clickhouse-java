@@ -134,4 +134,20 @@ public abstract class JdbcIntegrationTest extends BaseIntegrationTest {
                     sql -> client.queryAll(sql).stream().mapToLong(row -> row.getLong("matching_rows")).toArray());
         }
     }
+
+    /**
+     * Waits until each replica of the test cluster has started {@code table} in the test database: a replica is
+     * read-only until it has started the table. Call it after {@code CREATE TABLE} and before the first insert.
+     * Does nothing when the tests do not run on a cluster. In cluster mode, the test fails after about 10 s if a
+     * replica does not show the table as started in {@code system.replicas}.
+     *
+     * @param table table name as in {@code CREATE TABLE}, in the test database, without the database; one pair of
+     *              surrounding backquotes is removed
+     */
+    protected static void waitForTableOnAllReplicas(String table) {
+        String name = table.length() > 1 && table.startsWith("`") && table.endsWith("`")
+                ? table.substring(1, table.length() - 1) : table;
+        waitForAllReplicas("replicas",
+                "database = '" + getDatabase() + "' AND table = '" + name + "' AND is_readonly = 0", 1);
+    }
 }

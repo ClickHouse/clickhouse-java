@@ -71,6 +71,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement(
                         "INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -165,6 +166,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_round_trip_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (id Int32, arr Array(Int32), tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -193,6 +195,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_null_default_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (id Int32, arr Array(Int32) DEFAULT [1, 2], tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -274,6 +277,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expected = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -320,6 +324,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 byte[] raw = {0x00, (byte) 0xFF, (byte) 0x80, 0x41};
                 InputStream binary = new ByteArrayInputStream(raw);
                 InputStream ascii = utf8Stream("abcdef");
@@ -505,6 +510,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     for (int r = 0; r < values.size(); r++) {
@@ -617,6 +623,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     for (int r = 0; r < values.size(); r++) {
@@ -739,6 +746,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = writerStatement(connection, table,
                         "INSERT INTO " + table + " VALUES (?, ?)", 4)) {
                     for (int r = 0; r < values.size(); r++) {
@@ -786,6 +794,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expected = new ArrayList<>();
                 try (PreparedStatement ps = writerStatement(connection, table,
                         "INSERT INTO " + table + " VALUES (?, ?, ?)", 4)) {
@@ -858,6 +867,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expectedRows = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -911,6 +921,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     ps.setInt(1, 1);
@@ -1014,6 +1025,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     for (int r = 0; r < values.size(); r++) {
@@ -1052,6 +1064,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     byte[] buffer = {'A'};
@@ -1119,6 +1132,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table +
                         " (field1 String, field2 Int32, field3 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
@@ -1258,6 +1272,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
+                waitForTableOnAllReplicas(table);
                 Assert.assertTrue(ps instanceof WriterStatementImpl,
                         "INSERT into a plain table must keep using the RowBinary writer: " + sqlTemplate);
                 ps.setInt(1, 42);
@@ -1289,6 +1304,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (v1 Int32, v2 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(
@@ -1356,6 +1372,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = String.format(sqlTemplate, table);
                 try (PreparedStatement ps = connection.prepareStatement(sql)) {
                     Assert.assertEquals(ps instanceof WriterStatementImpl, expectWriter,
@@ -1433,6 +1450,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try {
+            waitForTableOnAllReplicas(table);
             try (Connection connection = getJdbcConnection(properties);
                  PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                 Assert.assertTrue(stmt instanceof WriterStatementImpl);
@@ -1539,6 +1557,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expectedRows = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -1578,6 +1597,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try {
+            waitForTableOnAllReplicas(table);
             try (Connection connection = getJdbcConnection(properties);
                  PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?)")) {
                 Assert.assertTrue(stmt instanceof WriterStatementImpl);
@@ -1624,6 +1644,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         Properties properties = new Properties();
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try {
+            waitForTableOnAllReplicas(table);
             try (Connection connection = getJdbcConnection(properties);
                  PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                 Assert.assertFalse(stmt instanceof WriterStatementImpl);

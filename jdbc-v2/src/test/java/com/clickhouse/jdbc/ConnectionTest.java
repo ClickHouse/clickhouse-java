@@ -565,6 +565,7 @@ public class ConnectionTest extends JdbcIntegrationTest {
             final String arrayType = "Array(" + baseType + ")";
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("CREATE TABLE " +tableName + " (v1 " + arrayType + ") ORDER BY ()");
+                waitForTableOnAllReplicas(tableName);
 
 
                 Struct tuple1 = conn.createStruct(baseType, new Object[]{"v1", (byte)10});
@@ -789,6 +790,7 @@ public class ConnectionTest extends JdbcIntegrationTest {
             final String tupleType = "Tuple(Int8, String, DateTime64)";
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("CREATE TABLE " + tableName +" (v1 " + tupleType + ") ORDER BY ()");
+                waitForTableOnAllReplicas(tableName);
 
                 final java.sql.Timestamp timePart = Timestamp.valueOf(LocalDateTime.now(ZoneId.of("America/Los_Angeles")));
                 timePart.setNanos(333000000);
