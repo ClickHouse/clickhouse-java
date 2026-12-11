@@ -246,7 +246,7 @@ public enum DriverProperties {
     DriverProperties(String key, String defaultValue, List<String> choices) {
         this.key = key;
         this.defaultValue = defaultValue;
-        this.choices = choices;
+        this.choices = Collections.unmodifiableList(choices);
     }
 
     public String getKey() {
@@ -257,6 +257,11 @@ public enum DriverProperties {
         return defaultValue;
     }
 
+    /**
+     * Returns the values that the property accepts, or an empty list when the property has no fixed set of values.
+     *
+     * @return an unmodifiable list of the values
+     */
     public List<String> getChoices() {
         return choices;
     }

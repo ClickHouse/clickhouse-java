@@ -52,7 +52,12 @@ public class JdbcConfiguration {
 
     static final String USER_DEFINED_PROPERTY_DESCRIPTION = "(User Defined)";
     private static final Map<String, String> PROPERTY_DESCRIPTIONS = propertyDescriptions();
-    private static final Map<String, List<String>> PROPERTY_CHOICES = propertyChoices();
+
+    /**
+     * The values that the driver accepts for {@code ssl_mode}: the choices of the client and the driver alias
+     * {@code none}, which the client does not accept.
+     */
+    private static final List<String> SSL_MODE_CHOICES = sslModeChoices();
 
     private final boolean disableFrameworkDetection;
     private final Map<String, Class<?>> typeMap;
@@ -439,6 +444,8 @@ public class JdbcConfiguration {
                 propertyInfo.description = PROPERTY_DESCRIPTIONS.get(clientProp.getKey());
                 propertyInfos.put(clientProp.getKey(), propertyInfo);
             }
+            setChoices(propertyInfo, clientProp == ClientConfigProperties.SSL_MODE ? SSL_MODE_CHOICES
+                    : clientProp.getChoices());
         }
 
         // Fill list of driver properties information, add not specified properties,
@@ -450,13 +457,7 @@ public class JdbcConfiguration {
                 propertyInfo.description = PROPERTY_DESCRIPTIONS.get(driverProp.getKey());
                 propertyInfos.put(driverProp.getKey(), propertyInfo);
             }
-        }
-
-        for (DriverPropertyInfo propertyInfo : propertyInfos.values()) {
-            List<String> choices = PROPERTY_CHOICES.get(propertyInfo.name);
-            if (choices != null) {
-                propertyInfo.choices = choices.toArray(new String[0]);
-            }
+            setChoices(propertyInfo, driverProp.getChoices());
         }
 
         listOfProperties = propertyInfos.values().stream().sorted(Comparator.comparing(o -> o.name)).collect(Collectors.toList());
@@ -473,26 +474,20 @@ public class JdbcConfiguration {
         return Collections.unmodifiableMap(descriptions);
     }
 
+    private static List<String> sslModeChoices() {
+        List<String> choices = new ArrayList<>(ClientConfigProperties.SSL_MODE.getChoices());
+        choices.add(SSL_MODE_NONE);
+        return Collections.unmodifiableList(choices);
+    }
+
     /**
-     * Returns the choices of each client and driver property that has choices, by property key: the values of
-     * {@link ClientConfigProperties#getChoices()} and {@link DriverProperties#getChoices()}, and for
-     * {@code ssl_mode} also the driver alias {@code none}. The lists are copies.
+     * Sets the choices of a property information when the property has choices. The array is new for each property
+     * information, because the caller can change {@link DriverPropertyInfo#choices}.
      */
-    private static Map<String, List<String>> propertyChoices() {
-        Map<String, List<String>> choices = new HashMap<>();
-        for (ClientConfigProperties property : ClientConfigProperties.values()) {
-            if (!property.getChoices().isEmpty()) {
-                choices.put(property.getKey(), new ArrayList<>(property.getChoices()));
-            }
+    private static void setChoices(DriverPropertyInfo propertyInfo, List<String> choices) {
+        if (!choices.isEmpty()) {
+            propertyInfo.choices = choices.toArray(new String[0]);
         }
-        for (DriverProperties property : DriverProperties.values()) {
-            if (!property.getChoices().isEmpty()) {
-                choices.put(property.getKey(), new ArrayList<>(property.getChoices()));
-            }
-        }
-        choices.get(ClientConfigProperties.SSL_MODE.getKey()).add(SSL_MODE_NONE);
-        choices.replaceAll((key, values) -> Collections.unmodifiableList(values));
-        return Collections.unmodifiableMap(choices);
     }
 
     /**

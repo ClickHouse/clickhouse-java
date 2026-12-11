@@ -271,15 +271,9 @@ public class JdbcConfigurationTest {
         assertEquals(sslMode.choices[0], "DISABLED");
 
         List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
-        String first = parserChoices.get(0);
-        parserChoices.set(0, "changed");
-        try {
-            DriverPropertyInfo parser = Arrays.stream(new Driver().getPropertyInfo(url, properties))
-                .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
-            assertEquals(parser.choices, expected.get(DriverProperties.SQL_PARSER.getKey()));
-        } finally {
-            parserChoices.set(0, first);
-        }
+        assertThrows(UnsupportedOperationException.class, () -> parserChoices.set(0, "changed"));
+        assertThrows(UnsupportedOperationException.class, () -> parserChoices.add("changed"));
+        assertEquals(DriverProperties.CUSTOM_SETTINGS.getChoices(), List.of());
     }
 
     @DataProvider(name = "sslModeValues")
