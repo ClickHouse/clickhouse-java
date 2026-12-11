@@ -68,6 +68,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, d Date, ts DateTime64(3, 'UTC'), "
                         + "dec Decimal(10, 2), s String, n Nullable(Date), tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -136,6 +137,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_null_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (" + columns + ") ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -165,6 +167,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_round_trip_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (id Int32, arr Array(Int32), tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -193,6 +196,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_null_default_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (id Int32, arr Array(Int32) DEFAULT [1, 2], tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -271,6 +275,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, n Nullable(String), d String DEFAULT 'x', s String, "
                         + "tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -317,6 +322,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, f FixedString(3), b String, a String, c String, "
                         + "tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -502,6 +508,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -614,6 +621,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, s String, tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -736,6 +744,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -783,6 +792,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, c String, s String) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -855,6 +865,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -908,6 +919,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -1011,6 +1023,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -1049,6 +1062,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (a String, b String, tail Int32) ORDER BY tail");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -1119,6 +1133,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table +
                         " (field1 String, field2 Int32, field3 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
@@ -1160,6 +1175,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (field1 Int32) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             final int[] closeAttempts = {0};
@@ -1255,6 +1271,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (id Int32) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
@@ -1289,6 +1306,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (v1 Int32, v2 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(
@@ -1353,6 +1371,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (a Int32, b Int32, c Nullable(Int32)) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -1428,6 +1447,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         Properties createProperties = new Properties();
         createProperties.setProperty(DriverProperties.serverSetting("allow_suspicious_low_cardinality_types"), "1");
         runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id", createProperties);
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -1473,6 +1493,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_agg_string_" + UUID.randomUUID().toString().replace('-', '_');
         String type = "AggregateFunction(any, String)";
         runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ") ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -1536,6 +1557,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try {
@@ -1573,6 +1595,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_int_null_string_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("CREATE TABLE " + table + " (id Int32, v Nullable(UInt64), s String,"
                 + " a SimpleAggregateFunction(anyLast, String), tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -1620,6 +1643,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
     public void testSqlStatementSendsStringForIntegerColumnToServer() throws Exception {
         String table = "writer_stmt_int_string_sql_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("CREATE TABLE " + table + " (id Int32, v UInt64, tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
