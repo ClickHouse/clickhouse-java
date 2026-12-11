@@ -705,15 +705,13 @@ def scan_symbols(tokens: list[Token]) -> tuple[FileSymbols, list[tuple[str, tupl
                     pending = False
                     i += 3
                     continue
-            if nxt and nxt.text == "Deprecated":
-                pending = True
-                i += 2
-                if i < len(tokens) and tokens[i].text == "(":
-                    i = _skip_parens(tokens, i)
-                continue
-            i += 2 if nxt else 1
+            # @Deprecated and @pkg.Deprecated stay pending across a following
+            # qualified annotation such as @org.foo.Bar or @Outer.Inner.
+            name, i = _read_dotted(tokens, i + 1)
             if i < len(tokens) and tokens[i].text == "(":
                 i = _skip_parens(tokens, i)
+            if name == "Deprecated" or name.endswith(".Deprecated"):
+                pending = True
             continue
         if token.kind == "ident" and token.text == "non":
             if (
@@ -925,6 +923,10 @@ def _match_deprecated(
             break
     if best and best.fqcn not in scope.symbols.declared_fqcns:
         return best
+    if len(parts) >= 2 and parts[0][:1].isupper():
+        nested = _resolve_nested(parts, index, scope)
+        if nested:
+            return nested
     if len(parts) == 1:
         return _resolve_simple(parts[0], index, scope)
     if parts and parts[0][:1].isupper():
@@ -942,6 +944,32 @@ def _match_deprecated(
     joined = ".".join(parts)
     if joined in index.packages and not _own_package(joined, scope):
         return joined
+    return None
+
+
+def _resolve_nested(
+    parts: list[str],
+    index: DeprecatedIndex,
+    scope: Scope,
+) -> DeprecatedType | None:
+    """Resolve Outer.Inner when only the nested type is deprecated."""
+    candidates = []
+    head = parts[0]
+    rest = ".".join(parts[1:])
+    if head in scope.explicit:
+        candidates.append(f"{scope.explicit[head]}.{rest}")
+    candidates.append(f"java.lang.{'.'.join(parts)}")
+    file_package = scope.symbols.package
+    if file_package and not scope.symbols.package_deprecated:
+        candidates.append(f"{file_package}.{'.'.join(parts)}")
+    for package in scope.stars:
+        if _own_package(package, scope):
+            continue
+        candidates.append(f"{package}.{'.'.join(parts)}")
+    for fqcn in candidates:
+        typ = index.types_by_fqcn.get(fqcn)
+        if typ and typ.fqcn not in scope.symbols.declared_fqcns:
+            return typ
     return None
 
 
@@ -1504,13 +1532,53 @@ def _test_symbols() -> None:
     )
     assert file_level
 
+    _symbols, deprecated = scan_symbols(
+        tokenize(
+            """
+            package demo;
+            @Deprecated
+            @com.example.Marker
+            public class Old {
+                public void live() {}
+            }
+            """
+        )
+    )
+    assert ("Old", ()) in deprecated
+
+    _symbols, deprecated = scan_symbols(
+        tokenize(
+            """
+            package demo;
+            public class Kept {
+                @Deprecated
+                @com.example.Marker
+                public void old() {}
+            }
+            """
+        )
+    )
+    assert deprecated == []
+
+    index = DeprecatedIndex()
+    index.add_type("demo.Old.Inner", "demo", "Inner", False)
+    app = FileSymbols("app", False, frozenset(), frozenset())
+    imported = _match_deprecated(["Old", "Inner"], index, Scope(app, {"Old": "demo.Old"}, frozenset()))
+    assert isinstance(imported, DeprecatedType) and imported.fqcn == "demo.Old.Inner"
+    same_package = FileSymbols("demo", False, frozenset(), frozenset())
+    local = _match_deprecated(["Old", "Inner"], index, Scope(same_package, {}, frozenset()))
+    assert isinstance(local, DeprecatedType) and local.fqcn == "demo.Old.Inner"
+    starred = _match_deprecated(["Old", "Inner"], index, Scope(app, {}, frozenset({"demo"})))
+    assert isinstance(starred, DeprecatedType) and starred.fqcn == "demo.Old.Inner"
+
 
 def _test_class_parser() -> None:
     index = jdk_deprecated_index(java_home())
-    assert "java.util.Observable" in index.types_by_fqcn
-    assert "java.lang.Compiler" in index.types_by_fqcn
-    assert "java.lang.String" not in index.types_by_fqcn
-    assert "java.util.Date" not in index.types_by_fqcn
+    assert "java.util.Observable" in index.types_by_fqcn, "java.util.Observable"
+    # Compiler was removed from the JDK after 17. SecurityManager stays deprecated.
+    assert "java.lang.SecurityManager" in index.types_by_fqcn, "java.lang.SecurityManager"
+    assert "java.lang.String" not in index.types_by_fqcn, "java.lang.String"
+    assert "java.util.Date" not in index.types_by_fqcn, "java.util.Date"
     observable = index.types_by_fqcn["java.util.Observable"]
     assert observable.simple == "Observable"
     assert observable.package == "java.util"
