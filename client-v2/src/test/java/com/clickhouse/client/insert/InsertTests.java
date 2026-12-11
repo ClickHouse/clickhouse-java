@@ -58,6 +58,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
@@ -197,6 +198,7 @@ public class InsertTests extends BaseIntegrationTest {
         commandSettings.serverSetting("allow_experimental_json_type", "1");
         client.execute("DROP TABLE IF EXISTS " + tableName, commandSettings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
         client.execute(createSQL, commandSettings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
+        waitForTableOnAllReplicas(client, tableName);
 
         client.register(PojoWithJSON.class, client.getTableSchema(tableName));
         PojoWithJSON pojo = new PojoWithJSON();
@@ -876,6 +878,7 @@ public class InsertTests extends BaseIntegrationTest {
     protected void initTable(String tableName, String createTableSQL, CommandSettings settings) throws Exception {
         client.execute("DROP TABLE IF EXISTS " + tableName, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
         client.execute(createTableSQL, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
+        waitForTableOnAllReplicas(client, tableName);
     }
 
     private boolean isVersionMatch(String versionExpression) {

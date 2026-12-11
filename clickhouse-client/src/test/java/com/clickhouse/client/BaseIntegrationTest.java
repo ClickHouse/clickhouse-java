@@ -6,6 +6,7 @@ import org.testng.annotations.BeforeTest;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 
@@ -62,6 +63,16 @@ public abstract class BaseIntegrationTest {
         return ClickHouseServerForTest.isCloud();
     }
 
+    /**
+     * Server settings that make a query see the inserts of earlier requests. On ClickHouse Cloud, each
+     * request can go to another replica, and that replica can answer before it has the new data.
+     * Empty outside ClickHouse Cloud: there, the cluster test environment waits for every replica
+     * on insert ({@code insert_quorum}).
+     */
+    protected Map<String, String> readYourWritesSettings() {
+        return isCloud() ? Collections.singletonMap("select_sequential_consistency", "1") : Collections.emptyMap();
+    }
+
     protected String getConnectionProtocol() {
         if (isCloud()) {
             return "https";
@@ -82,8 +93,15 @@ public abstract class BaseIntegrationTest {
         return ClickHouseServerForTest.isCluster();
     }
 
+    /**
+     * @return name of the cluster in the cluster mode, {@code null} otherwise
+     */
+    protected static String getClusterName() {
+        return ClickHouseServerForTest.isCluster() ? "test_cluster" : null;
+    }
+
     protected static String onCluster() {
-        return ClickHouseServerForTest.isCluster() ? " ON CLUSTER 'test_cluster'" : "";
+        return ClickHouseServerForTest.isCluster() ? " ON CLUSTER '" + getClusterName() + "'" : "";
     }
 
     /**

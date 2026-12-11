@@ -70,20 +70,25 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
 
     protected final Calendar defaultCalendar;
 
-    private final String originalSql;
+    protected final String originalSql;
     private final String[] values; // temp value holder (set can be called > once)
     private final List<StringBuilder> batchValues; // composed value statements
-    private final ParsedPreparedStatement parsedPreparedStatement;
+    protected final ParsedPreparedStatement parsedPreparedStatement;
     private final boolean insertStmtWithValues;
     private final String valueListTmpl;
     private final int[] paramPositionsInDataClause;
 
-    private final int argCount;
+    protected final int argCount;
 
     private final ParameterMetaData parameterMetaData;
     private ResultSetMetaData resultSetMetaData = null;
 
     public PreparedStatementImpl(ConnectionImpl connection, String sql, ParsedPreparedStatement parsedStatement) throws SQLException {
+        this(connection, sql, parsedStatement, true);
+    }
+
+    protected PreparedStatementImpl(ConnectionImpl connection, String sql, ParsedPreparedStatement parsedStatement,
+                                    boolean allocateLegacyBuffers) throws SQLException {
         super(connection);
         this.isPoolable = true; // PreparedStatement is poolable by default
         this.originalSql = sql;
@@ -91,8 +96,18 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         this.argCount = parsedStatement.getArgCount();
 
         this.defaultCalendar = connection.defaultCalendar;
+        this.parameterMetaData = new ParameterMetaDataImpl(this.argCount);
+
+        if (!allocateLegacyBuffers) {
+            this.values = null;
+            this.paramPositionsInDataClause = new int[0];
+            this.batchValues = Collections.emptyList();
+            this.valueListTmpl = "";
+            this.insertStmtWithValues = false;
+            return;
+        }
+
         this.values = new String[argCount];
-        this.parameterMetaData = new ParameterMetaDataImpl(this.values.length);
 
         int valueListStartPos = parsedStatement.getAssignValuesListStartPosition();
         int valueListStopPos = parsedStatement.getAssignValuesListStopPosition();
@@ -156,6 +171,14 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         return (int) super.executeUpdateImpl(buildSQL(), localSettings);
     }
 
+    protected void setParameterValue(int parameterIndex, Object x) throws SQLException {
+        setParameterValue(parameterIndex, x, null);
+    }
+
+    protected void setParameterValue(int parameterIndex, Object x, Long length) throws SQLException {
+        values[parameterIndex - 1] = encodeObject(x, length);
+    }
+
     @Override
     public void setNull(int parameterIndex, int sqlType) throws SQLException {
         ensureOpen();
@@ -165,61 +188,61 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBoolean(int parameterIndex, boolean x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setByte(int parameterIndex, byte x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setShort(int parameterIndex, short x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setInt(int parameterIndex, int x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setLong(int parameterIndex, long x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setFloat(int parameterIndex, float x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setDouble(int parameterIndex, double x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setBigDecimal(int parameterIndex, BigDecimal x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
@@ -246,7 +269,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, (long) length);
+        setParameterValue(parameterIndex, x, (long) length);
     }
 
     @Override
@@ -270,7 +293,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType);
-        values[parameterIndex-1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
@@ -278,7 +301,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType);
-        values[parameterIndex-1] = encodeObject(x, (long) scaleOrLength);
+        setParameterValue(parameterIndex, x, (long) scaleOrLength);
     }
 
     @Override
@@ -286,20 +309,20 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        values[parameterIndex-1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        values[parameterIndex-1] = encodeObject(x, (long) scaleOrLength);
+        setParameterValue(parameterIndex, x, (long) scaleOrLength);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
@@ -399,19 +422,19 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setBlob(int parameterIndex, Blob x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setClob(int parameterIndex, Clob x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setArray(int parameterIndex, Array x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
@@ -429,8 +452,8 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                             connection.getSchema(), connection.getCatalog(),
                             tSchema.getTableName(), JdbcUtils.DATA_TYPE_CLASS_MAP, connection.getTypeMap());
                 } catch (Exception e) {
-                    // Don't log the raw SQL (may carry sensitive literals); the cause is enough to diagnose.
-                    LOG.warn("Failed to resolve result-set metadata for prepared statement; "
+                    // The SQL is not logged: it may carry sensitive literals.
+                    LOG.debug("Failed to resolve result-set metadata for prepared statement; "
                             + "falling back to untyped metadata", e);
                 }
             }
@@ -484,33 +507,33 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        values[parameterIndex - 1] = encodeObject(DataTypeUtils.toLocalDate(x, tz));
+        setParameterValue(parameterIndex, DataTypeUtils.toLocalDate(x, tz));
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        values[parameterIndex - 1] = encodeObject(DataTypeUtils.toLocalTime(x, tz));
+        setParameterValue(parameterIndex, DataTypeUtils.toLocalTime(x, tz));
     }
 
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        values[parameterIndex - 1] = encodeObject(DataTypeUtils.toZonedDateTime(x, tz));
+        setParameterValue(parameterIndex, DataTypeUtils.toZonedDateTime(x, tz));
     }
 
     @Override
     public void setNull(int parameterIndex, int sqlType, String typeName) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(null);
+        setParameterValue(parameterIndex, null);
     }
 
     @Override
     public void setURL(int parameterIndex, URL x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     /**
@@ -537,103 +560,103 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setNString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setParameterValue(parameterIndex, x, length);
     }
 
     @Override
     public void setNClob(int parameterIndex, NClob x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setSQLXML(int parameterIndex, SQLXML x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setParameterValue(parameterIndex, x, length);
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setParameterValue(parameterIndex, x, length);
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x, length);
+        setParameterValue(parameterIndex, x, length);
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        values[parameterIndex - 1] = encodeObject(x);
+        setParameterValue(parameterIndex, x);
     }
 
     @Override
@@ -752,7 +775,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                         "executeUpdate(String, String[]) cannot be called in PreparedStatement or CallableStatement!",
                 ExceptionUtils.SQL_STATE_WRONG_OBJECT_TYPE);
     }
-    private String encodeObject(Object x) throws SQLException {
+    protected String encodeObject(Object x) throws SQLException {
         return encodeObject(x, null);
     }
     
@@ -761,7 +784,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     private static final char O_BRACKET = '[';
     private static final char C_BRACKET = ']';
 
-    private String encodeObject(Object x, Long length) throws SQLException {
+    protected String encodeObject(Object x, Long length) throws SQLException {
         try {
             if (x == null) {
                 return "NULL";
@@ -861,7 +884,6 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
 
             return SQLUtils.escapeSingleQuotes(x.toString()); //Escape single quotes
         } catch (Exception e) {
-            LOG.error("Error encoding object", e);
             throw new SQLException("Error encoding object", ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
     }
@@ -988,7 +1010,6 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
 
             reader.close();
         } catch (IOException e) {
-            LOG.error("Error reading string from input stream", e);
             throw new SQLException("Error reading string from input stream", ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
 
@@ -999,7 +1020,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         }
     }
 
-    private void isValidForTargetType(Object value, int targetType) throws SQLException {
+    void isValidForTargetType(Object value, int targetType) throws SQLException {
         if (value == null) {
             return; // NULL is handled in encoding and server checks if value can be NULL
         }

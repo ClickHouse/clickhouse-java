@@ -12,6 +12,7 @@ Main modules:
 
 - `clickhouse-data`: shared data types and low-level conversion utilities
 - `clickhouse-client` and `clickhouse-http-client`: legacy v1 client stack
+- `clickhouse-annotation-processor`: annotation processors that the build of `client-v2` and `jdbc-v2` uses (not published)
 - `client-v2`: current HTTP client implementation
 - `clickhouse-jdbc` and `jdbc-v2`: JDBC drivers and compatibility layers
 - `clickhouse-r2dbc`: R2DBC integration
@@ -51,7 +52,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 
 ## Editing expectations
 
-- Identify the affected module before editing.
+- Identify the affected module before editing. `docs/source-map.md` maps packages, classes, and stack traces to modules.
 - Read nearby code and follow existing local patterns before introducing new abstractions.
 - Prefer focused tests near the affected module over repo-wide runs.
 
@@ -122,6 +123,14 @@ For review requests, follow `docs/ai-review.md` as the shared review standard ac
 
 Before treating implementation work as done, self-review your own diff against `docs/ai-review.md` —
 not only when a review is explicitly requested.
+
+## Issue triage
+
+To set, check, or explain the Priority of an issue, follow [`.claude/skills/issue-priority/SKILL.md`](.claude/skills/issue-priority/SKILL.md). It is the single source of truth for the priority rules.
+
+To classify an issue (its impacts, its area, and its native classes), follow [`.claude/skills/issue-classification/SKILL.md`](.claude/skills/issue-classification/SKILL.md).
+
+A vulnerability that is not public yet goes into a private security report (**Security** → **Report a vulnerability**), never into an issue or a pull request. The classification skill defines such a vulnerability, and the priority skill says how to handle the public issue.
 
 ## Optional nested AGENTS.md
 

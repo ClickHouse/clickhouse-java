@@ -32,6 +32,8 @@ import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.data.ClickHouseDataType;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public class ParameterizedQueryTest extends BaseIntegrationTest {
 
     private Client client;
@@ -234,6 +236,7 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table + "(" + column + " String) "
             + "ORDER BY tuple()").get();
+        waitForTableOnAllReplicas(client, table);
         client.query(
             "INSERT INTO " + table + "(" + column + ") VALUES ('" + paramValue + "')").get();
         try (QueryResponse r = client.query(
@@ -275,7 +278,7 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
     private Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         boolean isSecure = isCloud();
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
             .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isSecure)
             .setUsername("default")
             .setPassword(ClickHouseServerForTest.getPassword())
@@ -283,6 +286,8 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
             .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
             .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
             .serverSetting(ServerSettings.ASYNC_INSERT, "0");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 
     private void prepareDataSet(String table, List<String> columns, List<Supplier<Object>> valueGenerators,
@@ -303,6 +308,7 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), settings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
             // Insert data
             StringBuilder insertStmtBuilder = new StringBuilder();
@@ -377,6 +383,30 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
             { "Nullable(Decimal128(8))" },
             { "Nullable(Date)" },
         };
+    }
+
+    @Test(groups = {"integration"})
+    void testContainerQueryParameters() throws Exception {
+        Map<String, Integer> mapParam = new java.util.LinkedHashMap<>();
+        mapParam.put("a", 1);
+        mapParam.put("b", 2);
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("m", mapParam);
+        params.put("arr", new int[] {10, 20, 30});
+        params.put("nested", Arrays.asList(Arrays.asList("x", null), Collections.singletonList("y")));
+
+        try (QueryResponse response = client.query(
+                "SELECT {m:Map(String, Int32)} AS m, {arr:Array(Int32)} AS arr, "
+                        + "{nested:Array(Array(Nullable(String)))} AS nested",
+                params).get();
+             ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response)) {
+            Assert.assertNotNull(reader.next());
+            Assert.assertEquals(reader.<Map<String, Integer>>readValue("m"), mapParam);
+            Assert.assertEquals(reader.getIntArray("arr"), new int[] {10, 20, 30});
+            Assert.assertEquals(reader.getList("nested"),
+                    Arrays.asList(Arrays.asList("x", null), Collections.singletonList("y")));
+        }
     }
 
 }

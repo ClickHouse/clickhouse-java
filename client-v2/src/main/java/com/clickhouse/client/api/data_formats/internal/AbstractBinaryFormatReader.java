@@ -40,7 +40,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAmount;
@@ -296,6 +295,10 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
         } finally {
             lastNextCallTs = System.currentTimeMillis();
         }
+    }
+
+    protected Map<String, Object> wrapRecord(Object[] record) {
+        return new RecordWrapper(record, schema);
     }
 
     protected void endReached() {
@@ -663,7 +666,7 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
             case Date:
             case Date32:
                 LocalDate date = getLocalDate(index);
-                return date == null ? null : date.atStartOfDay(ZoneId.of("UTC")).toInstant();
+                return date == null ? null : date.atStartOfDay(DataTypeConverter.UTC_ZONE_ID).toInstant();
             case Time:
             case Time64:
                 LocalDateTime dt = getLocalDateTime(index);
@@ -706,7 +709,7 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
     static Instant objectToInstant(Object value) {
         if (value instanceof LocalDateTime) {
             LocalDateTime dateTime = (LocalDateTime) value;
-            return Instant.from(dateTime.atZone(ZoneId.of("UTC")));
+            return Instant.from(dateTime.atZone(DataTypeConverter.UTC_ZONE_ID));
         } else if (value instanceof ZonedDateTime) {
             ZonedDateTime dateTime = (ZonedDateTime) value;
             return dateTime.toInstant();

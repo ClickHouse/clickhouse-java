@@ -6,6 +6,8 @@ import com.clickhouse.benchmark.clients.ConcurrentQueryClient;
 import com.clickhouse.benchmark.clients.Deserializers;
 import com.clickhouse.benchmark.clients.InsertClient;
 import com.clickhouse.benchmark.clients.JDBCInsert;
+import com.clickhouse.benchmark.clients.JDBCPreparedStatementInsert;
+import com.clickhouse.benchmark.clients.JDBCPreparedStatementQuery;
 import com.clickhouse.benchmark.clients.JDBCQuery;
 import com.clickhouse.benchmark.clients.MixedWorkload;
 import com.clickhouse.benchmark.clients.QueryClient;
@@ -145,7 +147,9 @@ public class BenchmarkRunner {
         map.put("writer", Serializers.class.getName());
         map.put("mixed", MixedWorkload.class.getName());
         map.put("jq", JDBCQuery.class.getName());
+        map.put("jqp", JDBCPreparedStatementQuery.class.getName());
         map.put("ji", JDBCInsert.class.getName());
+        map.put("jis", JDBCPreparedStatementInsert.class.getName());
         map.put("ws", WriteStream.class.getName());
         return map;
     }

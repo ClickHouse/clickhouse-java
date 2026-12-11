@@ -116,6 +116,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotEquals;
@@ -679,6 +680,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         "Unexpected error message: " + e.getMessage());
             }
 
+            try (QueryResponse response = client.query("SELECT * FROM remote('127.0.0.2:1', system.one)", querySettings)
+                    .get(10, TimeUnit.SECONDS)) {
+                Assert.fail("Expected exception");
+            } catch (ServerException e) {
+                e.printStackTrace();
+                Assert.assertEquals(e.getCode(), 519);
+                Assert.assertTrue(e.getMessage().startsWith("Code: 519. DB::NetException: All attempts to get table structure failed."),
+                        "Unexpected error message: " + e.getMessage());
+            }
+
 
             try (QueryResponse response = client.query("CREATE TABLE table_from_csv ORDER BY () AS SELECT * FROM file('empty.csv') ", querySettings)
                     .get(1, TimeUnit.SECONDS)) {
@@ -856,7 +867,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         "Code: 901. DB::Exception: I write, erase, rewrite " +
                                 "Erase again, and then " +
                                 "A poppy blooms" +
-                                " (by Katsushika Hokusai)"}
+                                " (by Katsushika Hokusai)"},
+                {279, "Code: 279. DB::NetException: All connection tries failed. Log: \n\n" +
+                        "Code: 210. DB::NetException: Connection refused (127.0.0.2:1). (NETWORK_ERROR)\n",
+                        "Code: 279. DB::NetException: All connection tries failed. Log: " +
+                                "Code: 210. DB::NetException: Connection refused (127.0.0.2:1). (NETWORK_ERROR)"},
+                {999, "Code: 999. Coordination::Exception: Connection loss. (KEEPER_EXCEPTION)",
+                        "Code: 999. Coordination::Exception: Connection loss. (KEEPER_EXCEPTION)"},
+                {60, "Code: 600. DB::Exception: message in the data\nCode: 60. DB::Exception: Unknown table",
+                        "Code: 60. DB::Exception: Unknown table"}
         };
     }
 
@@ -1215,6 +1234,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
             try (CommandResponse resp = client.execute("CREATE TABLE test_omm_table ( val String) ORDER BY () ").get()) {
             }
+            waitForTableOnAllReplicas(client, "test_omm_table");
 
             QuerySettings settings = new QuerySettings()
                     .serverSetting("send_progress_in_http_headers", "1")
@@ -1274,9 +1294,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "testUserAgentHasCompleteProductName_dataProvider")
     public static Object[][] testUserAgentHasCompleteProductName_dataProvider() {
         return new Object[][] {
-                { "", Pattern.compile("clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; hc:ahc_[\\d.]+\\)") },
-                { "test-client/1.0", Pattern.compile("test-client/1.0 clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; hc:ahc_[\\d.]+\\)")},
-                { "test-client/", Pattern.compile("test-client/ clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; hc:ahc_[\\d.]+\\)")}};
+                { "", Pattern.compile("clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; arch:[^;()]+; hc:ahc_[\\d.]+\\)") },
+                { "test-client/1.0", Pattern.compile("test-client/1.0 clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; arch:[^;()]+; hc:ahc_[\\d.]+\\)")},
+                { "test-client/", Pattern.compile("test-client/ clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; arch:[^;()]+; hc:ahc_[\\d.]+\\)")}};
     }
 
     @Test(dataProvider = "testClientNameDataProvider")
@@ -2925,6 +2945,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testStickyReplica() {
+        if (isCloud()) {
+            // https://clickhouse.com/docs/products/cloud/features/infrastructure/replica-aware-routing
+            throw new SkipException("Replica-aware routing is not enabled on the Cloud test service");
+        }
         final String replicaKey = UUID.randomUUID().toString();
         QuerySettings stickyReplica = new QuerySettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaKey);
 

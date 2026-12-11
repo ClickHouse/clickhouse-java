@@ -7,6 +7,7 @@ import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.ParsedPreparedStatement;
@@ -18,6 +19,9 @@ import java.io.InputStream;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
@@ -34,8 +38,12 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
+import java.util.function.IntFunction;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,14 +57,55 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
 
+    /**
+     * Column types that take a {@code String} value: text types, and types that hold a {@code String} as it is.
+     */
+    private static final Set<ClickHouseDataType> STRING_VALUE_TYPES = EnumSet.of(
+            ClickHouseDataType.String, ClickHouseDataType.FixedString, ClickHouseDataType.Enum8,
+            ClickHouseDataType.Enum16, ClickHouseDataType.JSON, ClickHouseDataType.Dynamic, ClickHouseDataType.Variant);
+
+    /**
+     * Default maximum size of the read buffer of the stream setters, in bytes or characters.
+     */
+    private static final int DEFAULT_STREAM_BUFFER_SIZE = 8192;
+
+    /**
+     * Largest value of a stream setter, in bytes or characters: the largest array length that the JVM allocates,
+     * as in {@link ByteArrayOutputStream}.
+     */
+    private static final int MAX_STREAM_VALUE_LENGTH = Integer.MAX_VALUE - 8;
+
+    /**
+     * Number of reads in a row that return 0, after which a stream setter takes the stream as ended. A stream can
+     * return 0 before its end, for example {@code AudioInputStream} while it has only a part of a frame.
+     */
+    private static final int MAX_ZERO_READS_IN_A_ROW = 1000;
+
     private ByteArrayOutputStream out;
     private ClickHouseBinaryFormatWriter writer;
     private final TableSchema tableSchema;
+    private final int streamBufferSize;
 
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
                                ParsedPreparedStatement parsedStatement)
             throws SQLException {
+        this(connection, originalSql, tableSchema, parsedStatement, DEFAULT_STREAM_BUFFER_SIZE);
+    }
+
+    /**
+     * @param streamBufferSize maximum size of one read of the stream setters, in bytes for an
+     *                         {@code InputStream} and in characters for a {@code Reader}. It is also the first
+     *                         size of the value array when the length is unknown or larger.
+     * @throws IllegalArgumentException when {@code streamBufferSize} is not positive
+     */
+    public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
+                               ParsedPreparedStatement parsedStatement, int streamBufferSize)
+            throws SQLException {
         super(connection, originalSql, parsedStatement);
+        if (streamBufferSize <= 0) {
+            throw new IllegalArgumentException("Stream buffer size must be positive: " + streamBufferSize);
+        }
+        this.streamBufferSize = streamBufferSize;
 
         if (parsedStatement.getInsertColumns() != null) {
             List<ClickHouseColumn> insertColumns = new ArrayList<>();
@@ -83,6 +132,24 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         out = new ByteArrayOutputStream();
         writer = new RowBinaryFormatWriter(out, tableSchema, tableSchema.hasDefaults() ?
                 ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary);
+    }
+
+    /**
+     * The writer knows the column types, so it does not cast a {@code String} to another type: a {@code String} is
+     * written only to a column of a type in {@link #STRING_VALUE_TYPES}. Values of a matching type are the
+     * responsibility of the application.
+     */
+    private void checkValueType(int parameterIndex, Object value) throws SQLException {
+        List<ClickHouseColumn> columns = tableSchema.getColumns();
+        if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
+            ClickHouseColumn column = columns.get(parameterIndex - 1);
+            // The value type of an AggregateFunction is the type of its argument, but its value is a state.
+            if (column.isAggregateFunction() || !STRING_VALUE_TYPES.contains(column.getValueDataType())) {
+                throw new SQLException("Cannot convert a String value to " + column.getOriginalTypeName()
+                        + " for column '" + column.getColumnName() + "' (parameter " + parameterIndex + ")",
+                        ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+            }
+        }
     }
 
     @Override
@@ -198,13 +265,16 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setString(parameterIndex, x);
     }
 
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         ensureOpen();
-
+        // the writer keeps the value until the row is committed, so a later change of the caller's array must not
+        // change it
+        writer.setValue(parameterIndex, x == null ? null : x.clone());
     }
 
     @Override
@@ -224,69 +294,240 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, int length) throws SQLException {
-        ensureOpen();
+        setAsciiStream(parameterIndex, x, (long) length);
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE)));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, length)));
     }
 
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, length)));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, int length) throws SQLException {
-        ensureOpen();
+        setBinaryStream(parameterIndex, x, (long) length);
     }
-
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, length));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, int length) throws SQLException {
-        ensureOpen();
+        setCharacterStream(parameterIndex, x, (long) length);
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, length)));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, Long.MAX_VALUE)));
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x) throws SQLException {
-        ensureOpen();
-
+        setCharacterStream(parameterIndex, x);
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
-        ensureOpen();
+        setCharacterStream(parameterIndex, x, length);
+    }
 
+    /**
+     * @return {@code true} for a {@code String} or {@code FixedString} column (also inside
+     *         {@code SimpleAggregateFunction}), for which the writer sends the bytes of a value as they are
+     */
+    private boolean isStringColumn(int parameterIndex) {
+        ClickHouseColumn column = tableSchema.getColumnByIndex(parameterIndex);
+        if (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+            column = column.getNestedColumns().get(0);
+        }
+        switch (column.getDataType()) {
+            case String:
+            case FixedString:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Returns the value of a character stream parameter for the writer: the UTF-8 bytes for a {@code String} or
+     * {@code FixedString} column, and a {@code String} for a column that the writer converts from text.
+     */
+    private Object textValue(int parameterIndex, char[] chars) {
+        if (chars == null || !isStringColumn(parameterIndex)) {
+            return chars == null ? null : new String(chars);
+        }
+        ByteBuffer utf8 = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
+        byte[] bytes = new byte[utf8.remaining()];
+        utf8.get(bytes);
+        return bytes;
+    }
+
+    /**
+     * Returns the value of an ASCII or Unicode stream parameter (UTF-8 text) for the writer: the bytes for a
+     * {@code String} or {@code FixedString} column, and a {@code String} for a column that the writer converts from
+     * text.
+     */
+    private Object textValue(int parameterIndex, byte[] utf8) {
+        return utf8 == null || isStringColumn(parameterIndex) ? utf8 : new String(utf8, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads a part of a stream into {@code buffer}, as {@link InputStream#read(byte[], int, int)} and
+     * {@link Reader#read(char[], int, int)} do.
+     */
+    @FunctionalInterface
+    private interface StreamRead<T> {
+        int read(T buffer, int offset, int max) throws IOException;
+    }
+
+    /**
+     * Reads the bytes of a stream parameter, as {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)}
+     * says.
+     *
+     * @return the bytes, or {@code null} when {@code x} is {@code null}
+     */
+    private byte[] readStream(int parameterIndex, InputStream x, long length) throws SQLException {
+        checkStreamLength(parameterIndex, length);
+        return x == null ? null : readStream(parameterIndex, length, x::read, byte[]::new, Arrays::copyOf);
+    }
+
+    /**
+     * Reads the characters of a character stream parameter, as
+     * {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)} says.
+     *
+     * @return the characters, or {@code null} when {@code x} is {@code null}
+     */
+    private char[] readStream(int parameterIndex, Reader x, long length) throws SQLException {
+        checkStreamLength(parameterIndex, length);
+        return x == null ? null : readStream(parameterIndex, length, x::read, char[]::new, Arrays::copyOf);
+    }
+
+    /**
+     * Reads a stream parameter into one destination array, in reads of at most the stream buffer size. The writer
+     * keeps only the value, so the stream is read when the parameter is set. A length that is not larger than the
+     * buffer size gives a destination of that length at the first step. Else the destination starts at the buffer
+     * size and doubles, up to the length, each time it is full. A stream that ends exactly when the destination is
+     * full, with no length or before its length, makes it grow once more before the end is seen. A read that returns
+     * -1 ends the stream. A read that returns 0 is repeated, because a stream can return 0 before its end (for
+     * example {@code AudioInputStream}, while it has only a part of a frame or when the room is less than one frame).
+     * When the room is less than the buffer size (or the rest of the length), the destination grows first.
+     * {@link #MAX_ZERO_READS_IN_A_ROW} reads in a row that return 0 with that full room end the stream, so that a
+     * stream that returns 0 at its end cannot make the loop spin.
+     *
+     * @param parameterIndex index of the parameter, for the error message
+     * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
+     *                       the stream
+     * @param source         reads a part of the stream into the destination
+     * @param newArray       makes an array of a given length
+     * @param copyOf         copies an array to a given length
+     * @return the bytes or characters
+     * @throws SQLException when the stream ends before {@code length}, a read returns more than requested, the
+     *                      destination must grow above the largest array, or the stream cannot be read
+     */
+    private <T> T readStream(int parameterIndex, long length, StreamRead<T> source, IntFunction<T> newArray,
+                             BiFunction<T, Integer, T> copyOf) throws SQLException {
+        try {
+            int capacity = (int) Math.min(length, streamBufferSize);
+            T destination = newArray.apply(capacity);
+            int filled = 0;
+            int zeroReads = 0;
+            while (filled < length) {
+                int maxReadSize = (int) Math.min(streamBufferSize, length - filled);
+                int readSize = Math.min(maxReadSize, capacity - filled);
+                int readCount = readSize == 0 ? 0 : source.read(destination, filled, readSize);
+                if (readCount > readSize) {
+                    throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
+                }
+                if (readCount > 0) {
+                    filled += readCount;
+                    zeroReads = 0;
+                } else if (readCount < 0) {
+                    break; // end of the stream
+                } else if (readSize < maxReadSize) {
+                    // the destination is full, or can have less room than one frame of the stream
+                    capacity = grownCapacity(capacity, length, (long) filled + maxReadSize);
+                    destination = copyOf.apply(destination, capacity);
+                } else if (++zeroReads == MAX_ZERO_READS_IN_A_ROW) {
+                    break; // a stream that returns 0 at its end
+                }
+            }
+            if (length != Long.MAX_VALUE) {
+                checkStreamEnd(parameterIndex, length, filled);
+            }
+            return filled == capacity ? destination : copyOf.apply(destination, filled);
+        } catch (IOException e) {
+            throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
+                    ExceptionUtils.SQL_STATE_SQL_ERROR, e);
+        }
+    }
+
+    /**
+     * @return the next capacity of the destination array: double, at least {@code needed}, up to {@code length} and
+     *         the largest array
+     * @throws IOException when the largest array cannot hold {@code needed}
+     */
+    private int grownCapacity(int capacity, long length, long needed) throws IOException {
+        long next = Math.min(Math.min(length, Math.max(2L * capacity, needed)), MAX_STREAM_VALUE_LENGTH);
+        if (next < needed) {
+            throw new IOException("Cannot read more than " + MAX_STREAM_VALUE_LENGTH + " from the stream");
+        }
+        return (int) next;
+    }
+
+    private void checkStreamLength(int parameterIndex, long length) throws SQLException {
+        if (length < 0) {
+            throw new SQLException("Stream length cannot be negative: " + length + " (parameter " + parameterIndex
+                    + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+    }
+
+    /**
+     * Checks that a stream of a known length gave exactly {@code length} bytes or characters.
+     *
+     * @param parameterIndex index of the parameter, for the error message
+     * @param length         number of bytes or characters that the stream must give
+     * @param read           number of bytes or characters read from the stream
+     * @throws SQLException          when the stream ended before {@code length}
+     * @throws IllegalStateException when more than {@code length} was read, which is a bug of this class
+     */
+    private void checkStreamEnd(int parameterIndex, long length, long read) throws SQLException {
+        if (read < length) {
+            throw new SQLException("The stream of parameter " + parameterIndex + " ended after " + read + " of "
+                    + length, ExceptionUtils.SQL_STATE_SQL_ERROR);
+        }
+        if (read > length) {
+            throw new IllegalStateException("Read " + read + " from the stream of parameter " + parameterIndex
+                    + ", more than its length " + length);
+        }
     }
 
     @Override
@@ -405,7 +646,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setURL(int parameterIndex, URL x) throws SQLException {
         ensureOpen();
-
+        writer.setString(parameterIndex, x == null ? null : x.toString());
     }
 
     @Override
@@ -417,37 +658,43 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, value);
         writer.setString(parameterIndex, value);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType);
+        setObject(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType);
+        setObject(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setValue(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
+        setObject(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
+        setObject(parameterIndex, x);
     }
 
     @Override

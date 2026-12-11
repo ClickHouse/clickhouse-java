@@ -6,8 +6,6 @@ import com.clickhouse.data.ClickHouseByteUtils;
 import com.clickhouse.data.ClickHouseCityHash;
 import com.github.luben.zstd.Zstd;
 import net.jpountz.lz4.LZ4FastDecompressor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.EOFException;
 import java.io.IOException;
@@ -17,7 +15,6 @@ import java.util.Objects;
 
 public class CompressedBlockInputStream extends InputStream {
 
-    private static final Logger LOG = LoggerFactory.getLogger(CompressedBlockInputStream.class);
     private final LZ4FastDecompressor decompressor;
 
     private final InputStream in;
@@ -43,7 +40,6 @@ public class CompressedBlockInputStream extends InputStream {
         if (maxBlockSize < 9 || maxBlockSize > MAX_COMPRESSED_BLOCK_SIZE) {
             throw new IllegalArgumentException("Invalid maxBlockSize: " + maxBlockSize);
         }
-        LOG.debug("Using decompressor with buffer size {}", bufferSize);
         this.decompressor = decompressor;
         this.in = in;
         this.maxBlockSize = maxBlockSize;

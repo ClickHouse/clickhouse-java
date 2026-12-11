@@ -45,33 +45,30 @@ Each read call in `run()` follows the same three-step shape:
 
 The client example selects the output format with
 `new QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)`. Use that form
-instead of appending `FORMAT JSONEachRow` to the SQL when calling `client-v2`
-directly when you enable client-side JSON number output settings, because
-those settings depend on the request format.
+instead of appending `FORMAT JSONEachRow` to the SQL: on ClickHouse 26.8+, the
+format header of the client wins over a `FORMAT` clause, and the client-side
+JSON number output settings depend on the request format.
 
-## Integer Precision
+## Number Precision
 
-ClickHouse 64-bit integers can be larger than the exact integer range of a
-JSON floating-point number. Jackson's default map materialization preserves
-ordinary integer tokens as integer `Number` values. Gson's default
-`Map<String, Object>` materialization may surface numbers as floating-point
-values, which can round large integers before `getLong(...)` sees them.
+`GsonJsonParserFactory` reads every JSON number as `BigDecimal`
+(`ToNumberPolicy.BIG_DECIMAL`, set in `customize(GsonBuilder)`), so all values
+are exact. `JacksonJsonParserFactory` reads an integer as `Integer`, `Long` or
+`BigInteger`, and a number with a fraction as `Double`: a `Decimal` value with
+more than 15 significant digits can lose precision, with no error.
 
-For Gson, extend `GsonJsonParserFactory` and configure the object number
-strategy:
+The included `CustomJacksonParserFactory` enables `USE_BIG_INTEGER_FOR_INTS`
+and `USE_BIG_DECIMAL_FOR_FLOATS`, so its values are exact. The included
+`CustomGsonParserFactory` overrides `customize` and sets
+`ToNumberPolicy.LONG_OR_DOUBLE` in place of `BIG_DECIMAL`: it returns an
+integer that fits in `long` as `Long`, and other numbers (for example a
+`UInt64` value larger than `Long.MAX_VALUE`, or a `Decimal` value with a
+fraction) as
+`Double`. Call `super.customize(builder)` in an override to keep the
+`BIG_DECIMAL` policy.
 
-```java
-public final class PreciseGsonJsonParserFactory extends GsonJsonParserFactory {
-    @Override
-    protected void customize(GsonBuilder builder) {
-        builder.setObjectToNumberStrategy(com.google.gson.ToNumberPolicy.LONG_OR_DOUBLE);
-    }
-}
-```
-
-The included `CustomGsonParserFactory` uses this pattern. Use
-`ToNumberPolicy.BIG_DECIMAL` instead when exact decimal representation matters
-more than receiving integer tokens as `Long`.
+See [Numbers](https://clickhouse.com/docs/integrations/language-clients/java/client#jsoneachrow-numbers)
+in the client docs.
 
 ## Requirements
 

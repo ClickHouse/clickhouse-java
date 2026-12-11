@@ -18,6 +18,7 @@ import com.clickhouse.client.api.query.NullValueException;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.client.api.sql.SQLUtils;
+import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseVersion;
@@ -42,6 +43,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.Period;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -59,6 +61,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 
 public class DataTypeTests extends BaseIntegrationTest {
 
@@ -82,17 +86,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
     @BeforeMethod(groups = {"integration"})
     public void setUp() throws IOException {
-        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        client = new Client.Builder()
-                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
-                .setUsername(ClickHouseServerForTest.getUsername())
-                .setPassword(ClickHouseServerForTest.getPassword())
-                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
-                .compressClientRequest(useClientCompression)
-                .useHttpCompression(useHttpCompression)
-                .serverSetting(ServerSettings.WAIT_END_OF_QUERY, "1")
-                .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
-                .build();
+        client = newClient().build();
     }
 
     @AfterMethod(groups = {"integration"})
@@ -113,6 +107,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         } else {
             client.execute(tableDef, ddlSettings).get();
         }
+        waitForTableOnAllReplicas(client, table);
 
         final TableSchema tableSchema = client.getTableSchema(table);
         client.register(dtoClass, tableSchema);
@@ -450,6 +445,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         final String table = "test_non_nullable_array_null";
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, columns)).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.register(DTOForNonNullableArrayTests.class, client.getTableSchema(table));
 
@@ -485,6 +481,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         final String table = "test_non_nullable_array_round_trip";
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", "arr Array(Int32)", "tail Int32")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.register(DTOForNonNullableArrayTests.class, client.getTableSchema(table));
         client.insert(table, Collections.singletonList(new DTOForNonNullableArrayTests(1, arr, 7)))
@@ -512,6 +509,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         final String table = "test_non_nullable_array_null_default";
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", "arr Array(Int32) DEFAULT [1, 2]", "tail Int32")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.register(DTOForNonNullableArrayTests.class, client.getTableSchema(table));
         client.insert(table, Collections.singletonList(new DTOForNonNullableArrayTests(1, null, 7)))
@@ -615,6 +613,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table
                 + " (rowId Int32, v BFloat16, vNull Nullable(BFloat16)) ORDER BY rowId").get();
+        waitForTableOnAllReplicas(client, table);
 
         for (int start = 0; start < count; start += batchSize) {
             int end = Math.min(start + batchSize, count);
@@ -756,6 +755,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         try (Client binClient = newClient().binaryStringSupport(true).build()) {
             binClient.execute("DROP TABLE IF EXISTS " + table).get();
             binClient.execute(DTOForBinaryStringTests.tblCreateSQL(table, fixedLength)).get();
+            waitForTableOnAllReplicas(binClient, table);
 
             final TableSchema tableSchema = binClient.getTableSchema(table);
             binClient.register(DTOForBinaryStringTests.class, tableSchema);
@@ -849,6 +849,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
             client.execute(b.toString(),
                     (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1"));
+            waitForTableOnAllReplicas(client, table);
             client.register(DTOForVariantPrimitivesTests.class, client.getTableSchema(table));
 
             Object value = null;
@@ -986,6 +987,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         client.execute(tableDefinition(table,
                 "rowId Int32",
                 "value Variant(Int32, String)"), createTableSettings).get();
+        waitForTableOnAllReplicas(client, table);
 
         try (QueryResponse ignored = client.query(
                 "INSERT INTO " + table
@@ -1053,6 +1055,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", "field Decimal32(4)")).get();
+        waitForTableOnAllReplicas(client, table);
 
         TableSchema tableSchema = client.getTableSchema(table);
         client.register(DTOForDynamicPrimitivesTests.class, tableSchema);
@@ -1178,6 +1181,51 @@ public class DataTypeTests extends BaseIntegrationTest {
                 });
     }
 
+    @DataProvider(name = "variantWithEnumSchemas")
+    public Object[][] variantWithEnumSchemas() {
+        return new Object[][]{
+                {"Variant(Bool, Enum('a' = 1, 'b' = 1000))", true},
+                {"Variant(Bool, Enum('a' = 1, 'b' = 1000))", false},
+                {"Variant(Bool, ENUM('a' = 1, 'b' = 1000))", true},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "variantWithEnumSchemas")
+    public void testVariantWithEnum16(String variantType, boolean schemaFromTypeName) throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+
+        String enumType = "Enum16('a' = 1, 'b' = 1000)";
+        String sql = "SELECT arrayJoin([CAST(CAST('b', " + SQLUtils.enquoteLiteral(enumType) + "), " + SQLUtils.enquoteLiteral(variantType) + "), "
+                + "CAST(CAST('a', " + SQLUtils.enquoteLiteral(enumType) + "), " + SQLUtils.enquoteLiteral(variantType) + "), "
+                + "CAST(true, " + SQLUtils.enquoteLiteral(variantType) + ")]) AS v, 42::Int32 AS num";
+        QuerySettings settings = new QuerySettings().serverSetting("allow_experimental_variant_type", "1");
+        TableSchema schema = null;
+        if (schemaFromTypeName) {
+            settings.setFormat(ClickHouseFormat.RowBinary);
+            schema = new TableSchema(Arrays.asList(ClickHouseColumn.of("v", variantType), ClickHouseColumn.of("num", "Int32")));
+        }
+
+        try (QueryResponse response = client.query(sql, settings).get()) {
+            ClickHouseBinaryFormatReader reader = schema == null ? client.newBinaryFormatReader(response)
+                    : client.newBinaryFormatReader(response, schema);
+            Object[][] expected = {{"b", 1000}, {"a", 1}};
+            for (Object[] e : expected) {
+                Assert.assertNotNull(reader.next());
+                BinaryStreamReader.EnumValue enumValue = reader.readValue("v");
+                Assert.assertEquals(enumValue.getName(), e[0]);
+                Assert.assertEquals(enumValue.intValue(), e[1]);
+                Assert.assertEquals(enumValue.getDataType(), ClickHouseDataType.Enum16);
+                Assert.assertEquals(reader.getInteger("num"), 42);
+            }
+            Assert.assertNotNull(reader.next());
+            Assert.assertEquals(reader.readValue("v"), Boolean.TRUE);
+            Assert.assertEquals(reader.getInteger("num"), 42);
+            Assert.assertNull(reader.next());
+        }
+    }
+
     @Test(groups = {"integration"}, enabled = false)
     public void testVariantWithTuple() throws Exception {
         // TODO: same as array
@@ -1245,6 +1293,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 "ORDER BY ()";
 
         client.execute(createTableStatement, (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1"));
+        waitForTableOnAllReplicas(client, table);
         client.register(DTOForDynamicPrimitivesTests.class, client.getTableSchema(table));
 
         int rowId = 0;
@@ -1396,6 +1445,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", "field Dynamic", "tail Int32"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
         client.register(DTOForDynamicDecimalTests.class, client.getTableSchema(table));
 
         client.insert(table, Collections.singletonList(new DTOForDynamicDecimalTests(1, value, tail))).get().close();
@@ -1420,6 +1470,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", "field Dynamic", "tail Int32"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
         client.register(DTOForDynamicDecimalTests.class, client.getTableSchema(table));
 
         // A sub-integer value (no integer part) whose scale fits the smallest width was already
@@ -1584,6 +1635,32 @@ public class DataTypeTests extends BaseIntegrationTest {
         for (int i = 0; i < expected.length; i++) {
             Assert.assertEquals(String.valueOf(items[i]), expected[i]);
         }
+        Assert.assertEquals(records.get(0).getInteger("num"), 42);
+    }
+
+    @DataProvider(name = "dynamicEnumValues")
+    public Object[][] dynamicEnumValues() {
+        return new Object[][]{
+                {"Enum('a' = 1, 'b' = 1000)", "b", 1000, ClickHouseDataType.Enum16},
+                {"Enum('a' = 1, 'b' = 1000)", "a", 1, ClickHouseDataType.Enum16},
+                {"Enum('a' = -129)", "a", -129, ClickHouseDataType.Enum16},
+                {"Enum('a' = -128, 'b' = 127)", "b", 127, ClickHouseDataType.Enum8},
+                {"Enum16('a' = 1)", "a", 1, ClickHouseDataType.Enum16},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "dynamicEnumValues")
+    public void testDynamicWithEnum(String enumType, String name, int value, ClickHouseDataType expectedType) throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT CAST(" + SQLUtils.enquoteLiteral(name) + ", "
+                + SQLUtils.enquoteLiteral(enumType) + ")::Dynamic AS v, 42::Int32 AS num");
+        BinaryStreamReader.EnumValue enumValue = (BinaryStreamReader.EnumValue) records.get(0).getObject("v");
+        Assert.assertEquals(enumValue.getName(), name);
+        Assert.assertEquals(enumValue.intValue(), value);
+        Assert.assertEquals(enumValue.getDataType(), expectedType);
         Assert.assertEquals(records.get(0).getInteger("num"), 42);
     }
 
@@ -1788,6 +1865,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 "rowId Int32",
                 "dyn Dynamic",
                 "extra String DEFAULT 'default_val'"), createTableSettings).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.register(DTOForDynamicDefaultsTests.class, client.getTableSchema(table));
 
@@ -1869,6 +1947,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         String table = "test_time_type";
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "o_num UInt32", "time Time"), (CommandSettings) new CommandSettings().serverSetting("allow_experimental_time_time64_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         String insertSQL = "INSERT INTO " + table + " VALUES (1, '999:00:00'), (2, '999:59:59'), (3, '000:00:00'), (4, '-999:59:59')";
         try (QueryResponse response = client.query(insertSQL).get()) {}
@@ -2024,6 +2103,7 @@ public class DataTypeTests extends BaseIntegrationTest {
             createTableSettings.serverSetting("allow_experimental_time_time64_type", "1"); // time64 was introduced in 25.6
         }
         client.execute(tableDefinition(table, "rowId Int32", "field Dynamic"),createTableSettings).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.register(DTOForDynamicPrimitivesTests.class, client.getTableSchema(table));
 
@@ -2056,6 +2136,7 @@ public class DataTypeTests extends BaseIntegrationTest {
             createTableSettings.serverSetting("allow_experimental_time_time64_type", "1"); // time64 was introduced in 25.6
         }
         client.execute(tableDefinition(table, actualFields),createTableSettings).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.register(DTOForVariantPrimitivesTests.class, client.getTableSchema(table));
 
@@ -2086,6 +2167,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 (CommandSettings) new CommandSettings()
                         .serverSetting("enable_json_type", "1")
                         .serverSetting("allow_experimental_json_type", "1")).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (" + SQLUtils.enquoteLiteral(jsonValue) + ")").get().close();
 
         try (QueryResponse  queryResponse = client.query("SELECT * FROM " + table + " LIMIT 1").get()) {
@@ -2124,6 +2206,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 (CommandSettings) new CommandSettings()
                         .serverSetting("enable_json_type", "1")
                         .serverSetting("allow_experimental_json_type", "1")).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, (7, '{\"a\": 1}', 'abc'))").get().close();
 
         TableSchema schema = client.getTableSchema(table);
@@ -2187,6 +2270,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get().close();
         client.execute(tableDefinition(table, "rowId Int32", "geom Geometry"), geometrySettings).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES "
                 + "(0, (1, 2)), "
                 + "(1, [(1, 2), (3, 4), (1, 2)]), "
@@ -2252,6 +2336,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get().close();
         client.execute(tableDefinition(table, "rowId Int32", "geom Geometry"), geometrySettings).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.register(DTOForGeometryTests.class, client.getTableSchema(table));
 
         List<DTOForGeometryTests> data = new ArrayList<>();
@@ -2290,6 +2375,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get().close();
         client.execute(tableDefinition(table, "rowId Int32", "geom MultiPoint", "marker Float64")).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.register(DTOForMultiPointTests.class, client.getTableSchema(table));
 
         client.insert(table, Collections.singletonList(new DTOForMultiPointTests(0, expected, 42D))).get().close();
@@ -2331,6 +2417,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         client.execute(tableDefinition(table, "rowId Int32", "geom Geometry", "marker Float64"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_suspicious_variant_types", "1"))
                 .get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES "
                 + "(0, readWKTMultiPoint('MULTIPOINT(1 2, 3 4, 5 6)'), 42), "
                 + "(1, CAST([(1, 2), (3, 4), (1, 2)] AS Ring), 42)").get().close();
@@ -2513,6 +2600,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         final String table = "test_nested_arrays";
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", columnDef)).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES " + insertValues).get().close();
 
@@ -2663,6 +2751,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 "arr2d Array(Array(Int64)), " +
                 "arr3d Array(Array(Array(Int32)))" +
                 ") ORDER BY rowId").get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES " +
                 "(1, " +
@@ -2879,6 +2968,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                     table,
                     "id Int64",
                     "col_timestamp Array(Nullable(DateTime64(6, 'UTC')))")).get().close();
+            waitForTableOnAllReplicas(client, table);
             client.execute("INSERT INTO " + table + " VALUES "
                     + "(1, [NULL, NULL]), "
                     + "(2, ['2026-01-01 13:34:56.780', '2025-10-20 08:32:13.678'])").get().close();
@@ -2958,6 +3048,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 "str_arr Array(String), " +
                 "arr2d Array(Array(Int32))" +
                 ") ORDER BY rowId").get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES " +
                 "(1, ['hello', 'world'], [[1, 2], [3]])").get();
@@ -3019,6 +3110,7 @@ public class DataTypeTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get().close();
         client.execute(tableDefinition(table, "id UInt32", "data JSON"), cmdSettings).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, '{\"a\": \"foo\"}'::JSON), (2, '{\"b\": \"bar\"}'::JSON)", cmdSettings).get().close();
 
         List<GenericRecord> records = client.queryAll("SELECT * FROM " + table + " ORDER BY id");
@@ -3055,6 +3147,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 .serverSetting("allow_experimental_json_type", "1");
         client.execute("CREATE TABLE " + table + " (`i` Int64, `j` JSON) ORDER BY i",
                 jsonSettings).get().close();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES " +
                 "(1, '{\"m\":{\"a\":[{\"d\": 9000}]}}'), " +
                 "(2, '{\"m\":{\"a\":[{\"d\": 42}, {\"d\": 7}]}}')", jsonSettings).get().close();
@@ -3227,6 +3320,7 @@ public class DataTypeTests extends BaseIntegrationTest {
         final String table = "test_nullable_primitive_pojo_field";
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int32", "int64 Nullable(Int64)", "trailing Int64")).get();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, -9223372036854775808, 777)").get();
 
         TableSchema schema = client.getTableSchema(table);
@@ -3311,6 +3405,275 @@ public class DataTypeTests extends BaseIntegrationTest {
                         new BigInteger("18446744073709551615"), 777L)));
     }
 
+    @Test(groups = {"integration"})
+    public void testDynamicExtraWireTypes() throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+        List<GenericRecord> arrRecords = client.queryAll(
+                "SELECT [1::Int32::Dynamic, 'x'::Dynamic]::Array(Dynamic)::Dynamic AS val, 42::Int32 AS tail");
+        Assert.assertEquals(arrRecords.size(), 1);
+        Assert.assertEquals(arrRecords.get(0).getObjectArray("val"), new Object[] {1, "x"});
+        Assert.assertEquals(arrRecords.get(0).getInteger("tail"), 42);
+
+        List<GenericRecord> tupleRecords = client.queryAll(
+                "SELECT (1, 'a', 2)::Tuple(`A0_` Int32, `a-b` String, `c` Int32)::Dynamic AS val, 42::Int32 AS tail");
+        Assert.assertEquals(tupleRecords.size(), 1);
+        Assert.assertEquals(tupleRecords.get(0).getObject("val"), new Object[] {1, "a", 2});
+        Assert.assertEquals(tupleRecords.get(0).getInteger("tail"), 42);
+    }
+
+    @Test(groups = {"integration"})
+    public void testFixedStringOverBufferLength() throws Exception {
+        String longPrefix = StringUtils.repeat('a', 1500);
+        String expected = longPrefix + StringUtils.repeat('\0', 2048 - longPrefix.length());
+        List<GenericRecord> records = client.queryAll(
+                "SELECT toFixedString('" + longPrefix + "', 2048) AS fs, 42::Int32 AS tail");
+        Assert.assertEquals(records.size(), 1);
+        Assert.assertEquals(records.get(0).getString("fs"), expected);
+        Assert.assertEquals(records.get(0).getInteger("tail"), 42);
+    }
+
+    @Test(groups = {"integration"})
+    public void testArrayOfGeometryRead() throws Exception {
+        if (isVersionMatch("(,25.10]")) {
+            return;
+        }
+        List<GenericRecord> records = client.queryAll(
+                "SELECT [CAST(CAST((1.0, 2.0), 'Point'), 'Geometry'), "
+                        + "CAST(CAST([(0.0, 0.0), (1.0, 1.0)], 'Ring'), 'Geometry')]::Array(Geometry) AS geoms, "
+                        + "42::Int32 AS tail SETTINGS allow_suspicious_variant_types = 1");
+        Assert.assertEquals(records.size(), 1);
+        Object[] geoms = records.get(0).getObjectArray("geoms");
+        Assert.assertEquals(geoms.length, 2);
+        assertGeometryValue(geoms[0], new double[] {1D, 2D});
+        assertGeometryValue(geoms[1], new double[][] {{0D, 0D}, {1D, 1D}});
+        Assert.assertEquals(records.get(0).getInteger("tail"), 42);
+    }
+
+    @Test(groups = {"integration"})
+    public void testJsonEmptyAndNullPaths() throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+        final String table = "test_json_empty_and_null_paths";
+        CommandSettings jsonSettings = (CommandSettings) new CommandSettings()
+                .serverSetting("enable_json_type", "1")
+                .serverSetting("allow_experimental_json_type", "1");
+
+        client.execute("DROP TABLE IF EXISTS " + table).get().close();
+        client.execute(tableDefinition(table, "rowId Int32", "j JSON(a Nullable(Int32), b String)", "tail Int32"),
+                jsonSettings).get().close();
+        waitForTableOnAllReplicas(client, table);
+        client.execute("INSERT INTO " + table + " VALUES "
+                        + "(1, '{}', 10), "
+                        + "(2, '{\"a\": null, \"b\": \"ok\", \"dynNull\": null, \"dyn_A0\": 5}', 20)",
+                jsonSettings).get().close();
+
+        List<GenericRecord> records = client.queryAll("SELECT * FROM " + table + " ORDER BY rowId");
+        Assert.assertEquals(records.size(), 2);
+
+        Map<String, Object> row1 = (Map<String, Object>) records.get(0).getObject("j");
+        Assert.assertEquals(records.get(0).getInteger("tail"), 10);
+        Assert.assertNull(row1.get("a"));
+        Assert.assertEquals(row1.get("b"), "");
+
+        Map<String, Object> row2 = (Map<String, Object>) records.get(1).getObject("j");
+        Assert.assertEquals(records.get(1).getInteger("tail"), 20);
+        Assert.assertNull(row2.get("a"));
+        Assert.assertEquals(row2.get("b"), "ok");
+        Assert.assertFalse(row2.containsKey("dynNull"));
+        Assert.assertEquals(row2.get("dyn_A0"), 5L);
+    }
+
+    @Test(groups = {"integration"})
+    public void testVariantGeoGetString() throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+        List<GenericRecord> records = client.queryAll(
+                "SELECT "
+                        + "CAST(CAST((1.0, 2.0), 'Point') AS Variant(Int32, Point)) AS vp, "
+                        + "CAST(CAST([(0.0, 0.0), (1.0, 1.0)], 'Ring') AS Variant(Int32, Ring)) AS vr, "
+                        + "CAST(CAST([[(0.0, 0.0), (1.0, 0.0)]], 'MultiLineString') AS Variant(Int32, MultiLineString)) AS vml, "
+                        + "CAST(CAST([[[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]]], 'MultiPolygon') AS Variant(Int32, MultiPolygon)) AS vmpg, "
+                        + "42::Int32 AS tail "
+                        + "SETTINGS allow_experimental_variant_type = 1");
+        Assert.assertEquals(records.size(), 1);
+        GenericRecord row = records.get(0);
+        Assert.assertEquals(row.getString("vp"), "(1.0,2.0)");
+        Assert.assertEquals(row.getString("vr"), "[(0.0,0.0),(1.0,1.0)]");
+        Assert.assertEquals(row.getString("vml"), "[[(0.0,0.0),(1.0,0.0)]]");
+        Assert.assertEquals(row.getString("vmpg"), "[[[(0.0,0.0),(1.0,0.0),(0.0,1.0)]]]");
+        Assert.assertEquals(row.getInteger("tail"), 42);
+
+        try (Client listClient = newClient()
+                .typeHintMapping(Collections.singletonMap(ClickHouseDataType.Array, List.class))
+                .build()) {
+            List<GenericRecord> listRows = listClient.queryAll("SELECT [10, 20]::Array(Int32) AS arr");
+            Assert.assertEquals(listRows.size(), 1);
+            Assert.assertEquals(listRows.get(0).getString("arr"), "[10, 20]");
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testInsertDurationToIntervalDayAndPrimitiveGeoArrays() throws Exception {
+        if (!isVersionMatch("(,24.8]")) {
+            final String intervalTable = "test_variant_duration_interval_day";
+            client.execute("DROP TABLE IF EXISTS " + intervalTable).get();
+            client.execute("CREATE TABLE " + intervalTable + " (rowId Int64, field Variant(String, IntervalDay)) ORDER BY ()",
+                    (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")).get();
+            waitForTableOnAllReplicas(client, intervalTable);
+            client.register(DTOForVariantPrimitivesTests.class, client.getTableSchema(intervalTable));
+            client.insert(intervalTable, Collections.singletonList(
+                    new DTOForVariantPrimitivesTests(1, Duration.ofDays(3)))).get().close();
+
+            List<GenericRecord> rows = client.queryAll("SELECT * FROM " + intervalTable);
+            Assert.assertEquals(rows.size(), 1);
+            Assert.assertEquals(rows.get(0).getTemporalAmount("field"), Period.ofDays(3));
+        }
+
+        if (!isVersionMatch("(,25.10]")) {
+            final String geoTable = "test_geometry_primitive_arrays";
+            CommandSettings geoSettings = (CommandSettings) new CommandSettings()
+                    .serverSetting("allow_suspicious_variant_types", "1");
+            Object[] expectedValues = new Object[] {
+                    new double[] {1D, 2D},
+                    new double[][] {{1D, 2D}, {3D, 4D}, {1D, 2D}},
+                    new double[][][] {{{1D, 2D}, {3D, 4D}, {1D, 2D}}},
+                    new double[][][][] {{{{1D, 2D}, {3D, 4D}, {1D, 2D}}}}
+            };
+            client.execute("DROP TABLE IF EXISTS " + geoTable).get().close();
+            client.execute(tableDefinition(geoTable, "rowId Int32", "geom Geometry"), geoSettings).get().close();
+            waitForTableOnAllReplicas(client, geoTable);
+            client.register(DTOForGeometryTests.class, client.getTableSchema(geoTable));
+
+            List<DTOForGeometryTests> data = new ArrayList<>();
+            for (int i = 0; i < expectedValues.length; i++) {
+                data.add(new DTOForGeometryTests(i, expectedValues[i]));
+            }
+            client.insert(geoTable, data).get().close();
+
+            List<GenericRecord> records = client.queryAll("SELECT * FROM " + geoTable + " ORDER BY rowId");
+            Assert.assertEquals(records.size(), expectedValues.length);
+            for (GenericRecord record : records) {
+                assertGeometryValue(record.getObject("geom"), expectedValues[record.getInteger("rowId")]);
+            }
+        }
+    }
+
+    private enum SampleEnum {
+        FIRST,
+        SECOND
+    }
+
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class DTOForJavaEnumAndTemporalTypes {
+        private int rowId;
+        private SampleEnum e8;
+        private SampleEnum e16;
+        private OffsetDateTime dOffset;
+        private ZonedDateTime d32Zoned;
+        private java.sql.Timestamp dtTs;
+        private Instant dtInstant;
+        private java.sql.Timestamp dt64Ts;
+        private Instant dt64Instant;
+        private long trailing;
+    }
+
+    @Test(groups = {"integration"})
+    public void testInsertJavaEnumAndTemporalTypes() throws Exception {
+        final String table = "test_java_enum_and_temporal_types";
+        client.execute("DROP TABLE IF EXISTS " + table).get().close();
+        client.execute(tableDefinition(table,
+                "rowId Int32",
+                "e8 Enum8('FIRST' = 0, 'SECOND' = 1)",
+                "e16 Enum16('FIRST' = 0, 'SECOND' = 1)",
+                "dOffset Date",
+                "d32Zoned Date32",
+                "dtTs DateTime('UTC')",
+                "dtInstant DateTime('UTC')",
+                "dt64Ts DateTime64(3, 'UTC')",
+                "dt64Instant DateTime64(3, 'UTC')",
+                "trailing Int64")).get().close();
+        waitForTableOnAllReplicas(client, table);
+        client.register(DTOForJavaEnumAndTemporalTypes.class, client.getTableSchema(table));
+
+        Instant inst = Instant.parse("2025-07-15T12:34:56.789Z");
+        ZonedDateTime zdt = ZonedDateTime.ofInstant(inst, ZoneOffset.UTC);
+        OffsetDateTime odt = OffsetDateTime.ofInstant(inst, ZoneOffset.UTC);
+        java.sql.Timestamp ts = java.sql.Timestamp.valueOf("2025-07-15 12:34:56.789");
+        DTOForJavaEnumAndTemporalTypes input = new DTOForJavaEnumAndTemporalTypes(
+                1, SampleEnum.SECOND, SampleEnum.FIRST, odt, zdt, ts, inst, ts, inst, 777L);
+        client.insert(table, Collections.singletonList(input)).get().close();
+
+        List<GenericRecord> rows = client.queryAll("SELECT * FROM " + table + " ORDER BY rowId");
+        Assert.assertEquals(rows.size(), 1);
+        GenericRecord row = rows.get(0);
+        Assert.assertEquals(row.getString("e8"), "SECOND");
+        Assert.assertEquals(row.getString("e16"), "FIRST");
+        Assert.assertEquals(row.getLocalDate("dOffset"), LocalDate.of(2025, 7, 15));
+        Assert.assertEquals(row.getLocalDate("d32Zoned"), LocalDate.of(2025, 7, 15));
+        Assert.assertEquals(row.getInstant("dtTs"), Instant.parse("2025-07-15T12:34:56Z"));
+        Assert.assertEquals(row.getInstant("dtInstant"), Instant.parse("2025-07-15T12:34:56Z"));
+        Assert.assertEquals(row.getInstant("dt64Ts"), inst);
+        Assert.assertEquals(row.getInstant("dt64Instant"), inst);
+        Assert.assertEquals(row.getLong("trailing"), 777L);
+    }
+
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class DTOForWidenedPrimitives {
+        private int rowId;
+        private byte i32ToByte;
+        private short i32ToShort;
+        private char i32ToChar;
+        private float i32ToFloat;
+        private double i32ToDouble;
+        private int i64ToInt;
+        private float i64ToFloat;
+        private double i64ToDouble;
+        private int f32ToInt;
+        private long f32ToLong;
+        private double f32ToDouble;
+        private int f64ToInt;
+        private long f64ToLong;
+        private float f64ToFloat;
+        private long trailing;
+    }
+
+    @Test(groups = {"integration"})
+    public void testReadWidenedPrimitivePojoFields() {
+        String sql = "SELECT toInt32(1) AS rowId"
+                + ", toInt32(65) AS i32ToByte"
+                + ", toInt32(66) AS i32ToShort"
+                + ", toInt32(67) AS i32ToChar"
+                + ", toInt32(68) AS i32ToFloat"
+                + ", toInt32(69) AS i32ToDouble"
+                + ", toInt64(70) AS i64ToInt"
+                + ", toInt64(71) AS i64ToFloat"
+                + ", toInt64(72) AS i64ToDouble"
+                + ", toFloat32(73) AS f32ToInt"
+                + ", toFloat32(74) AS f32ToLong"
+                + ", toFloat32(75) AS f32ToDouble"
+                + ", toFloat64(76) AS f64ToInt"
+                + ", toFloat64(77) AS f64ToLong"
+                + ", toFloat64(78) AS f64ToFloat"
+                + ", toInt64(777) AS trailing";
+        TableSchema schema = client.getTableSchemaFromQuery(sql);
+        client.register(DTOForWidenedPrimitives.class, schema);
+
+        List<DTOForWidenedPrimitives> rows = client.queryAll(sql, DTOForWidenedPrimitives.class, schema);
+        Assert.assertEquals(rows, Collections.singletonList(new DTOForWidenedPrimitives(
+                1, (byte) 65, (short) 66, 'C', 68f, 69d,
+                70, 71f, 72d,
+                73, 74L, 75d,
+                76, 77L, 78f, 777L)));
+    }
+
     public static String tableDefinition(String table, String... columns) {
         StringBuilder sb = new StringBuilder();
         sb.append("CREATE TABLE " + table + " ( ");
@@ -3346,14 +3709,16 @@ public class DataTypeTests extends BaseIntegrationTest {
 
     private Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
-                .setUsername("default")
+                .setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .compressClientRequest(useClientCompression)
                 .useHttpCompression(useHttpCompression)
                 .serverSetting(ServerSettings.WAIT_END_OF_QUERY, "1")
                 .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 }
