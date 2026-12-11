@@ -455,6 +455,27 @@ public abstract class BaseSqlParserFacadeTest {
         }
     }
 
+    @DataProvider(name = "insertTableIdentifierDP")
+    public static Object[][] insertTableIdentifierDP() {
+        return new Object[][] {
+                {"INSERT INTO t VALUES (?)", "t"},
+                {"INSERT INTO db.t VALUES (?)", "db.t"},
+                {"INSERT INTO TABLE db . `t` (a) VALUES (?)", "db.`t`"},
+                {"INSERT INTO `my-db`.`t?q` VALUES (?)", "`my-db`.`t?q`"},
+                {"INSERT INTO \"my-db\".\"t\"\"q\" VALUES (?)", "\"my-db\".\"t\"\"q\""},
+                {"INSERT INTO `a.b` VALUES (?)", "`a.b`"},
+                {"INSERT INTO `a\\x41b` VALUES (?)", "`a\\x41b`"},
+                {"INSERT INTO db1.dst SELECT * FROM db2.src", "db1.dst"},
+        };
+    }
+
+    @Test(dataProvider = "insertTableIdentifierDP")
+    public void testInsertTableIdentifierIsWrittenAsInStatement(String sql, String expectedIdentifier) {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
+        Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
+        Assert.assertEquals(stmt.getTableIdentifier(), expectedIdentifier, "Table identifier mismatch for: " + sql);
+    }
+
     @Test(dataProvider = "antlr4HeredocStatementsDP")
     public void testHeredocStatementsAntlr4Only(String sql, boolean insert, String expectedTable,
                                                 String expectedValuesList, int expectedArgCount) {

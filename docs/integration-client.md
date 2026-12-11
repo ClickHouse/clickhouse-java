@@ -1534,6 +1534,8 @@ A [`Session`](../client-v2/src/main/java/com/clickhouse/client/api/Session.java)
 
 > **Note on sessions behind a load balancer:** Using sessions behind a load balancer requires **server affinity** (sticky sessions). A session is pinned to a specific ClickHouse node; if a session-bound request is routed to a different node, it will fail. See the [Sessions example](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/Sessions.java).
 
+> **Note on timeouts and cancels:** a socket timeout and `cancelTransportRequest` do not stop the query on the server, and the session stays locked (`SESSION_IS_LOCKED`) until the query ends. See [Sessions](https://clickhouse.com/docs/integrations/language-clients/java/client#sessions) for how to free the session.
+
 ---
 
 ## Observability & Monitoring

@@ -3,6 +3,7 @@ package com.clickhouse.jdbc;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
+import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.SqlParserFacade;
 import org.testng.Assert;
@@ -30,13 +31,18 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Time;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
+import java.util.TimeZone;
 import java.util.UUID;
 
 @Test(groups = {"integration"})
@@ -71,6 +77,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement(
                         "INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -165,6 +172,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_round_trip_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (id Int32, arr Array(Int32), tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -193,6 +201,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "writer_stmt_arr_null_default_" + UUID.randomUUID().toString().replace('-', '_');
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table + " (id Int32, arr Array(Int32) DEFAULT [1, 2], tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
 
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
@@ -274,6 +283,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expected = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -320,6 +330,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 byte[] raw = {0x00, (byte) 0xFF, (byte) 0x80, 0x41};
                 InputStream binary = new ByteArrayInputStream(raw);
                 InputStream ascii = utf8Stream("abcdef");
@@ -505,6 +516,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     for (int r = 0; r < values.size(); r++) {
@@ -617,6 +629,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     for (int r = 0; r < values.size(); r++) {
@@ -739,6 +752,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = writerStatement(connection, table,
                         "INSERT INTO " + table + " VALUES (?, ?)", 4)) {
                     for (int r = 0; r < values.size(); r++) {
@@ -786,6 +800,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expected = new ArrayList<>();
                 try (PreparedStatement ps = writerStatement(connection, table,
                         "INSERT INTO " + table + " VALUES (?, ?, ?)", 4)) {
@@ -858,6 +873,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expectedRows = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -911,6 +927,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     ps.setInt(1, 1);
@@ -1014,6 +1031,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     for (int r = 0; r < values.size(); r++) {
@@ -1052,6 +1070,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
                     byte[] buffer = {'A'};
@@ -1119,6 +1138,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table +
                         " (field1 String, field2 Int32, field3 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
@@ -1258,6 +1278,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try (PreparedStatement ps = connection.prepareStatement(String.format(sqlTemplate, table))) {
+                waitForTableOnAllReplicas(table);
                 Assert.assertTrue(ps instanceof WriterStatementImpl,
                         "INSERT into a plain table must keep using the RowBinary writer: " + sqlTemplate);
                 ps.setInt(1, 42);
@@ -1265,6 +1286,86 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             } finally {
                 try (Statement stmt = connection.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "insertTargetNames")
+    Object[][] insertTargetNames() {
+        // {INSERT target, databases, tables (the first one gets the row), the insert succeeds}
+        Object[][] targets = {
+                {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, true},
+                {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
+                {"\"wq-%s\".\"t\"", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
+                {"`wq_%s.t`", new String[]{"wq_%s"}, new String[]{"`wq_%s.t`", "wq_%s.t"}, true},
+                {"wq_%s.t", new String[]{"wq_%s"}, new String[]{"wq_%s.t", "`wq_%s.t`"}, true},
+                {"`wq``\\\\%s`", new String[0], new String[]{"`wq``\\\\%s`"}, true},
+                {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, true},
+                {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, true},
+                {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, true},
+                {"wq.d%s.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, false},
+        };
+        List<Object[]> rows = new ArrayList<>();
+        for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
+            for (Object[] target : targets) {
+                rows.add(new Object[]{parser.name(), target[0], target[1], target[2], target[3]});
+            }
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "insertTargetNames")
+    public void testInsertIntoTableNamedByStatement(String parser, String target, String[] databases,
+                                                    String[] tables, boolean expectInsert) throws SQLException {
+        String suffix = UUID.randomUUID().toString().replace('-', '_');
+        String sql = "INSERT INTO " + String.format(target, suffix) + " VALUES (?)";
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties); Statement stmt = connection.createStatement()) {
+            try {
+                for (String database : databases) {
+                    stmt.execute("CREATE DATABASE " + String.format(database, suffix) + onCluster());
+                }
+                for (String table : tables) {
+                    boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
+                    stmt.execute("CREATE TABLE " + String.format(table, suffix) + (inOtherDatabase ? onCluster() : "")
+                            + " (id Int32) ORDER BY ()");
+                }
+
+                if (expectInsert) {
+                    try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                        Assert.assertTrue(ps instanceof WriterStatementImpl, sql);
+                        ps.setInt(1, 7);
+                        Assert.assertEquals(ps.executeUpdate(), 1, sql);
+                    }
+                } else {
+                    Exception e = Assert.expectThrows(Exception.class, () -> {
+                        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                            ps.setInt(1, 7);
+                            ps.executeUpdate();
+                        }
+                    });
+                    Assert.assertTrue(e.getMessage().contains("SYNTAX_ERROR"), e.getMessage());
+                }
+
+                for (int i = 0; i < tables.length; i++) {
+                    String table = String.format(tables[i], suffix);
+                    try (ResultSet rs = stmt.executeQuery("SELECT count() FROM " + table)) {
+                        Assert.assertTrue(rs.next());
+                        Assert.assertEquals(rs.getLong(1), expectInsert && i == 0 ? 1L : 0L, sql + " -> " + table);
+                    }
+                }
+            } finally {
+                for (String table : tables) {
+                    if (Arrays.stream(databases).noneMatch(d -> table.startsWith(d + "."))) {
+                        stmt.execute("DROP TABLE IF EXISTS " + String.format(table, suffix));
+                    }
+                }
+                for (String database : databases) {
+                    stmt.execute("DROP DATABASE IF EXISTS " + String.format(database, suffix) + onCluster());
                 }
             }
         }
@@ -1289,6 +1390,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             try (Statement stmt = connection.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (v1 Int32, v2 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement ps = connection.prepareStatement(
@@ -1356,6 +1458,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = String.format(sqlTemplate, table);
                 try (PreparedStatement ps = connection.prepareStatement(sql)) {
                     Assert.assertEquals(ps instanceof WriterStatementImpl, expectWriter,
@@ -1433,6 +1536,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try {
+            waitForTableOnAllReplicas(table);
             try (Connection connection = getJdbcConnection(properties);
                  PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                 Assert.assertTrue(stmt instanceof WriterStatementImpl);
@@ -1539,6 +1643,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expectedRows = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
@@ -1578,6 +1683,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try {
+            waitForTableOnAllReplicas(table);
             try (Connection connection = getJdbcConnection(properties);
                  PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?)")) {
                 Assert.assertTrue(stmt instanceof WriterStatementImpl);
@@ -1616,6 +1722,142 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "timeOfDayValues")
+    public static Object[][] timeOfDayValues() {
+        Time time = Time.valueOf("13:14:15");
+        Time timeWithMillis = new Time(time.getTime() + 123);
+        Time utcTimeWithMillis = new Time(47_655_123L);
+        Calendar utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        LocalTime nanos = LocalTime.of(13, 14, 15, 123_456_789);
+        return new Object[][] {
+                {"Time", (ValueBinder) (s, i) -> s.setTime(i, time), "13:14:15"},
+                {"Time", (ValueBinder) (s, i) -> s.setTime(i, utcTimeWithMillis, utc), "13:14:15"},
+                {"Time", (ValueBinder) (s, i) -> s.setObject(i, time), "13:14:15"},
+                {"Time", (ValueBinder) (s, i) -> s.setObject(i, time, Types.TIME), "13:14:15"},
+                {"Time", (ValueBinder) (s, i) -> s.setObject(i, nanos), "13:14:15"},
+                {"Time", (ValueBinder) (s, i) -> s.setObject(i, 47655), "13:14:15"},
+                {"Nullable(Time)", (ValueBinder) (s, i) -> s.setTime(i, time), "13:14:15"},
+                {"SimpleAggregateFunction(anyLast, Time)", (ValueBinder) (s, i) -> s.setObject(i, nanos), "13:14:15"},
+                {"Time64(0)", (ValueBinder) (s, i) -> s.setObject(i, nanos), "13:14:15"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setTime(i, time), "13:14:15.000"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setTime(i, utcTimeWithMillis, utc), "13:14:15.123"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, nanos, JDBCType.TIME), "13:14:15.123"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, 47_655_123L), "13:14:15.123"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, timeWithMillis), "13:14:15.000"},
+                {"Nullable(Time64(6))", (ValueBinder) (s, i) -> s.setObject(i, time), "13:14:15.000000"},
+                {"Time64(9)", (ValueBinder) (s, i) -> s.setObject(i, nanos), "13:14:15.123456789"},
+                {"String", (ValueBinder) (s, i) -> s.setTime(i, time), "13:14:15"},
+                {"String", (ValueBinder) (s, i) -> s.setObject(i, Time.valueOf("13:14:00")), "13:14:00"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "timeOfDayValues")
+    public void testWriterStoresTimeOfDay(String type, ValueBinder bind, String expected) throws Exception {
+        if (earlierThan(25, 6)) {
+            throw new SkipException("Time and Time64 need ClickHouse 25.6 or later");
+        }
+        Properties properties = new Properties();
+        properties.setProperty(ClientConfigProperties.serverSetting("allow_experimental_time_time64_type"), "1");
+        assertWriterStoresRows(type, properties, Collections.singletonList(bind), expected);
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterRejectsTimeOfDayForIntegerColumn() throws Exception {
+        String table = "writer_stmt_time_int_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("CREATE TABLE " + table + " (id Int32, v Int32, tail Int32) ORDER BY id");
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+            Assert.assertTrue(stmt instanceof WriterStatementImpl);
+            stmt.setInt(1, 1);
+            stmt.setObject(2, LocalTime.of(13, 14, 15));
+            stmt.setInt(3, 7);
+            Assert.expectThrows(SQLException.class, stmt::executeUpdate);
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    @DataProvider(name = "sqlArrayValues")
+    public static Object[][] sqlArrayValues() {
+        return new Object[][] {
+                {"Array(Int32)", "Int32", new Object[] {1, 2}, "[1,2]"},
+                {"Array(Nullable(Int32))", "Nullable(Int32)", new Object[] {1, null}, "[1,NULL]"},
+                {"Array(Array(Int32))", "Array(Int32)", new Object[] {new Integer[] {1, 2}, new Integer[] {3}},
+                        "[[1,2],[3]]"},
+                {"Array(String)", "String", new Object[] {"a", "b"}, "['a','b']"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "sqlArrayValues")
+    public void testWriterStoresSqlArrayOfSetObject(String type, String elementType, Object[] elements, String expected)
+            throws Exception {
+        List<ValueBinder> binders = Arrays.asList(
+                (s, i) -> s.setObject(i, s.getConnection().createArrayOf(elementType, elements)),
+                (s, i) -> s.setObject(i, s.getConnection().createArrayOf(elementType, elements), Types.ARRAY),
+                (s, i) -> s.setObject(i, s.getConnection().createArrayOf(elementType, elements), JDBCType.ARRAY),
+                (s, i) -> s.setArray(i, s.getConnection().createArrayOf(elementType, elements)));
+        assertWriterStoresRows(type, new Properties(), binders, expected);
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterStoresTextOfSqlArrayForStringColumn() throws Exception {
+        java.sql.Array array = new com.clickhouse.jdbc.types.Array(ClickHouseColumn.of("v", "Int32"),
+                new Integer[] {1, 2}) {
+            @Override
+            public String toString() {
+                return "[1,2]";
+            }
+        };
+        assertWriterStoresRows("String", new Properties(),
+                Arrays.asList((s, i) -> s.setObject(i, array), (s, i) -> s.setObject(i, array, Types.VARCHAR)), "[1,2]");
+    }
+
+    /**
+     * Inserts one row for each binder through the writer (a connection with {@code properties}), with the value of
+     * the binder in the middle column, and checks the whole rows.
+     */
+    private void assertWriterStoresRows(String type, Properties properties, List<ValueBinder> binders, String expected)
+            throws Exception {
+        String table = "writer_stmt_value_" + UUID.randomUUID().toString().replace('-', '_');
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection connection = getJdbcConnection(properties)) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+            }
+
+            try {
+                List<List<Object>> expectedRows = new ArrayList<>();
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl);
+                    for (int r = 0; r < binders.size(); r++) {
+                        ps.setInt(1, r);
+                        binders.get(r).bind(ps, 2);
+                        ps.setInt(3, 7);
+                        ps.addBatch();
+                        expectedRows.add(Arrays.asList(r, expected, 7));
+                    }
+                    ps.executeBatch();
+                }
+
+                List<List<Object>> actual = new ArrayList<>();
+                try (Statement stmt = connection.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, toString(v), tail FROM " + table + " ORDER BY id")) {
+                    while (rs.next()) {
+                        actual.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getInt(3)));
+                    }
+                }
+                Assert.assertEquals(actual, expectedRows, type);
+            } finally {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testSqlStatementSendsStringForIntegerColumnToServer() throws Exception {
         String table = "writer_stmt_int_string_sql_" + UUID.randomUUID().toString().replace('-', '_');
@@ -1624,6 +1866,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         Properties properties = new Properties();
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try {
+            waitForTableOnAllReplicas(table);
             try (Connection connection = getJdbcConnection(properties);
                  PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                 Assert.assertFalse(stmt instanceof WriterStatementImpl);
