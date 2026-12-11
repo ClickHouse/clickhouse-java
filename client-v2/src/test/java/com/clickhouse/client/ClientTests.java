@@ -759,10 +759,7 @@ public class ClientTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"}, dataProvider = "killQueryWhileResponseClosesDP")
     public void testKillQueryWhileResponseCloses(boolean async, boolean withSession, boolean fixedQueryId) throws Exception {
-        if (isCloud()) {
-            throw new SkipException("A load balancer can send the KILL QUERY to another replica");
-        }
-        if (withSession && isCluster()) {
+        if (withSession && (isCloud() || isCluster())) {
             throw new SkipException("A session is bound to one server");
         }
         final String queryId = "kill'query\\" + UUID.randomUUID();
@@ -787,7 +784,7 @@ public class ClientTests extends BaseIntegrationTest {
                 for (int i = 0; i < 10; i++) {
                     Assert.assertNotNull(reader.next());
                 }
-                CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(queryId, getClusterName()));
+                CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(queryId, killQueryClusterName()));
                 long start = System.nanoTime();
                 response.close();
                 closeMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
@@ -850,13 +847,20 @@ public class ClientTests extends BaseIntegrationTest {
             client.killQuery(queryId); // the query did not start
             Assert.assertEquals(client.queryAll("SELECT 1", new QuerySettings().setQueryId(queryId)).get(0).getInteger(1), 1);
             client.killQuery(queryId); // the query ended
-            client.killQuery(queryId, getClusterName());
+            client.killQuery(queryId, killQueryClusterName());
 
             final String missingCluster = "test_cluster_" + RandomStringUtils.randomAlphanumeric(10);
             ServerException e = Assert.expectThrows(ServerException.class, () -> client.killQuery(queryId, missingCluster));
             Assert.assertTrue(e.getMessage().contains(missingCluster), e.getMessage());
             Assert.expectThrows(NullPointerException.class, () -> client.killQuery(null));
         }
+    }
+
+    /**
+     * The KILL QUERY of a test goes to each server: the connections can go to different servers of the cluster.
+     */
+    private String killQueryClusterName() {
+        return isCloud() ? "default" : getClusterName();
     }
 
     @DataProvider(name = "killQueryWhenQueryIsNotRunningDP")
