@@ -29,6 +29,7 @@ import java.sql.SQLXML;
 import java.sql.Statement;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.temporal.TemporalAccessor;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.List;
@@ -38,6 +39,7 @@ import java.util.function.Function;
 public class ArrayResultSet implements ResultSet {
 
     private final Object array;
+    private final Object[] sourceArray;
     private final int length;
     private int pos;
     private boolean closed;
@@ -68,6 +70,18 @@ public class ArrayResultSet implements ResultSet {
      *                                    {@link com.clickhouse.jdbc.types.Array#Array(ClickHouseColumn, Object[], boolean)}
      */
     public ArrayResultSet(Object array, ClickHouseColumn column, boolean multiDimensionalElementType) {
+        this(array, column, multiDimensionalElementType, null);
+    }
+
+    /**
+     * @param sourceArray the elements as read from the wire (parallel to {@code array}), used for
+     *                    {@code java.time} targets so that no {@code java.sql.Date/Time/Timestamp} round trip (and thus
+     *                    no time zone dependent conversion) is involved. May be {@code null}.
+     */
+    public ArrayResultSet(Object array, ClickHouseColumn column, boolean multiDimensionalElementType,
+                          Object[] sourceArray) {
+        this.sourceArray = sourceArray != null && sourceArray.length == java.lang.reflect.Array.getLength(array)
+                ? sourceArray : null;
         this.array = array;
         this.multiDimensionalElementType = multiDimensionalElementType;
         this.length = java.lang.reflect.Array.getLength(array);
@@ -172,14 +186,28 @@ public class ArrayResultSet implements ResultSet {
                 return defaultValue;
             }
 
+            Object sourceValue = sourceArray == null ? null : sourceArray[pos];
             if (type == Array.class) {
+                Object[] sourceElements = null;
+                if (sourceValue instanceof List<?>) {
+                    sourceElements = ((List<?>) sourceValue).toArray();
+                } else if (sourceValue != null && sourceValue.getClass().isArray()) {
+                    sourceElements = JdbcUtils.arrayToObjectArray(sourceValue);
+                }
                 return new com.clickhouse.jdbc.types.Array(elementColumn(column), JdbcUtils.arrayToObjectArray(value),
-                        multiDimensionalElementType);
+                        multiDimensionalElementType, sourceElements);
+            } else if (sourceValue instanceof TemporalAccessor && isJavaTimeType(type)) {
+                return JdbcUtils.convert(sourceValue, type);
             } else {
                 Map<Class<?>, Function<Object, Object>> valueConverterMap = initValueConverterMapIfNeeded(value);
                 return convertValue(value, type, valueConverterMap);
             }
         }
+    }
+
+    private static boolean isJavaTimeType(Class<?> type) {
+        return type == java.time.LocalDate.class || type == java.time.LocalTime.class
+                || type == java.time.LocalDateTime.class;
     }
 
     private void throwReadOnlyException() throws SQLException {
