@@ -435,15 +435,13 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 throw new SQLException(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s", i + 1,
                         columns[i], e.getMessage()), SQL_STATE_CLIENT_ERROR, e);
             }
-            throw new SQLException("Failed to add the row to the batch, so the batch is cleared",
-                    SQL_STATE_CLIENT_ERROR, e);
+            throw new SQLException(copying ? "Failed to add the row to the batch, so the batch is cleared"
+                    : "Failed to add the row to the batch", SQL_STATE_CLIENT_ERROR, e);
         } finally {
             if (!written) {
-                // the processor can have read a value only once (for example an Enumeration in a Tuple), so the
-                // parameters that it read must be set again
-                for (int j = 0, last = Math.min(i, values.length - 1); j <= last; j++) {
-                    flags[j] = false;
-                }
+                // the processor can have read a value only once (for example an Enumeration in a Tuple), so all
+                // parameters must be set again
+                Arrays.fill(flags, false);
             }
             if (copying && !written) {
                 // part of the row can be in the stream already
@@ -464,14 +462,14 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
             this.maxRetained = maxRetained;
         }
 
-        // writes the row to the output and empties the buffer; a buffer that grew for a large row is not kept for
-        // the rest of the batch
+        // writes the row to the output and empties the buffer; a buffer that grew for large rows is dropped after
+        // the next row that fits, so that it is not kept for the rest of the batch
         void moveTo(OutputStream output) throws IOException {
             output.write(buf, 0, count);
-            count = 0;
-            if (buf.length > maxRetained) {
+            if (buf.length > maxRetained && count <= maxRetained) {
                 buf = new byte[32];
             }
+            count = 0;
         }
     }
 

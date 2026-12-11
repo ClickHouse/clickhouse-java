@@ -445,6 +445,9 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                 SQLException e = Assert.expectThrows(SQLException.class, ps::addBatch);
                 Assert.assertTrue(e.getMessage().startsWith("Missing value for parameter #1"), e.getMessage());
                 ps.setObject(1, Arrays.asList(Collections.enumeration(Arrays.asList("a", "b")), 7));
+                e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                Assert.assertTrue(e.getMessage().startsWith("Missing value for parameter #3"), e.getMessage());
+                ps.setInt(3, 15);
                 ps.addBatch();
                 Assert.assertEquals(ps.executeBatch(), new int[] { 1 });
             }
@@ -454,6 +457,40 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                 Assert.assertEquals(rs.getString(1), "(['a','b'],7)");
                 Assert.assertEquals(rs.getString(2), "xy");
                 Assert.assertEquals(rs.getInt(3), 15);
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringLargeRows() throws SQLException {
+        String tableName = "test_insert_fixed_string_large_rows";
+        int[] lengths = new int[] { 1, 20000, 1, 30000, 20000, 1, 9000 };
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x FixedString(4), p String) ORDER BY id", tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                for (int i = 0; i < lengths.length; i++) {
+                    char[] p = new char[lengths[i]];
+                    Arrays.fill(p, (char) ('a' + i));
+                    ps.setInt(1, i);
+                    ps.setString(2, "abcd");
+                    ps.setString(3, new String(p));
+                    ps.addBatch();
+                }
+                Assert.assertEquals(ps.executeBatch().length, lengths.length);
+            }
+            try (ResultSet rs = s.executeQuery(String.format("select id, x, length(p), "
+                    + "countSubstrings(p, substring(p, 1, 1)) from %s order by id%s", tableName,
+                    isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                for (int i = 0; i < lengths.length; i++) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), i);
+                    Assert.assertEquals(rs.getString(2), "abcd");
+                    Assert.assertEquals(rs.getInt(3), lengths[i]);
+                    Assert.assertEquals(rs.getInt(4), lengths[i]);
+                }
                 Assert.assertFalse(rs.next());
             }
         }
