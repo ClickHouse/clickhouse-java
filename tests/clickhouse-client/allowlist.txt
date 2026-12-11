@@ -10,10 +10,10 @@
 #
 # The known failures are at the end of this file, one section per group.
 #
-# Running: client 10163, jdbc 10053 (10052 on both backends,
-# 111 on client only (known=jdbc), 1 only=jdbc).
-# Known failures: 773 tests (client 662, jdbc 773)
-# in 31 groups (25 client, 6 shim).
+# Running: client 10175, jdbc 10053 (10052 on both backends,
+# 123 on client only (known=jdbc), 1 only=jdbc).
+# Known failures: 773 tests (client 650, jdbc 773)
+# in 30 groups (24 client, 6 shim).
 
 00001_select_1
 00002_system_numbers
@@ -10213,26 +10213,21 @@
 #   Issue: not filed yet
 #   Backends: jdbc
 #   Tests: client 0, jdbc 43
-#   13 of the jdbc tests are in the section of their client group (known=jdbc:
-#   [jdbc-time-as-sql-time]): 03365_parsing_time_time64_short,
-#   03365_time_time64_cap_max_time, 03365_time_time64_conversions,
-#   03365_time_time64_extreme_values, 03365_time_time64_parsing,
-#   04094_json_extract_time_numeric,
-#   04883_time64_convert_field_scale_overflow,
-#   05042_datetime64_saturate_to_max_tick,
-#   05099_date_time_overflow_behavior_datetime64,
-#   05218_datetime64_time64_in_constant_window,
-#   05242_date_time_overflow_behavior_wide_numeric_carriers,
-#   05244_date_time_overflow_behavior_values_expression_fallback,
-#   05320_date_time_overflow_behavior_review_followups.
+#   1 of the jdbc tests is in the section of its client group (known=jdbc:
+#   [jdbc-time-as-sql-time]): 04094_json_extract_time_numeric.
 01252_weird_time_zone  # known=jdbc: [jdbc-time-as-sql-time]
+03365_parsing_time_time64_short  # known=jdbc: [jdbc-time-as-sql-time]
 03365_read_negative_time_implicitly  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time64_from_datetime_timezone_respect  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time_implicit_conversion  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time_in_json  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time_time64_aggregate_functions  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time_time64_best_effort_parsing  # known=jdbc: [jdbc-time-as-sql-time]
+03365_time_time64_cap_max_time  # known=jdbc: [jdbc-time-as-sql-time]
+03365_time_time64_conversions  # known=jdbc: [jdbc-time-as-sql-time]
+03365_time_time64_extreme_values  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time_time64_operations  # known=jdbc: [jdbc-time-as-sql-time]
+03365_time_time64_parsing  # known=jdbc: [jdbc-time-as-sql-time]
 03365_time_timezone_issue  # known=jdbc: [jdbc-time-as-sql-time]
 03891_utc_timestamp_datetime64_overflow  # known=jdbc: [jdbc-time-as-sql-time]
 03916_jit_datetime_to_datetime64_scale  # known=jdbc: [jdbc-time-as-sql-time]
@@ -10247,14 +10242,21 @@
 04654_cast_operator_values_template  # known=jdbc: [jdbc-time-as-sql-time]
 04823_avg_datetime64_boundary_no_ub  # known=jdbc: [jdbc-time-as-sql-time]
 04851_datetime64_min_max_jit_signedness  # known=jdbc: [jdbc-time-as-sql-time]
+04883_time64_convert_field_scale_overflow  # known=jdbc: [jdbc-time-as-sql-time]
 04925_jit_compiled_if_negative_time  # known=jdbc: [jdbc-time-as-sql-time]
 05024_time64_values_negative_and_time  # known=jdbc: [jdbc-time-as-sql-time]
+05042_datetime64_saturate_to_max_tick  # known=jdbc: [jdbc-time-as-sql-time]
 05045_time64_or_null_zero_precision  # known=jdbc: [jdbc-time-as-sql-time]
+05099_date_time_overflow_behavior_datetime64  # known=jdbc: [jdbc-time-as-sql-time]
 05218_datetime64_in_set_out_of_range_constant  # known=jdbc: [jdbc-time-as-sql-time]
+05218_datetime64_time64_in_constant_window  # known=jdbc: [jdbc-time-as-sql-time]
 05236_generate_random_time_bfloat16  # known=jdbc: [jdbc-time-as-sql-time]
+05242_date_time_overflow_behavior_wide_numeric_carriers  # known=jdbc: [jdbc-time-as-sql-time]
 05243_datetime64_to_time64_accurate_cast  # known=jdbc: [jdbc-time-as-sql-time]
+05244_date_time_overflow_behavior_values_expression_fallback  # known=jdbc: [jdbc-time-as-sql-time]
 05315_jit_multiif_decimal_scale_lift_overflow  # known=jdbc: [jdbc-time-as-sql-time]
 05316_todatetime64_nullable_string_null_rows  # known=jdbc: [jdbc-time-as-sql-time]
+05320_date_time_overflow_behavior_review_followups  # known=jdbc: [jdbc-time-as-sql-time]
 
 #-----------------------------------------------------------------------------
 # [jdbc-use-database] client: After USE DATABASE db or USE {name:Identifier}, jdbc-v2 runs the next statements in the old database
@@ -10400,28 +10402,6 @@
 04926_kql_datetime_bin_overflow  # known=jdbc: [jdbc-year-zero]
 05112_time_filter_preimage_year_zero  # known=jdbc: [jdbc-year-zero]
 05227_to_week_mode_8_year_1900  # known=jdbc: [jdbc-year-zero]
-
-#-----------------------------------------------------------------------------
-# [time64-negative-fraction] client: A negative Time64 value with a fraction is wrong
-#   DataTypeUtils.localTimeFromTime64Integer truncates the division and takes
-#   Math.abs of the remainder, so -1.5 s reads as -0.5 s. No error.
-#   Reproduction:
-#     SELECT toTime64('-00:00:01.5', 3)  -- client: -00:00:00.500
-#   Issue: not filed yet
-#   Backends: client
-#   Tests: client 12, jdbc 0
-03365_parsing_time_time64_short  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-03365_time_time64_cap_max_time  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-03365_time_time64_conversions  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-03365_time_time64_extreme_values  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-03365_time_time64_parsing  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-04883_time64_convert_field_scale_overflow  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-05042_datetime64_saturate_to_max_tick  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-05099_date_time_overflow_behavior_datetime64  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-05218_datetime64_time64_in_constant_window  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-05242_date_time_overflow_behavior_wide_numeric_carriers  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-05244_date_time_overflow_behavior_values_expression_fallback  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
-05320_date_time_overflow_behavior_review_followups  # known=client: [time64-negative-fraction]  # known=jdbc: [jdbc-time-as-sql-time]
 
 #-----------------------------------------------------------------------------
 # [string-invalid-utf8] client: String and FixedString bytes that are not valid UTF-8 read as U+FFFD
