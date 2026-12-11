@@ -1116,9 +1116,19 @@ def _regular_file(mode: str) -> bool:
     return mode in ("100644", "100755")
 
 
+def _make_executable(path: Path) -> None:
+    path.chmod(path.stat().st_mode | 0o111)
+
+
 def pmd_binary() -> Path | None:
     path = PMD_HOME / "bin" / "pmd"
-    if path.is_file() and os.access(path, os.X_OK):
+    if not path.is_file():
+        return None
+    # zipfile.extract does not keep the Unix executable bit, so the launcher
+    # arrives as a normal file. The shell script must be executable to run.
+    if not os.access(path, os.X_OK):
+        _make_executable(path)
+    if os.access(path, os.X_OK):
         return path
     return None
 
@@ -1141,7 +1151,10 @@ def ensure_pmd() -> Path:
             zf.extractall(PMD_HOME.parent)
     binary = pmd_binary()
     if not binary:
-        fail(f"PMD binary not found after extract at {PMD_HOME / 'bin' / 'pmd'}.")
+        expected = PMD_HOME / "bin" / "pmd"
+        if expected.is_file():
+            fail(f"PMD launcher is not executable: {expected}.")
+        fail(f"PMD binary not found after extract at {expected}.")
     return binary
 
 
@@ -1377,6 +1390,7 @@ def check(repo: str, base: str, head: str, *, skip_pmd: bool = False) -> int:
 
 
 def self_test() -> None:
+    _test_make_executable()
     _test_symbols()
     _test_class_parser()
     _test_deprecated_resolution()
@@ -1384,6 +1398,20 @@ def self_test() -> None:
     if pmd_binary() or os.environ.get("REVIEW_READINESS_INSTALL_PMD") == "1":
         _test_pmd_smoke()
     print("review_readiness self-test passed")
+
+
+def _test_make_executable() -> None:
+    home = Path(tempfile.mkdtemp(prefix="review-exec-"))
+    try:
+        script = home / "pmd"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.chmod(0o644)
+        assert script.is_file()
+        assert not os.access(script, os.X_OK)
+        _make_executable(script)
+        assert os.access(script, os.X_OK)
+    finally:
+        shutil.rmtree(home)
 
 
 def _test_symbols() -> None:
