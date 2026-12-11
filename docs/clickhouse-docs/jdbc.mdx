@@ -682,7 +682,7 @@ try (Connection conn = ...) {
 | UUID                        | OTHER                        | java.util.UUID              |
 | IPv4                        | OTHER                        | java.net.Inet4Address       |
 | IPv6                        | OTHER                        | java.net.InetAddress        |
-| JSON                        | OTHER                        | java.lang.String            |
+| JSON                        | OTHER                        | java.util.Map               |
 | AggregateFunction           | OTHER                        | (binary representation)     |
 | SimpleAggregateFunction     | (wrapped type)               | (wrapped class)             |
 
@@ -693,43 +693,45 @@ try (Connection conn = ...) {
 
 **JSON Type**
 
-JSON type is mapped to `Map<String, Object>` by default where keys are JSON object keys and values are JSON object values.
+By default, `getObject()` returns a `JSON` value as a `Map<String, Object>`. The map is flat: each key is the path of a value in the JSON object, and a nested object does not become a nested map. An array of objects is a `List` of such flat maps.
 For example:
 ```json
 {
     "key1": "value1",
-    "key2": ["value2", "value3"]
+    "key2": ["value2", "value3"],
     "key3": {
         "key4": "value4",
         "key5": "value5"
     }
 }
 ```
-will be mapped to:
+is returned as:
 
 ```java
 Map<String, Object> map = new HashMap<>();
 map.put("key1", "value1");
 map.put("key2", Arrays.asList("value2", "value3"));
-map.put("key3", new HashMap<String, Object>() {{
-    put("key4", "value4");
-    put("key5", "value5");
-}});
+map.put("key3.key4", "value4");
+map.put("key3.key5", "value5");
 ```
-There is more convinient option to read JSON as String by passing server setting `jdbc_read_json_as_string=true` to connection properties.
-This makes driver return JSON values as String and can be used to parse using any JSON library.
+
+To read a `JSON` value as a `String`, for example to parse it with a JSON library, set the server setting `output_format_binary_write_json_as_string=1` in the connection properties (property `clickhouse_setting_output_format_binary_write_json_as_string`).
+Then `getString()` and `getObject()` return the JSON text of the value, for example `{"key1":"value1","key2":["value2","value3"],"key3":{"key4":"value4","key5":"value5"}}`.
+Set it in the connection properties or the URL, not only in a settings profile or a `SETTINGS` clause: the driver uses this property to read the column, and without it the result can have no rows or wrong values with no error ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)).
+A user with a `readonly=1` profile cannot change this setting (see **Readonly Profiles** under Connection Properties).
+`ResultSetMetaData#getColumnClassName` reports `java.lang.Object` for a `JSON` column, also with this setting.
 
 ```java
 Properties properties = new Properties();
 properties.setProperty(
                 ClientConfigProperties.serverSetting(ServerSettings.OUTPUT_FORMAT_BINARY_WRITE_JSON_AS_STRING),
                 "1");
-try (Connection conn = DriverManager.getConnection(url, properties)) {
-     try (ResultSet rs = stmt.executeQuery("SELECT * FROM test_json ORDER BY order")) {
-        while (rs.next()) {
-            String json = rs.getString("json");
-            // ...
-        }
+try (Connection conn = DriverManager.getConnection(url, properties);
+     Statement stmt = conn.createStatement();
+     ResultSet rs = stmt.executeQuery("SELECT * FROM test_json ORDER BY order")) {
+    while (rs.next()) {
+        String json = rs.getString("json");
+        // ...
     }
 }
 ```
@@ -1199,7 +1201,7 @@ try (Connection conn = DriverManager.getConnection(url, properties)) {
 
 | ClickHouse Type             | Compatible with V1 | JDBC Type (V2)             | Java Class (V2)            | JDBC Type (V1)             | Java Class (V1)                         |
 |-----------------------------|-------------------|----------------------------|----------------------------|----------------------------|-----------------------------------------|
-| JSON                        | ❌                 | OTHER                      | java.lang.String           | not supported              | not supported                           |
+| JSON                        | ❌                 | OTHER                      | java.util.Map              | not supported              | not supported                           |
 | AggregateFunction           | ✅                 | OTHER                      | (binary representation)    | OTHER                      | (binary representation)                 |
 | SimpleAggregateFunction     | ✅                 | (wrapped type)             | (wrapped class)            | (wrapped type)             | (wrapped class)                         |
 | UUID                        | ✅                 | OTHER                      | java.util.UUID             | VARCHAR                    | java.util.UUID                          |
