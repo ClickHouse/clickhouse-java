@@ -873,7 +873,7 @@ try (Statement stmt = conn.createStatement();
 }
 ```
 
-Call `cancel()` at the same time as `ResultSet#close()`, not before it, and keep the `Statement` open until `cancel()` returns: after `Statement#close()` starts, `cancel()` does nothing. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `cancel()` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails with an `SQLException`.
+Call `cancel()` at the same time as `ResultSet#close()`, not before it, and keep the `Statement` open until `cancel()` returns: after `Statement#close()` starts, `cancel()` does nothing. With `clickhouse_setting_wait_end_of_query=1`, the server makes the full result before it sends the first row, and `cancel()` does not make `close()` shorter. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `cancel()` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails with an `SQLException`.
 
 `cancel()` uses a second connection of the pool. `KILL QUERY` stops a query only on the server that gets it: when a load balancer sends the connections to more than one server, set the connection property `jdbc_cluster_name`, and `cancel()` sends `KILL QUERY ON CLUSTER`.
 

@@ -2830,17 +2830,17 @@ public class Client implements AutoCloseable {
      * A {@code KILL QUERY} stops a query only on the server that gets it. Set a cluster name when the requests of
      * the client can go to different servers of a cluster, for example through a load balancer or on ClickHouse
      * Cloud (cluster {@code default}). With a cluster name, the server runs the {@code KILL QUERY} as a distributed
-     * DDL query: it needs Keeper and the {@code CLUSTER} grant, and it ends when the servers of the cluster ran it.
-     * When they did not run it in {@code distributed_ddl_task_timeout}, the method throws a {@link ServerException}
-     * with code {@code 159} ({@code TIMEOUT_EXCEEDED}), and the servers run the {@code KILL QUERY} later.</p>
+     * DDL query: it needs Keeper and the grants {@code CLUSTER} and {@code KILL QUERY}, and it ends when the servers
+     * of the cluster ran it. When they did not run it in {@code distributed_ddl_task_timeout}, the server returns an
+     * error (with the default {@code distributed_ddl_output_mode}: code {@code 159}, {@code TIMEOUT_EXCEEDED}), and
+     * the servers run the {@code KILL QUERY} later.</p>
      *
      * <p>The method sends the {@code KILL QUERY} on a connection of the pool, without the session of the client
      * (see {@link QuerySettings#clearSession()}): in the session of the query, the server rejects it with
-     * {@code SESSION_IS_LOCKED}. When all connections of the pool are in use, the method waits for a free
-     * connection ({@code connection_request_timeout}, with retries) and then fails. The {@code KILL QUERY} has a
-     * random query ID, and it runs in the calling thread, also when
-     * async operations are enabled. The method returns when the {@code KILL QUERY} ended. It does not wait until the
-     * query stops ({@code KILL QUERY} without {@code SYNC}), and it does not tell if a query was found. When the
+     * {@code SESSION_IS_LOCKED}. When the pool can be full, call this method on a second client. The
+     * {@code KILL QUERY} has a random query ID, and it runs in the calling thread, also when async operations are
+     * enabled. The method returns when the {@code KILL QUERY} ended. It does not wait until the query stops
+     * ({@code KILL QUERY} without {@code SYNC}), and it does not tell if a query was found. When the
      * query does not run (it ended or did not start), the method does nothing: it does not throw the
      * {@code NOTHING_TO_KILL} error of servers with {@code kill_throw_if_noop} enabled (the default since
      * ClickHouse 26.11).</p>
@@ -2848,7 +2848,8 @@ public class Client implements AutoCloseable {
      * <p>To stop a query whose response the application does not read to the end, call this method from another
      * thread while {@link QueryResponse#close()} runs. The server stops the query only after it writes the next
      * data to the response, so a {@code KILL QUERY} before {@code close()} can wait up to {@code http_send_timeout}
-     * of the server.</p>
+     * of the server. With {@code wait_end_of_query} (for example {@link #queryRecords(String)}), the server sends a
+     * result that it already made, and a {@code KILL QUERY} does not stop this transfer.</p>
      *
      * @param queryId - ID of the query to stop, for example {@link QueryResponse#getQueryId()}
      * @param clusterName - name of the cluster, or {@code null} to stop the query only on the server that gets
