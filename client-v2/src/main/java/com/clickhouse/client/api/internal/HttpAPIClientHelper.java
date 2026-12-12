@@ -1216,20 +1216,6 @@ public class HttpAPIClientHelper {
     }
 
     public boolean shouldRetry(Throwable ex, Map<String, Object> requestSettings) {
-        return shouldRetry(ex, requestSettings, true);
-    }
-
-    /**
-     * Tells whether a failed request is sent again.
-     *
-     * @param ex - failure of the request
-     * @param requestSettings - settings of the operation
-     * @param replayable - {@code false} if the server must not run the request twice. Such a request is not sent
-     *                   again after a fault in which no response came ({@code NoHttpResponse}, {@code SocketTimeout}),
-     *                   because the server can have run it already.
-     * @return {@code true} if the request is sent again
-     */
-    public boolean shouldRetry(Throwable ex, Map<String, Object> requestSettings, boolean replayable) {
         List<ClientFaultCause> retryCauses = ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getOrDefault(requestSettings);
 
         if (retryCauses.contains(ClientFaultCause.None)) {
@@ -1238,7 +1224,7 @@ public class HttpAPIClientHelper {
 
         if (ex instanceof NoHttpResponseException
                 || ex.getCause() instanceof NoHttpResponseException) {
-            return replayable && retryCauses.contains(ClientFaultCause.NoHttpResponse);
+            return retryCauses.contains(ClientFaultCause.NoHttpResponse);
         }
 
         if (ex instanceof ConnectException
@@ -1255,7 +1241,7 @@ public class HttpAPIClientHelper {
 
         if (ex instanceof SocketTimeoutException
                 || ex.getCause() instanceof SocketTimeoutException) {
-            return replayable && retryCauses.contains(ClientFaultCause.SocketTimeout);
+            return retryCauses.contains(ClientFaultCause.SocketTimeout);
         }
 
         // there are some db retryable error codes

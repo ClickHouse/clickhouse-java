@@ -20,7 +20,6 @@ import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
-import com.clickhouse.client.api.internal.ClientUtils;
 import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
@@ -37,7 +36,6 @@ import com.clickhouse.client.api.transport.internal.TransportResponse;
 import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
 import com.github.tomakehurst.wiremock.WireMockServer;
-import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.common.Slf4jNotifier;
@@ -50,7 +48,6 @@ import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
-import org.apache.hc.core5.http.NoHttpResponseException;
 import org.apache.hc.core5.net.URIBuilder;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
@@ -654,128 +651,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 {selectBody, 1, queryFunction, false},
                 {insertBody, 0, insertFunction, true},
                 {selectBody, 0, queryFunction, true}
-        };
-    }
-
-    @Test(groups = { "integration" }, dataProvider = "statementAfterFailureProvider")
-    public void testStatementIsSentAgainAfterFailure(String body, ThrowingFunction<Client, Void> operation,
-                                                     ResponseDefinitionBuilder failure, ClientFaultCause retryCause,
-                                                     Class<? extends Throwable> expectedCause) throws Exception {
-        WireMockServer faultyServer = new WireMockServer(WireMockConfiguration
-                .options().dynamicPort().notifier(new ConsoleNotifier(false)));
-        faultyServer.start();
-        try {
-            faultyServer.addStubMapping(WireMock.post(WireMock.anyUrl())
-                    .withRequestBody(WireMock.equalTo(body))
-                    .inScenario("Retry")
-                    .whenScenarioStateIs(STARTED)
-                    .willSetStateTo("Failed")
-                    .willReturn(failure).build());
-            faultyServer.addStubMapping(WireMock.post(WireMock.anyUrl())
-                    .withRequestBody(WireMock.equalTo(body))
-                    .inScenario("Retry")
-                    .whenScenarioStateIs("Failed")
-                    .willReturn(WireMock.aResponse()
-                            .withHeader("X-ClickHouse-Summary", "{ \"written_rows\": \"1\"}")).build());
-
-            Client.Builder builder = new Client.Builder()
-                    .addEndpoint(Protocol.HTTP, "localhost", faultyServer.port(), false)
-                    .setUsername("default")
-                    .setPassword(ClickHouseServerForTest.getPassword())
-                    .compressClientRequest(false)
-                    .setSocketTimeout(1000);
-            if (retryCause != null) {
-                builder.retryOnFailures(retryCause);
-            }
-            try (Client client = builder.build()) {
-                if (expectedCause == null) {
-                    operation.apply(client);
-                } else {
-                    Exception e = Assert.expectThrows(Exception.class, () -> operation.apply(client));
-                    Assert.assertNotNull(ClientUtils.findCause(e, expectedCause), "Unexpected exception: " + e);
-                }
-            }
-
-            faultyServer.verify(expectedCause == null ? 2 : 1,
-                    WireMock.postRequestedFor(WireMock.anyUrl()).withRequestBody(WireMock.equalTo(body)));
-        } finally {
-            faultyServer.stop();
-        }
-    }
-
-    @DataProvider(name = "statementAfterFailureProvider")
-    public static Object[][] statementAfterFailureProvider() {
-        ResponseDefinitionBuilder noResponse = WireMock.aResponse().withFault(Fault.EMPTY_RESPONSE);
-        ResponseDefinitionBuilder timeout = WireMock.aResponse().withFixedDelay(3000);
-        ResponseDefinitionBuilder serverRetryable = WireMock.aResponse()
-                .withStatus(HttpStatus.SC_SERVICE_UNAVAILABLE)
-                .withHeader("X-ClickHouse-Exception-Code", "202")
-                .withBody("Code: 202. DB::Exception: Too many simultaneous queries. (TOO_MANY_SIMULTANEOUS_QUERIES)");
-
-        String insertSql = "INSERT INTO t VALUES (1)";
-        String alterSql = "ALTER TABLE t UPDATE v = v + 1 WHERE 1";
-        String withInsertSql = "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x";
-        String selectSql = "SELECT 1";
-        ThrowingFunction<Client, Void> executeInsert = executeOp(insertSql);
-        ThrowingFunction<Client, Void> querySelect = (client) -> {
-            client.query(selectSql).get(30, TimeUnit.SECONDS).close();
-            return null;
-        };
-        StringBuilder longSelect = new StringBuilder("SELECT 1 /*");
-        while (longSelect.length() <= 64 * 1024) {
-            longSelect.append(" padding");
-        }
-        String longSelectSql = longSelect.append(" */").toString();
-        ThrowingFunction<Client, Void> insertData = (client) -> {
-            client.insert("t", new ByteArrayInputStream("1\n".getBytes()), ClickHouseFormat.TSV)
-                    .get(30, TimeUnit.SECONDS).close();
-            return null;
-        };
-
-        return new Object[][]{
-                {insertSql, executeInsert, noResponse, null, NoHttpResponseException.class},
-                {alterSql, executeOp(alterSql), noResponse, null, NoHttpResponseException.class},
-                {withInsertSql, executeOp(withInsertSql), noResponse, null, NoHttpResponseException.class},
-                {insertSql, queryStreamOp(null, insertSql), noResponse, null, NoHttpResponseException.class},
-                {insertSql, queryStreamOp("INSERT INTO t VALUES (?)", insertSql), noResponse, null,
-                        NoHttpResponseException.class},
-                {insertSql, queryStreamOp("Select rows to archive", insertSql), noResponse, null,
-                        NoHttpResponseException.class},
-                {longSelectSql, queryStreamOp("SELECT ?", longSelectSql), noResponse, null,
-                        NoHttpResponseException.class},
-                {selectSql, querySettingOp(selectSql, "query", "INSERT INTO t"), noResponse, null, NoHttpResponseException.class},
-                {selectSql, querySettingOp(selectSql, "Query", "INSERT INTO t"), noResponse, null, NoHttpResponseException.class},
-                {selectSql, querySettingOp(selectSql, "QUERY", "INSERT INTO t"), noResponse, null, NoHttpResponseException.class},
-                {insertSql, executeInsert, timeout, ClientFaultCause.SocketTimeout, SocketTimeoutException.class},
-                {selectSql, querySelect, noResponse, null, null},
-                {selectSql, queryStreamOp(null, selectSql), noResponse, null, null},
-                {selectSql, querySettingOp(selectSql, "use_query_cache", "1"), noResponse, null, null},
-                {selectSql, querySelect, timeout, ClientFaultCause.SocketTimeout, null},
-                {insertSql, executeInsert, serverRetryable, null, null},
-                {"1\n", insertData, noResponse, null, null},
-        };
-    }
-
-    private static ThrowingFunction<Client, Void> executeOp(String sql) {
-        return (client) -> {
-            client.execute(sql).get(30, TimeUnit.SECONDS).close();
-            return null;
-        };
-    }
-
-    private static ThrowingFunction<Client, Void> querySettingOp(String sql, String settingName, String value) {
-        return (client) -> {
-            client.query(sql, new QuerySettings().serverSetting(settingName, value))
-                    .get(30, TimeUnit.SECONDS).close();
-            return null;
-        };
-    }
-
-    private static ThrowingFunction<Client, Void> queryStreamOp(String description, String sql) {
-        return (client) -> {
-            client.queryStream(description, out -> out.write(sql.getBytes(StandardCharsets.UTF_8)), null)
-                    .get(30, TimeUnit.SECONDS).close();
-            return null;
         };
     }
 

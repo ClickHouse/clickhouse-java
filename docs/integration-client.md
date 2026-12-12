@@ -699,7 +699,16 @@ The `Client` has built-in support for retrying requests that fail due to *transi
 
 **Stale Connection:** when connection in the pool is not used for a long time server can close it and next request that uses such a connection will fail. Usually it is `NoHttpResponse` error. Use `ClientFaultCause.NoHttpResponse` to retry on such errors. Usually TCP keepalive doesn't solve the problem because TCP will not check connection in hours and OS configuration would be needed to change this time period.
 
-**Statements that are not reads are not sent again after a lost response.** A `NoHttpResponse` or `SocketTimeout` failure does not tell the client whether the server ran the request. So `query`, `queryStream` and `execute` send a statement again after such a failure only when the client recognizes it as one read statement (`SELECT`, `WITH ... SELECT`, `SHOW`, `DESCRIBE`, `EXISTS`, `EXPLAIN`, with no `PARALLEL WITH`). For other statements, for example `INSERT ... VALUES`, `INSERT ... SELECT`, `ALTER` or `CREATE`, the caller gets the failure. A lost response does not tell whether the statement ran, and with `SocketTimeout` it can still be running. Before you run it again, find its outcome by its query id (set one with `QuerySettings#setQueryId`) in `system.processes` and `system.query_log`, or make the write idempotent, for example an insert with `insert_deduplication_token`. `queryStream` reads the statement from the body that it sent (at most 64 KiB). The insert methods send their data again; see [the insert retry caveat](#errors--how-to-handle-them-1).
+**A retry can run a write two times.** `NoHttpResponse` (in the default list) means that the client sent the request and got no response. The server can have run the request already, for example when the connection closed after the server got the request. A retry then sends the statement again: an `INSERT` stores its rows two times, and a mutation such as `ALTER TABLE ... UPDATE v = v + 1` runs two times. The same applies to `SocketTimeout` when it is in the list. For an operation that must not run two times, turn off its retries in the operation settings. The value must be a `List<ClientFaultCause>`, and it replaces the client list for that operation:
+
+```java
+CommandSettings settings = new CommandSettings();
+settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+        Collections.singletonList(ClientFaultCause.None));
+client.execute("ALTER TABLE events UPDATE v = v + 1 WHERE id = 1", settings).get();
+```
+
+`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (`ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`QuerySettings#setQueryId`) in `system.processes` and `system.query_log`. `InsertSettings` takes the same option for the insert methods.
 
 **Configuring Retries:**
 
@@ -1183,7 +1192,7 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 
 - A one-shot `InputStream`, a drained queue, or a consumed iterator **cannot be re-read** — the retry either fails or sends truncated data. Buffer the batch in memory, hand the client a rewindable source, or implement `onRetry()` to reset your stream.
 - Even a successful retry can **duplicate rows** unless you set a stable `insert_deduplication_token` (see [Idempotency](#idempotency--deduplication-token) above) on a MergeTree-family table.
-- If retries are not safe for your source, disable them (`retry=0`) and handle re-submission at the application level with a dedup token.
+- If retries are not safe for your source, disable them (`client_retry_on_failures` set to `ClientFaultCause.None` in the `InsertSettings`, see [Retry Policy](#retry-policy)) and handle re-submission at the application level with a dedup token.
 ---
 
 ## Optimization

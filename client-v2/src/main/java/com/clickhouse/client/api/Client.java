@@ -62,12 +62,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
-import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -92,7 +90,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -994,9 +991,9 @@ public class Client implements AutoCloseable {
          * Sets list of causes that should be retried on.
          * Default {@code [NoHttpResponse, ConnectTimeout, ConnectionRequestTimeout, ServerRetryable]}
          * Use {@link ClientFaultCause#None} to disable retries.
-         * After {@code NoHttpResponse} or {@code SocketTimeout}, the server can have run the request already, so
-         * {@code query}, {@code queryStream} and {@code execute} send a statement again only when the client
-         * recognizes it as a read statement. The insert methods send their data again.
+         * A retry after {@link ClientFaultCause#NoHttpResponse} or {@link ClientFaultCause#SocketTimeout} can run a
+         * write statement two times. The settings of one operation can turn off its retries: see
+         * {@link ClientFaultCause#NoHttpResponse}.
          *
          * @param causes - list of causes
          * @return
@@ -1793,6 +1790,11 @@ public class Client implements AutoCloseable {
      * stream that cannot be reset, use {@link #insert(String, List, DataStreamWriter, ClickHouseFormat, InsertSettings)},
      * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to {@link ClientFaultCause#None}.</p>
      *
+     * <p>After {@link ClientFaultCause#NoHttpResponse} (in the default retry causes), the server can have stored the
+     * data already, so a retry can store the rows two times. To prevent this, set an
+     * {@code insert_deduplication_token} on a table with deduplication, or turn off the retries in {@code settings}
+     * (see {@link ClientFaultCause#NoHttpResponse}).</p>
+     *
      * @param tableName - destination table name
      * @param columnNames - list of column names to insert data into. If null or empty, all columns will be used.
      * @param data  - data stream to insert
@@ -1999,6 +2001,12 @@ public class Client implements AutoCloseable {
      * <li>Server response format should be specified thru `settings` and not with a FORMAT clause in the SQL query.</li>
      * <li>If specified in both, the format that wins depends on the server version: a server before v26.8 uses the
      * format from the `sqlQuery`, a server since v26.8 uses the format from the `settings`.</li>
+     * <li>After a failure in {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE}, the client sends the statement
+     * again. After {@link ClientFaultCause#NoHttpResponse} (in the default list), the server can have run the statement
+     * already, so a write statement (for example {@code INSERT} or {@code ALTER TABLE ... UPDATE}) can run two times.
+     * For a statement that must not run two times, turn off the retries in {@code settings}:
+     * {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+     * Collections.singletonList(ClientFaultCause.None))}.</li>
      * </ul>
      * @param sqlQuery - complete SQL query.
      * @param settings - query operation settings.
@@ -2031,10 +2039,7 @@ public class Client implements AutoCloseable {
      * SQL query.</li>
      * <li>If specified in both, the format that wins depends on the server version: a server before v26.8 uses the
      * format from the {@code sqlQuery}, a server since v26.8 uses the format from the {@code settings}.</li>
-     * <li>After a fault in which no response came ({@code NoHttpResponse}, {@code SocketTimeout}), the server can
-     * have run the statement already. The client sends it again only when it recognizes it as a read statement
-     * ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS}, {@code EXPLAIN}). The
-     * caller gets the fault for other statements, for example {@code INSERT}, {@code ALTER} or {@code CREATE}.</li>
+     * <li>A retry can run a write statement two times: see {@link #query(String, QuerySettings)}.</li>
      * </ul>
      *
      * @param sqlQuery - complete SQL query.
@@ -2062,15 +2067,14 @@ public class Client implements AutoCloseable {
 
         return queryInternal(sqlQuery, requestSettings,
                 endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
-                null, () -> sqlQuery);
+                null);
     }
 
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
      * Use this when the SQL request body is large (for example a batched {@code INSERT ... VALUES} statement) to avoid
-     * building the full SQL text as one {@link String} in memory. After a fault in which no response came
-     * ({@code NoHttpResponse}, {@code SocketTimeout}), the server can have run the statement already: the client sends
-     * the request again only when the body that it sent is one read statement of at most 64 KiB.
+     * building the full SQL text as one {@link String} in memory. A retry sends the body again, so it can run a write
+     * statement two times: see {@link #query(String, QuerySettings)}.
      *
      * @param sqlWriter writer that emits the UTF-8 SQL request body
      * @param settings  query operation settings (optional)
@@ -2082,10 +2086,8 @@ public class Client implements AutoCloseable {
 
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
-     * After a fault in which no response came ({@code NoHttpResponse}, {@code SocketTimeout}), the server can have run
-     * the statement already: the client sends the request again only when the body that it sent is one read statement
-     * ({@code SELECT}, {@code WITH ... SELECT}, {@code SHOW}, {@code DESCRIBE}, {@code EXISTS}, {@code EXPLAIN}) of at
-     * most 64 KiB.
+     * A retry sends the body again, so it can run a write statement two times: see
+     * {@link #query(String, QuerySettings)}.
      *
      * @param queryDescription optional short SQL template or description for diagnostics and spans
      * @param sqlWriter        writer that emits the UTF-8 SQL request body
@@ -2099,33 +2101,18 @@ public class Client implements AutoCloseable {
         }
         final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
 
-        final AtomicReference<StatementCapture> sentBody = new AtomicReference<>();
         return queryInternal(queryDescription, requestSettings,
-                endpoint -> {
-                    sentBody.set(null);
-                    return httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
-                        StatementCapture capture = new StatementCapture(out);
-                        sentBody.set(capture);
-                        sqlWriter.onOutput(capture);
-                        out.close();
-                    });
-                },
-                sqlWriter,
-                () -> {
-                    StatementCapture capture = sentBody.get();
-                    return capture == null ? null : capture.statement();
-                });
+                endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), out -> {
+                    sqlWriter.onOutput(out);
+                    out.close();
+                }),
+                sqlWriter);
     }
 
-    /**
-     * @param sentStatement the statement of the last request, or {@code null} if it is not known: the client sends
-     *                      the request again after a lost response only if it is a read statement
-     */
     private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
                                                            QuerySettings requestSettings,
                                                            Function<Endpoint, TransportRequest> requestFactory,
-                                                           DataStreamWriter retryCallback,
-                                                           Supplier<String> sentStatement) {
+                                                           DataStreamWriter retryCallback) {
         applyFormatSpecificSettings(requestSettings);
         ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
         // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
@@ -2172,15 +2159,7 @@ public class Client implements AutoCloseable {
                             ClientUtils.quietClose(transportResp, LOG);
                             String msg = requestExMsg("Query", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
                             lastException = httpClientHelper.wrapException(msg, e, requestSettings.getQueryId());
-                            if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings())
-                                    && requestIsNotCancelled(requestSettings.getQueryId())) {
-                                if (!httpClientHelper.shouldRetry(e, requestSettings.getAllSettings(),
-                                        isReadRequest(sentStatement.get(), requestSettings))) {
-                                    // The server can have run the statement: it is not sent again, but the
-                                    // endpoint is quarantined as for a retry.
-                                    nodeSelector.getNextAliveNode(selectedEndpoint);
-                                    throw lastException;
-                                }
+                            if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(requestSettings.getQueryId())) {
                                 if (i < maxAttempts) {
                                     metricsRecorder.recordQueryRetry(requestSettings, lastException);
                                     selectedEndpoint = nodeSelector.getNextAliveNode(selectedEndpoint);
@@ -2218,81 +2197,6 @@ public class Client implements AutoCloseable {
             };
 
         return runAsyncOperation(responseSupplier, requestSettings.getAllSettings());
-    }
-
-    /**
-     * Tells whether a request is one read statement. The server puts a {@code query} URL parameter (a server setting
-     * named {@code query}) before the body, so such a request is not a read. The server can read that parameter in any
-     * letter case, so the name is compared without case.
-     */
-    private static boolean isReadRequest(String statement, QuerySettings requestSettings) {
-        if (!ClientUtils.isReadStatement(statement)) {
-            return false;
-        }
-        String prefix = ClientConfigProperties.SERVER_SETTING_PREFIX;
-        for (String key : requestSettings.getAllSettings().keySet()) {
-            if (key.startsWith(prefix) && key.substring(prefix.length()).equalsIgnoreCase("query")) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Passes the body of a {@code queryStream} request through and keeps its first bytes, so that the client can
-     * tell after a lost response whether the request was a read statement.
-     */
-    private static final class StatementCapture extends FilterOutputStream {
-
-        private static final int MAX_BYTES = 64 * 1024;
-
-        private byte[] buffer = new byte[256];
-
-        private int size;
-
-        private boolean truncated;
-
-        StatementCapture(OutputStream out) {
-            super(out);
-        }
-
-        @Override
-        public void write(int b) throws IOException {
-            out.write(b);
-            if (reserve(1)) {
-                buffer[size++] = (byte) b;
-            }
-        }
-
-        @Override
-        public void write(byte[] b, int off, int len) throws IOException {
-            out.write(b, off, len);
-            if (reserve(len)) {
-                System.arraycopy(b, off, buffer, size, len);
-                size += len;
-            }
-        }
-
-        /** Makes room for {@code len} more bytes, or drops the copy when the body becomes longer than the limit. */
-        private boolean reserve(int len) {
-            if (truncated) {
-                return false;
-            }
-            if (len > MAX_BYTES - size) {
-                truncated = true;
-                buffer = null;
-                return false;
-            }
-            if (size + len > buffer.length) {
-                buffer = Arrays.copyOf(buffer, Math.min(MAX_BYTES, Math.max(buffer.length * 2, size + len)));
-            }
-            return true;
-        }
-
-        /** The body that was written, or {@code null} if it is longer than 64 KiB. */
-        String statement() {
-            return truncated ? null : new String(buffer, 0, size, StandardCharsets.UTF_8);
-        }
     }
 
     /**
@@ -2644,6 +2548,12 @@ public class Client implements AutoCloseable {
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
      *
+     * <p>After {@link ClientFaultCause#NoHttpResponse} (in the default retry causes), the server can have run the
+     * command already, so a retry can run it two times (for example an {@code INSERT} or an
+     * {@code ALTER TABLE ... UPDATE}). For a command that must not run two times, turn off the retries in
+     * {@code settings}: {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+     * Collections.singletonList(ClientFaultCause.None))}.</p>
+     *
      * @param sql      - SQL command
      * @param settings - execution settings
      * @return {@code CompletableFuture<CommandResponse>} - a promise to command response
@@ -2681,6 +2591,8 @@ public class Client implements AutoCloseable {
     /**
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
+     *
+     * <p>A retry can run a command two times: see {@link #execute(String, CommandSettings)}.</p>
      *
      * @param sql      - SQL command
      * @param params   - query parameters

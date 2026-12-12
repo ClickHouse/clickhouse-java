@@ -17,8 +17,6 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
-import com.github.tomakehurst.wiremock.http.Fault;
-import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -878,74 +876,6 @@ public class StatementTest extends JdbcIntegrationTest {
             }
             mockServer.verify(1, WireMock.postRequestedFor(WireMock.anyUrl())
                     .withRequestBody(WireMock.matching("KILL QUERY WHERE .*")));
-        } finally {
-            mockServer.stop();
-        }
-    }
-
-    @DataProvider(name = "testStatementAfterNoResponseDP")
-    public static Object[][] testStatementAfterNoResponseDP() {
-        return new Object[][] {
-                {"INSERT INTO t VALUES (1)", false, false, false},
-                {"INSERT INTO t VALUES (?)", true, false, false},
-                {"INSERT INTO t VALUES (?)", true, true, false},
-                {"SELECT 41 + ?", true, false, true},
-        };
-    }
-
-    @Test(groups = {"integration"}, dataProvider = "testStatementAfterNoResponseDP")
-    public void testStatementIsSentAgainAfterNoResponseOnlyForRead(String sql, boolean prepared, boolean batch,
-                                                                    boolean sentAgain) throws Exception {
-        String requestSql = sql.replace("?", "1");
-        // RowBinaryWithNamesAndTypes: one column `x Int32` and one row with the value 42
-        byte[] result = {1, 1, 'x', 5, 'I', 'n', 't', '3', '2', 42, 0, 0, 0};
-        WireMockServer mockServer = new WireMockServer(WireMockConfiguration
-                .options().dynamicPort().notifier(new ConsoleNotifier(false)));
-        mockServer.start();
-        try {
-            mockServer.addStubMapping(WireMock.post(WireMock.anyUrl())
-                    .withRequestBody(WireMock.containing(requestSql))
-                    .inScenario("NoResponse")
-                    .whenScenarioStateIs(Scenario.STARTED)
-                    .willSetStateTo("Failed")
-                    .willReturn(WireMock.aResponse().withFault(Fault.EMPTY_RESPONSE))
-                    .build());
-            mockServer.addStubMapping(WireMock.post(WireMock.anyUrl())
-                    .withRequestBody(WireMock.containing(requestSql))
-                    .inScenario("NoResponse")
-                    .whenScenarioStateIs("Failed")
-                    .willReturn(WireMock.aResponse()
-                            .withHeader("X-ClickHouse-Summary", "{ \"written_rows\": \"1\"}")
-                            .withBody(result))
-                    .build());
-
-            Properties p = new Properties();
-            p.setProperty(ClientConfigProperties.COMPRESS_SERVER_RESPONSE.getKey(), "false");
-            p.setProperty(ClientConfigProperties.SERVER_TIMEZONE.getKey(), "UTC"); // no server info query
-            try (Connection conn = new ConnectionImpl("jdbc:clickhouse://localhost:" + mockServer.port() + "/default", p)) {
-                if (!prepared) {
-                    try (Statement stmt = conn.createStatement()) {
-                        assertThrows(SQLException.class, () -> stmt.executeUpdate(sql));
-                    }
-                } else {
-                    try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-                        stmt.setInt(1, 1);
-                        if (sentAgain) {
-                            try (ResultSet rs = stmt.executeQuery()) {
-                                assertTrue(rs.next());
-                                assertEquals(rs.getInt(1), 42);
-                            }
-                        } else if (batch) {
-                            stmt.addBatch();
-                            assertThrows(SQLException.class, stmt::executeBatch);
-                        } else {
-                            assertThrows(SQLException.class, stmt::executeUpdate);
-                        }
-                    }
-                }
-            }
-            mockServer.verify(sentAgain ? 2 : 1, WireMock.postRequestedFor(WireMock.anyUrl())
-                    .withRequestBody(WireMock.containing(requestSql)));
         } finally {
             mockServer.stop();
         }
