@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc.internal;
 
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import org.testng.Assert;
@@ -10,6 +11,7 @@ import org.testng.annotations.Test;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.sql.JDBCType;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -151,6 +153,41 @@ public class JdbcUtilsTest {
         CRC32 decodedChecksum = new CRC32();
         decodedChecksum.update(decodedBytes);
         assertEquals(decodedChecksum.getValue(), expectedChecksum, "Checksum of decoded bytes should match original");
+    }
+
+    @DataProvider(name = "stringLiteralBytes")
+    public static Object[][] stringLiteralBytes() {
+        return new Object[][] {
+                {new byte[0], "''"},
+                {null, "''"},
+                {"a'b\\c\0\n".getBytes(StandardCharsets.UTF_8), "'a\\'b\\\\c\0\n'"},
+                {"żółw😀".getBytes(StandardCharsets.UTF_8), "'żółw😀'"},
+                {bytes(0x00, 0xFF, 0x80, 0x41), "'\0\\xFF\\x80A'"},
+                {bytes(0xC5, 0xBC, 0xC3), "'ż\\xC3'"},
+                {bytes(0xC0, 0xAF, 0xE0, 0x80, 0x80), "'\\xC0\\xAF\\xE0\\x80\\x80'"},
+                {bytes(0xED, 0xA0, 0x80, 0xED, 0x9F, 0xBF), "'\\xED\\xA0\\x80\uD7FF'"},
+                {bytes(0xF4, 0x8F, 0xBF, 0xBF, 0xF4, 0x90, 0x80, 0x80, 0xF5), "'\uDBFF\uDFFF\\xF4\\x90\\x80\\x80\\xF5'"},
+        };
+    }
+
+    private static byte[] bytes(int... values) {
+        byte[] bytes = new byte[values.length];
+        for (int i = 0; i < values.length; i++) {
+            bytes[i] = (byte) values[i];
+        }
+        return bytes;
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "stringLiteralBytes")
+    public void testConvertToStringLiteral(byte[] bytes, String expected) {
+        assertEquals(JdbcUtils.convertToStringLiteral(bytes), expected);
+    }
+
+    @Test(groups = {"unit"})
+    public void testConvertToStringLiteralOfTextIsStringLiteral() {
+        String text = "Some text with ' and \\ and żółw 😀 \t";
+        assertEquals(JdbcUtils.convertToStringLiteral(text.getBytes(StandardCharsets.UTF_8)),
+                "'" + SQLUtils.escapeSingleQuotes(text) + "'");
     }
 
     @Test(groups = {"unit"})

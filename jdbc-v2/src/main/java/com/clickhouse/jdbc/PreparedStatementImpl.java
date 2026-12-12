@@ -60,6 +60,8 @@ import java.util.Map;
 import java.util.Stack;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -67,6 +69,23 @@ import java.util.stream.IntStream;
 
 public class PreparedStatementImpl extends StatementImpl implements PreparedStatement, JdbcV2Wrapper {
     private static final Logger LOG = LoggerFactory.getLogger(PreparedStatementImpl.class);
+
+    /**
+     * Default maximum size of the read buffer of the stream setters, in bytes or characters.
+     */
+    static final int DEFAULT_STREAM_BUFFER_SIZE = 8192;
+
+    /**
+     * Largest value of a stream setter, in bytes or characters: the largest array length that the JVM allocates,
+     * as in {@link java.io.ByteArrayOutputStream}.
+     */
+    private static final int MAX_STREAM_VALUE_LENGTH = Integer.MAX_VALUE - 8;
+
+    /**
+     * Number of reads in a row that return 0, after which a stream setter takes the stream as ended. A stream can
+     * return 0 before its end, for example {@code AudioInputStream} while it has only a part of a frame.
+     */
+    private static final int MAX_ZERO_READS_IN_A_ROW = 1000;
 
     protected final Calendar defaultCalendar;
 
@@ -269,7 +288,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x, (long) length);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, (long) length));
     }
 
     @Override
@@ -293,7 +312,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType);
-        setParameterValue(parameterIndex, x);
+        setObjectValue(parameterIndex, x, null);
     }
 
     @Override
@@ -301,7 +320,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType);
-        setParameterValue(parameterIndex, x, (long) scaleOrLength);
+        setObjectValue(parameterIndex, x, (long) scaleOrLength);
     }
 
     @Override
@@ -309,20 +328,20 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         ensureOpen();
 
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        setParameterValue(parameterIndex, x);
+        setObjectValue(parameterIndex, x, null);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
         isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        setParameterValue(parameterIndex, x, (long) scaleOrLength);
+        setObjectValue(parameterIndex, x, (long) scaleOrLength);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setObjectValue(parameterIndex, x, null);
     }
 
     @Override
@@ -566,7 +585,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x, length);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, length));
     }
 
     @Override
@@ -578,19 +597,19 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readLob(parameterIndex, x, length));
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readLob(parameterIndex, x, length));
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readLob(parameterIndex, x, length));
     }
 
     @Override
@@ -602,61 +621,61 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x, length);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, length));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x, length);
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, length));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x, length);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, length));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, null));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readBinary(parameterIndex, x, null));
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
-        setParameterValue(parameterIndex, x);
+        setParameterValue(parameterIndex, readText(parameterIndex, x, null));
     }
 
     @Override
@@ -816,6 +835,8 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                 return QUOTE + ((InetAddress) x).getHostAddress() + QUOTE;
             } else if (x instanceof byte[]) {
                 return JdbcUtils.convertToUnhexExpression((byte[]) x);
+            } else if (x instanceof BinaryStreamValue) {
+                return JdbcUtils.convertToStringLiteral(((BinaryStreamValue) x).bytes);
             } else if (x instanceof java.sql.Array) {
                 com.clickhouse.jdbc.types.Array array = (com.clickhouse.jdbc.types.Array) x;
                 int nestedLevel = Math.max(1, array.getNestedLevel());
@@ -989,6 +1010,309 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         }
         sb.append(')');
         return sb.toString();
+    }
+
+    /**
+     * Sets the value of a {@code setObject} method. The text of an {@code InputStream} or a {@code Reader} is read as
+     * {@link #setAsciiStream(int, InputStream, long)} and {@link #setCharacterStream(int, Reader, long)} read it.
+     *
+     * @param length length of a stream value, or {@code null} to read the stream to its end
+     */
+    private void setObjectValue(int parameterIndex, Object x, Long length) throws SQLException {
+        if (x instanceof InputStream) {
+            setParameterValue(parameterIndex, readText(parameterIndex, (InputStream) x, length));
+        } else if (x instanceof Reader) {
+            setParameterValue(parameterIndex, readText(parameterIndex, (Reader) x, length));
+        } else {
+            setParameterValue(parameterIndex, x);
+        }
+    }
+
+    /**
+     * Reads the text of an ASCII or Unicode stream parameter: at most {@code length} bytes, decoded as UTF-8.
+     *
+     * @param length number of bytes, or {@code null} to read the stream to its end
+     * @return the text, or {@code null} when {@code x} is {@code null}
+     */
+    private String readText(int parameterIndex, InputStream x, Long length) throws SQLException {
+        byte[] utf8 = readStream(parameterIndex, x, length);
+        return utf8 == null ? null : new String(utf8, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Reads the text of a character stream parameter: at most {@code length} characters.
+     *
+     * @param length number of characters, or {@code null} to read the stream to its end
+     * @return the text, or {@code null} when {@code x} is {@code null}
+     */
+    private String readText(int parameterIndex, Reader x, Long length) throws SQLException {
+        char[] chars = readStream(parameterIndex, x, length);
+        return chars == null ? null : new String(chars);
+    }
+
+    /**
+     * The bytes of a binary stream parameter ({@code setBinaryStream} or {@code setBlob}). {@link #encodeObject}
+     * sends them as a string literal of the same bytes, see {@link JdbcUtils#convertToStringLiteral(byte[])}.
+     */
+    private static final class BinaryStreamValue {
+        private final byte[] bytes;
+
+        private BinaryStreamValue(byte[] bytes) {
+            this.bytes = bytes;
+        }
+    }
+
+    /**
+     * Reads the bytes of a binary stream parameter: at most {@code length} bytes.
+     *
+     * @param length number of bytes, or {@code null} to read the stream to its end
+     * @return the bytes, or {@code null} when {@code x} is {@code null}
+     */
+    private BinaryStreamValue readBinary(int parameterIndex, InputStream x, Long length) throws SQLException {
+        byte[] bytes = readStream(parameterIndex, x, length);
+        return bytes == null ? null : new BinaryStreamValue(bytes);
+    }
+
+    /**
+     * Reads the value of {@code setBlob} with a length. JDBC requires that the stream contains exactly {@code length}
+     * bytes, so a stream that has more bytes fails too.
+     *
+     * @return the bytes, or {@code null} when {@code x} is {@code null}
+     */
+    private BinaryStreamValue readLob(int parameterIndex, InputStream x, long length) throws SQLException {
+        BinaryStreamValue value = readBinary(parameterIndex, x, length);
+        if (value != null) {
+            checkNoDataAfterLength(parameterIndex, length, inputStreamRead(x), byte[]::new);
+        }
+        return value;
+    }
+
+    /**
+     * Reads the value of {@code setClob} and {@code setNClob} with a length. JDBC requires that the reader contains
+     * exactly {@code length} characters, so a reader that has more characters fails too.
+     *
+     * @return the text, or {@code null} when {@code x} is {@code null}
+     */
+    private String readLob(int parameterIndex, Reader x, long length) throws SQLException {
+        char[] chars = readStream(parameterIndex, x, length);
+        if (chars == null) {
+            return null;
+        }
+        checkNoDataAfterLength(parameterIndex, length, x::read, char[]::new);
+        return new String(chars);
+    }
+
+    /**
+     * Reads a part of a stream into {@code buffer}, as {@link InputStream#read(byte[], int, int)} and
+     * {@link Reader#read(char[], int, int)} do.
+     */
+    @FunctionalInterface
+    private interface StreamRead<T> {
+        int read(T buffer, int offset, int max) throws IOException;
+    }
+
+    /**
+     * @return maximum size of one read of the stream setters, in bytes for an {@code InputStream} and in characters
+     *         for a {@code Reader}. It is also the first size of the value array when the length is unknown or larger.
+     */
+    int getStreamBufferSize() {
+        return DEFAULT_STREAM_BUFFER_SIZE;
+    }
+
+    /**
+     * Reads the bytes of a stream parameter, as {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)}
+     * says.
+     *
+     * @param length number of bytes, or {@code null} to read the stream to its end
+     * @return the bytes, or {@code null} when {@code x} is {@code null}
+     */
+    byte[] readStream(int parameterIndex, InputStream x, Long length) throws SQLException {
+        checkStreamParameterIndex(parameterIndex);
+        long limit = checkStreamLength(parameterIndex, length);
+        return x == null ? null : readStream(parameterIndex, limit, inputStreamRead(x), byte[]::new, Arrays::copyOf);
+    }
+
+    /**
+     * Reads the characters of a character stream parameter, as
+     * {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)} says.
+     *
+     * @param length number of characters, or {@code null} to read the stream to its end
+     * @return the characters, or {@code null} when {@code x} is {@code null}
+     */
+    char[] readStream(int parameterIndex, Reader x, Long length) throws SQLException {
+        checkStreamParameterIndex(parameterIndex);
+        long limit = checkStreamLength(parameterIndex, length);
+        return x == null ? null : readStream(parameterIndex, limit, x::read, char[]::new, Arrays::copyOf);
+    }
+
+    /**
+     * Checks the index of a stream parameter before the stream is read, so that a wrong index leaves the stream
+     * unread. This class does nothing here; {@link StreamingPreparedStatementImpl} overrides it with its index check.
+     */
+    void checkStreamParameterIndex(int parameterIndex) throws SQLException {
+    }
+
+    /**
+     * Reads an {@code InputStream} as {@link InputStream#read(byte[], int, int)} does, and returns -1 for each
+     * negative count: an {@code InputStream} that returns another negative count is at its end, as for
+     * {@link java.io.InputStreamReader}. A {@code Reader} that returns a count less than -1 fails.
+     */
+    private static StreamRead<byte[]> inputStreamRead(InputStream x) {
+        return (buffer, offset, max) -> {
+            int readCount = x.read(buffer, offset, max);
+            return readCount < 0 ? -1 : readCount;
+        };
+    }
+
+    /**
+     * Reads a stream parameter into one destination array, in reads of at most the stream buffer size. The statement
+     * keeps only the value, so the stream is read when the parameter is set. The stream is not closed. A length that
+     * is not larger than the buffer size gives a destination of that length at the first step. Else the destination
+     * starts at the buffer size and doubles, up to the length, each time it is full. A stream that ends exactly when
+     * the destination is full, with no length or before its length, makes it grow once more before the end is seen.
+     * A read that returns -1 ends the stream. A read that returns 0 is repeated, because a stream can return 0 before
+     * its end (for example {@code AudioInputStream}, while it has only a part of a frame or when the room is less
+     * than one frame). When the room is less than the buffer size (or the rest of the length), the destination grows
+     * first. {@link #MAX_ZERO_READS_IN_A_ROW} reads in a row that return 0 with that full room end the stream, so that
+     * a stream that returns 0 at its end cannot make the loop spin.
+     *
+     * @param parameterIndex index of the parameter, for the error message
+     * @param length         number of bytes or characters to read, or {@link Long#MAX_VALUE} to read to the end of
+     *                       the stream
+     * @param source         reads a part of the stream into the destination
+     * @param newArray       makes an array of a given length
+     * @param copyOf         copies an array to a given length
+     * @return the bytes or characters
+     * @throws SQLException when the stream ends before {@code length}, a read returns more than requested, the
+     *                      destination must grow above the largest array, or the stream cannot be read
+     */
+    private <T> T readStream(int parameterIndex, long length, StreamRead<T> source, IntFunction<T> newArray,
+                             BiFunction<T, Integer, T> copyOf) throws SQLException {
+        int streamBufferSize = getStreamBufferSize();
+        try {
+            int capacity = (int) Math.min(length, streamBufferSize);
+            T destination = newArray.apply(capacity);
+            int filled = 0;
+            int zeroReads = 0;
+            while (filled < length) {
+                int maxReadSize = (int) Math.min(streamBufferSize, length - filled);
+                int readSize = Math.min(maxReadSize, capacity - filled);
+                int readCount = readSize == 0 ? 0 : source.read(destination, filled, readSize);
+                if (readCount > readSize || readCount < -1) {
+                    throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
+                }
+                if (readCount > 0) {
+                    filled += readCount;
+                    zeroReads = 0;
+                } else if (readCount < 0) {
+                    break; // end of the stream
+                } else if (readSize < maxReadSize) {
+                    // the destination is full, or can have less room than one frame of the stream
+                    capacity = grownCapacity(capacity, length, (long) filled + maxReadSize);
+                    destination = copyOf.apply(destination, capacity);
+                } else if (++zeroReads == MAX_ZERO_READS_IN_A_ROW) {
+                    break; // a stream that returns 0 at its end
+                }
+            }
+            if (length != Long.MAX_VALUE) {
+                checkStreamEnd(parameterIndex, length, filled);
+            }
+            return filled == capacity ? destination : copyOf.apply(destination, filled);
+        } catch (IOException | RuntimeException e) {
+            throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
+                    ExceptionUtils.SQL_STATE_SQL_ERROR, e);
+        }
+    }
+
+    /**
+     * @return the next capacity of the destination array: double, at least {@code needed}, up to {@code length} and
+     *         the largest array
+     * @throws IOException when the largest array cannot hold {@code needed}
+     */
+    private static int grownCapacity(int capacity, long length, long needed) throws IOException {
+        long next = Math.min(Math.min(length, Math.max(2L * capacity, needed)), MAX_STREAM_VALUE_LENGTH);
+        if (next < needed) {
+            throw new IOException("Cannot read more than " + MAX_STREAM_VALUE_LENGTH + " from the stream");
+        }
+        return (int) next;
+    }
+
+    /**
+     * @param length number of bytes or characters of the stream, or {@code null} for a stream with no length
+     * @return {@code length}, or {@link Long#MAX_VALUE} for a stream with no length
+     * @throws SQLException when the length is negative, or larger than the largest value that the driver can read
+     */
+    private static long checkStreamLength(int parameterIndex, Long length) throws SQLException {
+        if (length == null) {
+            return Long.MAX_VALUE;
+        }
+        if (length < 0) {
+            throw new SQLException("Stream length cannot be negative: " + length + " (parameter " + parameterIndex
+                    + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        if (length > MAX_STREAM_VALUE_LENGTH) {
+            throw new SQLException("Stream length " + length + " is larger than " + MAX_STREAM_VALUE_LENGTH
+                    + " (parameter " + parameterIndex + ")", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        return length;
+    }
+
+    /**
+     * Checks that a stream of a known length gave exactly {@code length} bytes or characters.
+     *
+     * @param parameterIndex index of the parameter, for the error message
+     * @param length         number of bytes or characters that the stream must give
+     * @param read           number of bytes or characters read from the stream
+     * @throws SQLException          when the stream ended before {@code length}
+     * @throws IllegalStateException when more than {@code length} was read, which is a bug of this class
+     */
+    private static void checkStreamEnd(int parameterIndex, long length, long read) throws SQLException {
+        if (read < length) {
+            throw new SQLException("The stream of parameter " + parameterIndex + " ended after " + read + " of "
+                    + length, ExceptionUtils.SQL_STATE_SQL_ERROR);
+        }
+        if (read > length) {
+            throw new IllegalStateException("Read " + read + " from the stream of parameter " + parameterIndex
+                    + ", more than its length " + length);
+        }
+    }
+
+    /**
+     * Checks that a stream has no more data after the {@code length} that was read from it. It reads one more byte or
+     * character. A read that returns 0 is repeated with room for the stream buffer size, because a stream can return
+     * 0 when the room is less than one frame. Then reads that return 0 are repeated, as in
+     * {@link #readStream(int, long, StreamRead, IntFunction, BiFunction)}.
+     *
+     * @param newArray makes an array of a given length, for the reads
+     * @throws SQLException when the stream has more data, or cannot be read
+     */
+    private <T> void checkNoDataAfterLength(int parameterIndex, long length, StreamRead<T> source,
+                                            IntFunction<T> newArray) throws SQLException {
+        int streamBufferSize = getStreamBufferSize();
+        try {
+            int readSize = 1;
+            T buffer = newArray.apply(readSize);
+            int zeroReads = 0;
+            while (zeroReads < MAX_ZERO_READS_IN_A_ROW) {
+                int readCount = source.read(buffer, 0, readSize);
+                if (readCount > readSize || readCount < -1) {
+                    throw new IOException("The stream returned " + readCount + " for a read of at most " + readSize);
+                } else if (readCount == -1) {
+                    return;
+                } else if (readCount > 0) {
+                    throw new SQLException("The stream of parameter " + parameterIndex + " is longer than its length "
+                            + length, ExceptionUtils.SQL_STATE_SQL_ERROR);
+                } else if (readSize < streamBufferSize) {
+                    readSize = streamBufferSize;
+                    buffer = newArray.apply(readSize);
+                } else {
+                    zeroReads++;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            throw new SQLException("Failed to read the stream of parameter " + parameterIndex,
+                    ExceptionUtils.SQL_STATE_SQL_ERROR, e);
+        }
     }
 
     private static String encodeCharacterStream(InputStream stream, Long length) throws SQLException {
