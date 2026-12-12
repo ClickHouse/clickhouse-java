@@ -21,11 +21,13 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -52,7 +54,7 @@ final class ReaderExpectations {
 
     enum Category {
         INTEGER, FLOAT, DECIMAL, BOOL, ENUM, STRING, FIXED_STRING, DATE, TIME, DATE_TIME, IPV4, IPV6, UUID,
-        POINT, RING, POLYGON, MULTI_POLYGON, ARRAY, TUPLE, MAP, NESTED, VARIANT
+        POINT, RING, POLYGON, MULTI_POLYGON, ARRAY, TUPLE, MAP, NESTED, QBIT, VARIANT
     }
 
     private static final Set<ReaderAccessor> NUMBERS = EnumSet.of(STRING, BYTE, SHORT, INTEGER, LONG, FLOAT, DOUBLE,
@@ -93,6 +95,8 @@ final class ReaderExpectations {
         VALID_ACCESSORS.put(Category.TUPLE, EnumSet.of(STRING, TUPLE));
         VALID_ACCESSORS.put(Category.MAP, EnumSet.of(STRING));
         VALID_ACCESSORS.put(Category.NESTED, EnumSet.of(STRING, LIST, OBJECT_ARRAY));
+        // getFloatArray and getDoubleArray for every element type, getByteArray for Int8 elements, see validAccessors
+        VALID_ACCESSORS.put(Category.QBIT, EnumSet.of(STRING, LIST, OBJECT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY));
         // the accessors of the alternatives are added per column, see validAccessors
         VALID_ACCESSORS.put(Category.VARIANT, EnumSet.noneOf(ReaderAccessor.class));
     }
@@ -213,10 +217,11 @@ final class ReaderExpectations {
             case SHORT_ARRAY:
             case INT_ARRAY:
             case LONG_ARRAY:
-            case FLOAT_ARRAY:
-            case DOUBLE_ARRAY:
             case BOOLEAN_ARRAY:
                 return Expected.value(value);
+            case FLOAT_ARRAY:
+            case DOUBLE_ARRAY:
+                return category == Category.QBIT ? vector(accessor, (List<?>) value) : Expected.value(value);
             default:
                 throw new IllegalStateException("No expectation for valid accessor " + accessor);
         }
@@ -291,6 +296,8 @@ final class ReaderExpectations {
                 return Category.MAP;
             case Nested:
                 return Category.NESTED;
+            case QBit:
+                return Category.QBIT;
             case Variant:
                 return Category.VARIANT;
             default:
@@ -303,6 +310,9 @@ final class ReaderExpectations {
         Set<ReaderAccessor> accessors = EnumSet.copyOf(VALID_ACCESSORS.get(category));
         if (category == Category.ARRAY) {
             accessors.addAll(arrayAccessors(column));
+        } else if (category == Category.QBIT
+                && column.getNestedColumns().get(0).getDataType() == ClickHouseDataType.Int8) {
+            accessors.add(BYTE_ARRAY);
         } else if (category == Category.VARIANT) {
             for (ClickHouseColumn alternative : column.getNestedColumns()) {
                 accessors.addAll(validAccessors(alternative));
@@ -344,6 +354,7 @@ final class ReaderExpectations {
             case TUPLE:
             case MAP:
             case NESTED:
+            case QBIT:
                 // composite values are written as is, without escaping
                 return new String(tsv.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
             default:
@@ -432,6 +443,26 @@ final class ReaderExpectations {
         }
         double v = number.doubleValue();
         return Double.isInfinite(v) ? Expected.exception(ClientException.class) : Expected.value(v);
+    }
+
+    /**
+     * {@code getFloatArray} and {@code getDoubleArray} of a {@code QBit} vector convert each element like
+     * {@code getFloat} and {@code getDouble}: a {@code Float64} element is rounded to float, and a finite one out of
+     * the float range throws {@link ClientException}.
+     */
+    private static Expected vector(ReaderAccessor accessor, List<?> value) {
+        List<Object> vector = new ArrayList<>(value.size());
+        for (Object element : value) {
+            Number number = (Number) element;
+            if (accessor == DOUBLE_ARRAY) {
+                vector.add(number.doubleValue());
+            } else if (Float.isInfinite(number.floatValue()) && !Double.isInfinite(number.doubleValue())) {
+                return Expected.exception(ClientException.class);
+            } else {
+                vector.add(number.floatValue());
+            }
+        }
+        return Expected.value(vector);
     }
 
     private Expected booleanValue(Object value) {

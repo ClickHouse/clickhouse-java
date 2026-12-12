@@ -147,6 +147,8 @@ final class ReaderKnownIssues {
             KnownIssue.of(UNEXPECTED_EXCEPTION, "getStringArray rejects arrays of nullable strings")
                     .throwing(ClientException.class).accessors(STRING_ARRAY)
                     .types("Array\\(Nullable\\(String\\)\\)"),
+            KnownIssue.of(MISSING_EXCEPTION, "an empty Array(QBit) is read as an empty double[], the primitive class "
+                    + "of the QBit data type").accessors(DOUBLE_ARRAY).types("Array\\(QBit\\(.*"),
 
             // getString differs from the text ClickHouse writes
             KnownIssue.of(WRONG_VALUE, "getString formats floats with Double.toString, for example 0.0 and 1.0E-7")
@@ -161,6 +163,8 @@ final class ReaderKnownIssues {
                     .accessors(STRING).types("IPv6"),
             KnownIssue.of(WRONG_VALUE, "getString separates array elements with ', '")
                     .accessors(STRING).types("Array\\(.*"),
+            KnownIssue.of(WRONG_VALUE, "getString of a QBit vector separates the elements with ', ' and formats "
+                    + "floats with Double.toString").accessors(STRING).types("(Nullable\\()?QBit\\(.*"),
             KnownIssue.of(WRONG_VALUE, "getString of Tuple, Map and Nested values is Java toString()")
                     .accessors(STRING).types("Tuple\\(.*|Map\\(.*|Nested\\(.*"),
 
