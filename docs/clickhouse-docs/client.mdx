@@ -923,6 +923,27 @@ try {
 }
 ```
 
+### killQuery(String queryId) {#killquerystring-queryid}
+
+Stops a query on the server: sends [`KILL QUERY`](/reference/statements/kill#kill-query) `WHERE query_id = '<queryId>'`. The client sends it without the session ID (see [Sessions](#sessions)): in the session of the query, the server rejects it with `SESSION_IS_LOCKED`. The `KILL QUERY` has a random query ID, and it runs in the calling thread (also with async operations) on a connection of the pool. The method returns when the `KILL QUERY` ended. It does not wait until the query stops (no `SYNC`), and it does not tell if a query was found. When the query does not run (it ended or did not start), the method does not throw an error: it ignores the `NOTHING_TO_KILL` error that ClickHouse 26.11 and later return (setting [`kill_throw_if_noop`](/reference/settings/session-settings/other#kill_throw_if_noop)).
+
+**Signatures**
+
+```java
+void killQuery(String queryId)
+void killQuery(String queryId, String clusterName)
+```
+
+**Parameters**
+
+`queryId` - ID of the query to stop, for example `QueryResponse#getQueryId()`.
+
+`clusterName` - name of the cluster, or `null`. With a cluster name, the client sends `KILL QUERY ON CLUSTER <clusterName>`: each server of the cluster gets the `KILL QUERY`, and the server that runs the query stops it. Use it when the connections of the client can go to different servers of the cluster, for example through a load balancer or on ClickHouse Cloud (cluster `default`): a `KILL QUERY` stops a query only on the server that gets it. The server runs `ON CLUSTER` as a distributed DDL query: it needs Keeper and the grants `CLUSTER` and `KILL QUERY`, and the method returns when the servers of the cluster ran the `KILL QUERY`. When they did not run it in [`distributed_ddl_task_timeout`](/reference/settings/session-settings/distributed-ddl#distributed_ddl_task_timeout), the server returns an error (with the default `distributed_ddl_output_mode`: code `159`, `TIMEOUT_EXCEEDED`), and the servers run the `KILL QUERY` later.
+
+**Examples**
+
+See [Closing a Response Before the End](#closing-a-response-before-the-end).
+
 ### QuerySettings {#querysettings}
 
 Configuration options for query operations.
@@ -960,6 +981,41 @@ This object should be closed as soon as possible to release a connection because
 | `OperationMetrics getMetrics()`     | Returns object with operation metrics.                                                              |
 | `String getQueryId()`               | Returns query ID assigned for the operation by the application (through operation settings or by server). |
 | `TimeZone getTimeZone()`            | Returns timezone that should be used for handling Date/DateTime types in the response.               |
+
+#### Closing a Response Before the End {#closing-a-response-before-the-end}
+
+If the application closes a `QueryResponse` before it reads all rows, the client reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `close()` of the reader or of the `InputStream` of the response, and to `close()` of `Records`. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
+
+To make this time short:
+- Add `LIMIT` to the query when the application needs only some rows.
+- Set a limit on the server: [`max_result_rows`](/reference/settings/session-settings/max-result#max_result_rows) with [`result_overflow_mode`](/reference/settings/session-settings/other#result_overflow_mode) `'break'` (with the default `'throw'`, the query fails when the result gets to the limit), or `QuerySettings#setMaxExecutionTime(seconds)`.
+- To stop a query that runs, call [`killQuery`](#killquerystring-queryid) with its query ID while the response closes. The server stops the query, and `close()` reads only the data that the server sent before it stopped:
+
+```java
+try (QueryResponse response = client.query(sql).get()) {
+    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+    while (reader.hasNext()) {
+        reader.next();
+        // process row data
+        if (noMoreRowsNeeded()) {
+            CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(response.getQueryId()));
+            response.close(); // reads the rest of the response until the server stops the query
+            kill.join();
+            break;
+        }
+    }
+}
+```
+
+Call `killQuery` at the same time as `close()`, not before it. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `killQuery` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails. `killQuery` uses a second connection of the pool: when all connections of the pool can be in use, call `killQuery` on a second `Client`.
+
+A `KILL QUERY` stops a query only on the server that gets it. When the connections of the client can go to different servers of a cluster (for example, through a load balancer, or on ClickHouse Cloud with the cluster `default`), give the name of the cluster. The client then sends `KILL QUERY ON CLUSTER`, and the server of the cluster that runs the query stops it:
+
+```java
+CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(response.getQueryId(), "my_cluster"));
+```
+
+With `wait_end_of_query` (`QuerySettings#waitEndOfQuery`, and always for `queryRecords`), the server makes the full result before it sends the first row. A `KILL QUERY` then does not stop the transfer of the result, and `killQuery` does not make `close()` shorter: use `LIMIT` or a limit on the server.
 
 ### Examples {#examples}
 

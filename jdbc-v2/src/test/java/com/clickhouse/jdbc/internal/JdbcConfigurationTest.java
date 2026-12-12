@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
@@ -238,6 +239,40 @@ public class JdbcConfigurationTest {
         assertEquals(infos.get(DriverProperties.SQL_PARSER.getKey()).description,
             "SQL parser of the driver. Choices: ANTLR4, ANTLR4_PARAMS_PARSER, JAVACC.");
         setValues.forEach((key, value) -> assertEquals(infos.get(key).value, value, "Value of " + key));
+    }
+
+    @DataProvider(name = "propertyInfoChoices")
+    public Object[][] propertyInfoChoices() {
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), "ANTLR4");
+        properties.setProperty("custom_property", "a");
+        return new Object[][] {
+            { "jdbc:clickhouse://localhost:8123", new Properties() },
+            { "jdbc:clickhouse://localhost:8123?ssl_mode=trust&socket_timeout=1000", properties },
+        };
+    }
+
+    @Test(dataProvider = "propertyInfoChoices")
+    public void testGetPropertyInfoChoices(String url, Properties properties) throws Exception {
+        Map<String, String[]> expected = Map.of(
+            ClientConfigProperties.SSL_MODE.getKey(), new String[] { "DISABLED", "TRUST", "VERIFY_CA", "STRICT", "none" },
+            ClientConfigProperties.COMPRESSION_METHOD.getKey(), new String[] { "LZ4", "ZSTD" },
+            ClientConfigProperties.CONNECTION_REUSE_STRATEGY.getKey(), new String[] { "LIFO", "FIFO" },
+            DriverProperties.SQL_PARSER.getKey(), new String[] { "ANTLR4", "ANTLR4_PARAMS_PARSER", "JAVACC" });
+        DriverPropertyInfo[] infos = new Driver().getPropertyInfo(url, properties);
+        for (DriverPropertyInfo info : infos) {
+            assertEquals(info.choices, expected.get(info.name), "Choices of " + info.name);
+        }
+
+        Map<String, String[]> otherChoices = new HashMap<>();
+        for (DriverPropertyInfo info : new Driver().getPropertyInfo("jdbc:clickhouse://localhost:8123", new Properties())) {
+            otherChoices.put(info.name, info.choices);
+        }
+        for (DriverPropertyInfo info : infos) {
+            if (info.choices != null) {
+                assertSame(info.choices, otherChoices.get(info.name), "Choices of " + info.name + " are made once");
+            }
+        }
     }
 
     @DataProvider(name = "sslModeValues")
