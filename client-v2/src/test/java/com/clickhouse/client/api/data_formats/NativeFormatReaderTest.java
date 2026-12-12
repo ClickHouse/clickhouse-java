@@ -380,7 +380,7 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
     }
 
     // Strides that the server does not allow: one that does not divide the dimension, and ones that are smaller
-    // than the dimension and not a multiple of 8.
+    // than the dimension and not a multiple of 8; and a dimension that is not positive.
     @DataProvider(name = "qbitDimensionsAndStridesNotAllowed")
     public static Object[][] qbitDimensionsAndStridesNotAllowed() {
         return new Object[][] {
