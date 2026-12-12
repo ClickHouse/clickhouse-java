@@ -1368,30 +1368,36 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
         }
     }
 
+    private static String toTime64(String time, int scale) {
+        return "toTime64('" + time + "', " + scale + ")";
+    }
+
     @DataProvider(name = "time64Values")
     private Object[][] time64Values() {
         return new Object[][] {
-                {"Time64(0)", 0, Instant.ofEpochSecond(3723), "01:02:03"},
-                {"Time64(3)", 3, Instant.ofEpochSecond(3723, 456_000_000), "01:02:03.456"},
-                {"Time64(6)", 6, Instant.ofEpochSecond(3723, 456_789_000), "01:02:03.456789"},
-                {"Time64(9)", 9, Instant.ofEpochSecond(3723, 456_789_123), "01:02:03.456789123"},
-                {"Time64(3)", 3, Instant.ofEpochSecond(3723, 456_789_123), "01:02:03.456789123"},
-                {"Time64(3)", 3, Instant.EPOCH, "00:00:00"},
-                {"Time64(3)", 3, Instant.ofEpochSecond(3_599_999, 999_000_000), "999:59:59.999"},
-                {"Time64(0)", 0, Instant.ofEpochSecond(-3724, 544_000_000), "-01:02:03.456"},
-                {"Time64(3)", 3, Instant.ofEpochSecond(-3724, 544_000_000), "-01:02:03.456"},
-                {"Time64(3)", 3, Instant.ofEpochSecond(-3724, 544_789_123), "-01:02:03.455210877"},
-                {"Time64(9)", 9, Instant.ofEpochSecond(-3724, 544_000_000), "-01:02:03.456"},
-                {"Time64(9)", 9, Instant.ofEpochSecond(-3_600_000, 1), "-999:59:59.999999999"},
-                {"Nullable(Time64(3))", 3, Instant.ofEpochSecond(3723, 456_000_000), "01:02:03.456"},
-                {"Time64(3)", 3, BigInteger.valueOf(-3723456), "-01:02:03.456"},
-                {"Time64(3)", 3, 3723456L, "01:02:03.456"},
-                {"Time64(3)", 3, -3723456L, "-01:02:03.456"},
+                {"Time64(0)", Instant.ofEpochSecond(3723), toTime64("01:02:03", 0)},
+                {"Time64(3)", Instant.ofEpochSecond(3723, 456_000_000), toTime64("01:02:03.456", 3)},
+                {"Time64(6)", Instant.ofEpochSecond(3723, 456_789_000), toTime64("01:02:03.456789", 6)},
+                {"Time64(9)", Instant.ofEpochSecond(3723, 456_789_123), toTime64("01:02:03.456789123", 9)},
+                {"Time64(3)", Instant.ofEpochSecond(3723, 456_789_123), toTime64("01:02:03.456789123", 3)},
+                {"Time64(3)", Instant.EPOCH, toTime64("00:00:00", 3)},
+                {"Time64(3)", Instant.ofEpochSecond(3_599_999, 999_000_000), toTime64("999:59:59.999", 3)},
+                {"Time64(0)", Instant.ofEpochSecond(-3724, 544_000_000), toTime64("-01:02:03.456", 0)},
+                {"Time64(3)", Instant.ofEpochSecond(-3724, 544_000_000), toTime64("-01:02:03.456", 3)},
+                {"Time64(3)", Instant.ofEpochSecond(-3724, 544_789_123), toTime64("-01:02:03.455210877", 3)},
+                {"Time64(9)", Instant.ofEpochSecond(-3724, 544_000_000), toTime64("-01:02:03.456", 9)},
+                {"Time64(9)", Instant.ofEpochSecond(-3_600_000, 1), toTime64("-999:59:59.999999999", 9)},
+                {"Nullable(Time64(3))", Instant.ofEpochSecond(3723, 456_000_000), toTime64("01:02:03.456", 3)},
+                {"Array(Nullable(Time64(6)))", Arrays.asList(Instant.ofEpochSecond(-3724, 544_789_000), null),
+                        "[" + toTime64("-01:02:03.455211", 6) + ", NULL]"},
+                {"Time64(3)", BigInteger.valueOf(-3723456), toTime64("-01:02:03.456", 3)},
+                {"Time64(3)", 3723456L, toTime64("01:02:03.456", 3)},
+                {"Time64(3)", -3723456L, toTime64("-01:02:03.456", 3)},
         };
     }
 
     @Test(groups = {"integration"}, dataProvider = "time64Values")
-    public void writeTime64Test(String type, int scale, Object value, String time) throws Exception {
+    public void writeTime64Test(String type, Object value, String expected) throws Exception {
         if (!isVersionMatch("[25.6,)")) {
             return;
         }
@@ -1411,12 +1417,13 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
             assertEquals(response.getWrittenRows(), 1);
         }
 
-        List<GenericRecord> records = client.queryAll("SELECT id, toString(t) AS actual, toString(toTime64('" + time + "', "
-                        + scale + ")) AS expected, tail FROM \"" + tableName + "\"",
+        List<GenericRecord> records = client.queryAll("SELECT id, toString(t) AS actual, toString(" + expected
+                        + ") AS expected, t = " + expected + " AS same, tail FROM \"" + tableName + "\"",
                 new QuerySettings().serverSetting("allow_experimental_time_time64_type", "1"));
         assertEquals(records.size(), 1);
         assertEquals(records.get(0).getInteger("id"), 1);
         assertEquals(records.get(0).getString("actual"), records.get(0).getString("expected"));
+        assertEquals(records.get(0).getInteger("same"), 1);
         assertEquals(records.get(0).getInteger("tail"), 7);
     }
 

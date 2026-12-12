@@ -844,6 +844,36 @@ public class InsertTests extends BaseIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" })
+    public void testPOJOWithTime64() throws Exception {
+        if (isVersionMatch("(,25.5]")) {
+            return;
+        }
+        final String tableName = "pojo_time64_test_" + UUID.randomUUID().toString().replace('-', '_');
+        initTable(tableName, "CREATE TABLE " + tableName + " (rowId Int32, time Nullable(Time64(3)), tail Int32) ORDER BY rowId",
+                (CommandSettings) new CommandSettings().serverSetting("allow_experimental_time_time64_type", "1"));
+        client.register(PojoWithTime64.class, client.getTableSchema(tableName));
+
+        List<PojoWithTime64> data = Arrays.asList(
+                new PojoWithTime64(1, Instant.ofEpochSecond(3723, 456_000_000), 7),
+                new PojoWithTime64(2, Instant.ofEpochSecond(-3724, 544_789_123), 7),
+                new PojoWithTime64(3, null, 7));
+        try (InsertResponse response = client.insert(tableName, data, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
+            assertEquals(response.getWrittenRows(), data.size());
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT rowId, toString(time) AS actual, "
+                        + "toString(multiIf(rowId = 1, toTime64('01:02:03.456', 3), rowId = 2, toTime64('-01:02:03.455210877', 3), NULL)) AS expected, "
+                        + "tail FROM " + tableName + " ORDER BY rowId",
+                new QuerySettings().serverSetting("allow_experimental_time_time64_type", "1"));
+        assertEquals(records.size(), data.size());
+        for (GenericRecord record : records) {
+            assertEquals(record.getString("actual"), record.getString("expected"));
+            assertEquals(record.getInteger("tail"), 7);
+        }
+        assertEquals(records.get(2).getString("actual"), null);
+    }
+
     @Test(groups = { "integration" }, enabled = true)
     public void insertSimplePOJOsWithMaterializeColumn() throws Exception {
         String tableName = "simple_pojo_table_with_materialize_column";
