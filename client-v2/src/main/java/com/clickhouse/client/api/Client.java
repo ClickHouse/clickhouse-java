@@ -1794,7 +1794,8 @@ public class Client implements AutoCloseable {
      * mark at the start of the data (a {@link java.io.ByteArrayInputStream} has one by default). If
      * {@code reset()} throws an {@link java.io.IOException}, the operation fails with a {@link ClientException}. For a
      * stream that cannot be reset, use {@link #insert(String, List, DataStreamWriter, ClickHouseFormat, InsertSettings)},
-     * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to {@link ClientFaultCause#None}.</p>
+     * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to
+     * {@code Collections.singletonList(ClientFaultCause.None)} in {@code settings}.</p>
      *
      * <p>The server can have stored the data already, for example after {@link ClientFaultCause#NoHttpResponse} (in
      * the default retry causes), so a retry can store the rows two times. To prevent this, set an
@@ -2272,6 +2273,14 @@ public class Client implements AutoCloseable {
         }
     }
 
+    /**
+     * Sends SQL query to server with parameters. Default settings are applied. A retry can run a write statement two
+     * times: see {@link #query(String, QuerySettings)}.
+     *
+     * @param sqlQuery - complete SQL query.
+     * @param queryParams - query parameters that are sent to the server.
+     * @return {@code CompletableFuture<QueryResponse>} - a promise to query response.
+     */
     public CompletableFuture<QueryResponse> query(String sqlQuery, Map<String, Object> queryParams) {
         return query(sqlQuery, queryParams, null);
     }
