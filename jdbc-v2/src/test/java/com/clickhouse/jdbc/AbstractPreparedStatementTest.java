@@ -57,6 +57,7 @@ import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.GregorianCalendar;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +93,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     private static final Pattern FLOAT32_TYPE = Pattern.compile("\\bFloat32\\b");
     private static final Pattern FLOAT_OR_GEO_TYPE = Pattern.compile(
             "\\b(Float32|Float64|Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon)\\b");
+    /** a type whose values are BFloat16 numbers only */
+    private static final Pattern BFLOAT16_VALUES_TYPE = Pattern.compile(
+            "(Nullable\\(|Array\\()*(BFloat16|QBit\\(BFloat16, \\d+(, \\d+)?\\))\\)*");
+    /** one BFloat16 step in the bits of the Float32 value */
+    private static final int BFLOAT16_STEP_BITS = 0x10000;
     private static final Pattern FLOAT_TOKEN = Pattern.compile("^-?(?:\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|inf|nan)");
 
     private static final String KNOWN_ISSUE_TIME_FRACTIONAL_SECONDS =
@@ -100,6 +106,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             "DateTime64: fromUnixTimestamp64Nano(Int64) overflows timestamps after 2262-04-11T23:47:16.854775807Z";
 
     private final Set<String> testedCatalogTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as executed for the known issue check */
+    private final Set<String> unsupportedQBitCatalogTypes = ConcurrentHashMap.newKeySet();
     private final Set<String> matchedCatalogKnownIssues = ConcurrentHashMap.newKeySet();
 
     /**
@@ -151,6 +159,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         if (TIME_DATASET_TYPE.matcher(entry.getType()).find()
                 && ClickHouseVersion.of(getServerVersion()).check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
+        }
+        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
+        if (qbitVersion != null && ClickHouseVersion.of(getServerVersion()).isOlderThan(qbitVersion)) {
+            unsupportedQBitCatalogTypes.add(entry.getType());
+            throw new SkipException(entry.getType() + " requires ClickHouse " + qbitVersion + "+");
         }
 
         DataTypeGenerator generator = GenerateTestDataSet.parseType(entry.getType());
@@ -213,7 +226,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 insertedTypes.add(entry.getType());
             }
         }
-        if (!testedCatalogTypes.containsAll(insertedTypes)) {
+        Set<String> executedTypes = new HashSet<>(testedCatalogTypes);
+        executedTypes.addAll(unsupportedQBitCatalogTypes);
+        if (!executedTypes.containsAll(insertedTypes)) {
             throw new SkipException("Not all catalog datasets were executed");
         }
         List<String> resolved = new ArrayList<>();
@@ -532,11 +547,56 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 continue;
             }
             String colType = columnTypes.get(c);
+            if (BFLOAT16_VALUES_TYPE.matcher(colType).matches()) {
+                if (!columnMatchesOneBFloat16StepTowardZero(expectedCols[c], actualCols[c])) {
+                    return false;
+                }
+                continue;
+            }
             if (!FLOAT_OR_GEO_TYPE.matcher(colType).find()) {
                 return false;
             }
             boolean isFloat32 = FLOAT32_TYPE.matcher(colType).find();
             if (!columnMatchesWithinOneUlp(expectedCols[c], actualCols[c], isFloat32)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The server cuts a Float32 value to its high 16 bits to get a BFloat16 value, so a Float32 literal parsed 1 ULP
+     * low becomes the next BFloat16 value toward zero, and the smallest subnormal values become zero. The driver sends
+     * the {@code Float.toString} literal of each value: the server can parse it low only when it has an exponent, so a
+     * literal without an exponent must give the same value.
+     */
+    private static boolean columnMatchesOneBFloat16StepTowardZero(String expected, String actual) {
+        List<String> expectedTokens = tokenizeTsvField(expected);
+        List<String> actualTokens = tokenizeTsvField(actual);
+        if (expectedTokens.size() != actualTokens.size()) {
+            return false;
+        }
+        for (int i = 0; i < expectedTokens.size(); i++) {
+            String e = expectedTokens.get(i);
+            String a = actualTokens.get(i);
+            if (e.equals(a)) {
+                continue;
+            }
+            if (!FLOAT_TOKEN.matcher(e).matches() || !FLOAT_TOKEN.matcher(a).matches()) {
+                return false;
+            }
+            float ef = Float.parseFloat(e);
+            float af = Float.parseFloat(a);
+            if (!Float.isFinite(ef) || !Float.isFinite(af)) {
+                return false;
+            }
+            if (Float.toString(ef).indexOf('E') < 0) {
+                return false;
+            }
+            int eb = Float.floatToRawIntBits(ef);
+            int ab = Float.floatToRawIntBits(af);
+            long towardZero = (long) (eb & Integer.MAX_VALUE) - (ab & Integer.MAX_VALUE);
+            if ((eb < 0) != (ab < 0) || towardZero < 0 || towardZero > BFLOAT16_STEP_BITS) {
                 return false;
             }
         }

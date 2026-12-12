@@ -13,7 +13,8 @@ import java.util.Random;
  * <ul>
  * <li>Int8 - {@code Byte}, UInt8 and Int16 - {@code Short}, UInt16 and Int32 - {@code Integer},
  * UInt32 and Int64 - {@code Long}, UInt64 and wider integers - {@code BigInteger}</li>
- * <li>Float32 - {@code Float}, Float64 - {@code Double}, Decimal - {@code BigDecimal} with the type scale</li>
+ * <li>Float32 and BFloat16 - {@code Float}, Float64 - {@code Double}, Decimal - {@code BigDecimal} with the type
+ * scale</li>
  * <li>Bool - {@code Boolean}, String and FixedString - {@code String} (binary strings - {@code byte[]}),
  * FixedString values are always padded with {@code '\0'} to the full length</li>
  * <li>Date and Date32 - {@code LocalDate}, Time and Time64 - signed {@code Duration},
@@ -24,6 +25,7 @@ import java.util.Random;
  * <li>Point - {@code double[]}, Ring and LineString - {@code double[][]}, Polygon and MultiLineString -
  * {@code double[][][]}, MultiPolygon - {@code double[][][][]}</li>
  * <li>Array, Tuple and Nested - {@code List}, Map - {@code LinkedHashMap}, NULL - {@code null}</li>
+ * <li>QBit - {@code List} of exactly {@code dimension} element values</li>
  * <li>Variant - {@link VariantValue} with the alternative and its value as above</li>
  * </ul>
  */

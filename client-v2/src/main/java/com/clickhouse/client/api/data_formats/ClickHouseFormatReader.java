@@ -533,16 +533,20 @@ public interface ClickHouseFormatReader extends AutoCloseable {
     long[] getLongArray(int index);
 
     /**
-     * Returns the value of the specified column as a {@code float[]}. Suitable for 1D Array columns only.
+     * Returns the value of the specified column as a {@code float[]}. Suitable for 1D Array columns and for QBit
+     * columns. The elements of a QBit vector of any element type are converted: a {@code Float64} element is rounded
+     * to the nearest {@code float}.
      *
      * @param index - column index (1-based)
      * @return array of float values, or {@code null} if the value is null
-     * @throws com.clickhouse.client.api.ClientException if the value cannot be converted to a float array
+     * @throws com.clickhouse.client.api.ClientException if the value cannot be converted to a float array, also when a
+     *         finite {@code Float64} element of a QBit vector rounds to an infinite {@code float}
      */
     float[] getFloatArray(int index);
 
     /**
-     * Returns the value of the specified column as a {@code double[]}. Suitable for 1D Array columns only.
+     * Returns the value of the specified column as a {@code double[]}. Suitable for 1D Array columns and for QBit
+     * columns. The elements of a QBit vector of any element type are converted.
      *
      * @param index - column index (1-based)
      * @return array of double values, or {@code null} if the value is null

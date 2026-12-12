@@ -267,7 +267,7 @@ Boundaries for this repository:
 **Native code.** No module has the native TCP protocol: all modules use HTTP, so the class
 protocol is only for a request to add the native protocol. Format: the reader of
 `FORMAT Native` results in client-v2 (`NativeFormatReader`, and the Native methods of
-`BinaryStreamReader`, for example `readQBitNative` and `readGeoNative`). There is no Native
+`BinaryStreamReader`, for example `readGeoNative`). There is no Native
 writer. `NativeFormatReader` also uses the readers of single values of `BinaryStreamReader`
 (`readValue`), which the RowBinary readers use too: a defect there gets the class format only
 when it also occurs on the Native path (rule 3 of "Native classes"). The same applies to the

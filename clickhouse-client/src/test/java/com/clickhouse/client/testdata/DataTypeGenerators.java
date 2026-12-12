@@ -155,6 +155,25 @@ public final class DataTypeGenerators {
         }, v -> float64Literal((Double) v)).plainText(DataTypeGenerators::floatText);
     }
 
+    /**
+     * Float32 values with the low 16 bits cleared, so that each one is a BFloat16 value that the server stores
+     * exactly, and the smallest BFloat16 subnormal values.
+     */
+    public static DataTypeGenerator bfloat16() {
+        DataTypeGenerator float32 = float32();
+        return simple("BFloat16", random -> {
+            Set<Integer> bits = new LinkedHashSet<>(Arrays.asList(0x00010000, 0x80010000));
+            for (Object value : float32.generate(random)) {
+                bits.add(Float.floatToRawIntBits((Float) value) & 0xFFFF0000);
+            }
+            List<Object> values = new ArrayList<>(bits.size());
+            for (int b : bits) {
+                values.add(Float.intBitsToFloat(b));
+            }
+            return values;
+        }, v -> float32Literal((Float) v)).plainText(DataTypeGenerators::floatText);
+    }
+
     public static DataTypeGenerator decimal(int precision, int scale) {
         return decimal("Decimal(" + precision + ", " + scale + ")", precision, scale);
     }
@@ -556,6 +575,60 @@ public final class DataTypeGenerators {
                 random -> new ArrayList<Object>(chunks(element.generate(random), Integer.MAX_VALUE)),
                 v -> join((List<?>) v, element, "[", "]"), element)
                 .plainText(v -> joinText((List<?>) v, element, "[", "]"));
+    }
+
+    /**
+     * Vectors that cover all element values: the element values in order, split into vectors of {@code dimension}
+     * values; the last vector is filled up with the first element values. The server casts the array literal of a
+     * vector to the {@code QBit} type.
+     *
+     * @param element   element type: Int8, BFloat16, Float32 or Float64
+     * @param dimension number of elements of a vector
+     */
+    public static DataTypeGenerator qbit(DataTypeGenerator element, int dimension) {
+        return qbit(element, dimension, "QBit(" + element.getType() + ", " + dimension + ")");
+    }
+
+    /**
+     * {@code QBit} vectors with a stride, see {@link #qbit(DataTypeGenerator, int)}.
+     *
+     * @param stride stride as ClickHouse allows it: it divides the dimension, and it is a multiple of 8 when it is
+     *               smaller than the dimension
+     */
+    public static DataTypeGenerator qbit(DataTypeGenerator element, int dimension, int stride) {
+        if (stride <= 0 || dimension % stride != 0 || stride < dimension && stride % 8 != 0) {
+            throw new IllegalArgumentException("QBit stride " + stride + " is not allowed for dimension " + dimension);
+        }
+        return qbit(element, dimension, "QBit(" + element.getType() + ", " + dimension + ", " + stride + ")");
+    }
+
+    private static DataTypeGenerator qbit(DataTypeGenerator element, int dimension, String type) {
+        switch (element.getType()) {
+            case "Int8":
+            case "BFloat16":
+            case "Float32":
+            case "Float64":
+                break;
+            default:
+                throw new IllegalArgumentException("Unsupported QBit element type: " + element.getType());
+        }
+        if (dimension <= 0) {
+            throw new IllegalArgumentException("QBit dimension must be positive: " + type);
+        }
+        return composite(type, random -> {
+            List<Object> elements = element.generate(random);
+            List<Object> vectors = new ArrayList<>();
+            for (int offset = 0; offset < elements.size(); offset += dimension) {
+                List<Object> vector = new ArrayList<>(dimension);
+                for (int i = 0; i < dimension; i++) {
+                    vector.add(elements.get((offset + i) % elements.size()));
+                }
+                vectors.add(vector);
+            }
+            return vectors;
+        }, v -> join((List<?>) v, element, "[", "]"), element)
+                .plainText(v -> joinText((List<?>) v, element, "[", "]"))
+                .withSetting("allow_experimental_qbit_type", "1");
     }
 
     public static DataTypeGenerator tuple(DataTypeGenerator... elements) {

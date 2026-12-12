@@ -136,6 +136,15 @@ final class KnownIssue {
                 && (!onNullOnly || nullValue) && (thrown == null || thrown == actual);
     }
 
+    /**
+     * @param type column type
+     * @return {@code true} when the issue can match deviations of a column of the type; always {@code false} for an
+     *         issue of a {@code Variant} column
+     */
+    boolean appliesToColumnType(String type) {
+        return !inVariantOnly && (types == null || types.matcher(type).matches());
+    }
+
     @Override
     public String toString() {
         return deviation + " " + description + (accessors.isEmpty() ? "" : " " + accessors)

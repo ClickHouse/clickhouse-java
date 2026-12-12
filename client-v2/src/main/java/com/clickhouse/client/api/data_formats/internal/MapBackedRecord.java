@@ -7,6 +7,7 @@ import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.NullValueException;
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.value.ClickHouseBitmap;
 import com.clickhouse.data.value.ClickHouseGeoMultiPolygonValue;
 import com.clickhouse.data.value.ClickHouseGeoPointValue;
@@ -260,6 +261,18 @@ public class MapBackedRecord implements GenericRecord {
     }
 
 
+    /**
+     * Gives the value of a {@code float[]} or {@code double[]} accessor. The elements of a {@code QBit} vector of any
+     * element type are converted, see {@link DataTypeConverter#qbitToPrimitiveArray}.
+     */
+    private <T> T getFloatingPointArray(String colName, Class<?> componentType) {
+        Object value = readValue(colName);
+        if (value != null && schema.getColumnByName(colName).getDataType() == ClickHouseDataType.QBit) {
+            return (T) dataTypeConverter.qbitToPrimitiveArray(value, componentType);
+        }
+        return getPrimitiveArray(colName);
+    }
+
     private <T> T getPrimitiveArray(String colName) {
         BinaryStreamReader.ArrayValue array = readValue(colName);
         if (array == null) {
@@ -297,12 +310,12 @@ public class MapBackedRecord implements GenericRecord {
 
     @Override
     public float[] getFloatArray(String colName) {
-        return getPrimitiveArray(colName);
+        return getFloatingPointArray(colName, float.class);
     }
 
     @Override
     public double[] getDoubleArray(String colName) {
-        return getPrimitiveArray(colName);
+        return getFloatingPointArray(colName, double.class);
     }
 
     @Override
@@ -490,12 +503,12 @@ public class MapBackedRecord implements GenericRecord {
 
     @Override
     public float[] getFloatArray(int index) {
-        return getPrimitiveArray(schema.columnIndexToName(index));
+        return getFloatingPointArray(schema.columnIndexToName(index), float.class);
     }
 
     @Override
     public double[] getDoubleArray(int index) {
-        return getPrimitiveArray(schema.columnIndexToName(index));
+        return getFloatingPointArray(schema.columnIndexToName(index), double.class);
     }
 
     @Override

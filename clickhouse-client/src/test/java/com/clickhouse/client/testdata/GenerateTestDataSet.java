@@ -1,5 +1,8 @@
 package com.clickhouse.client.testdata;
 
+import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,9 +16,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -79,6 +84,9 @@ public final class GenerateTestDataSet {
             "Map(String, Int32)", "Map(Int8, String)", "Map(String, Array(Nullable(Float64)))",
             "Map(UUID, Tuple(Int32, String))",
             "Nested(id UInt32, name String)",
+            // Vectors: element types, a dimension that is not a multiple of 8, a stride, in Nullable and Array
+            "QBit(Float32, 8)", "QBit(Float64, 3)", "QBit(BFloat16, 16)", "QBit(Int8, 5)", "QBit(Float32, 16, 8)",
+            "Nullable(QBit(Float64, 3))", "Array(QBit(Float32, 3))",
             // Variant of types that are not similar, together they cover most types above
             "Variant(Bool, Int8, String, Date, UUID, Point, Array(Int32))",
             "Variant(UInt8, FixedString(16), Date32, IPv6, Ring, Tuple(Int32, String))",
@@ -140,13 +148,14 @@ public final class GenerateTestDataSet {
             "  -h, --help               print this help",
             "",
             "Types:",
-            "  Int8..Int256, UInt8..UInt256, Float32, Float64, Bool,",
+            "  Int8..Int256, UInt8..UInt256, Float32, Float64, BFloat16, Bool,",
             "  Decimal(P[, S]), Decimal32(S), Decimal64(S), Decimal128(S), Decimal256(S),",
             "  String, BinaryString (String with arbitrary bytes), FixedString(N),",
             "  Date, Date32, Time, Time64(P), DateTime[('tz')], DateTime64(P[, 'tz']) (default tz: UTC),",
             "  IPv4, IPv6, UUID, Enum8, Enum8All, Enum8Single, Enum8Unsorted, Enum16, Enum16Many,",
             "  EnumNearMax8, EnumNearMax16, Enum('a' = 1, ...), Enum8('a' = 1, ...), Enum16('a' = 1, ...),",
             "  Point, Ring, LineString, Polygon, MultiLineString, MultiPolygon,",
+            "  QBit(T, N[, S]) (T: Int8, BFloat16, Float32 or Float64),",
             "  Array(T), Tuple(T, ...), Tuple(name T, ...), Map(K, V), Nested(name T, ...),",
             "  Nullable(T), LowCardinality(T), Variant(T, ...),",
             "  AmbiguousVariant(T, ...) (Variant of similar types, requires allow_suspicious_variant_types),",
@@ -356,6 +365,35 @@ public final class GenerateTestDataSet {
     }
 
     /**
+     * Returns the oldest ClickHouse version that stores the {@code QBit} columns of a type: 25.10 for a {@code QBit},
+     * 26.7 for a {@code QBit} with an {@code Int8} element or a stride.
+     *
+     * @param type generator type expression, for example {@code Nullable(QBit(Float32, 16, 8))}
+     * @return the version, or {@code null} when the type has no {@code QBit}
+     */
+    public static String getQBitMinServerVersion(String type) {
+        String version = null;
+        Deque<ClickHouseColumn> columns = new ArrayDeque<>();
+        columns.push(ClickHouseColumn.of("value", parseType(type).getType()));
+        while (!columns.isEmpty()) {
+            ClickHouseColumn column = columns.pop();
+            if (column.getDataType() == ClickHouseDataType.QBit) {
+                if (column.getNestedColumns().get(0).getDataType() == ClickHouseDataType.Int8
+                        || column.getParameters().size() > 2) {
+                    return "26.7";
+                }
+                version = "25.10";
+            }
+            for (ClickHouseColumn nested : column.getNestedColumns()) {
+                if (nested != column) {
+                    columns.push(nested);
+                }
+            }
+        }
+        return version;
+    }
+
+    /**
      * @return name of the data set files of the type, for example {@code array_nullable_string} for
      *         {@code Array(Nullable(String))}; a name longer than {@value #MAX_DATASET_NAME_LENGTH} characters is cut
      *         and ends with the hash of the type
@@ -487,6 +525,8 @@ public final class GenerateTestDataSet {
                 return noArgs(args, type, DataTypeGenerators.float32());
             case "Float64":
                 return noArgs(args, type, DataTypeGenerators.float64());
+            case "BFloat16":
+                return noArgs(args, type, DataTypeGenerators.bfloat16());
             case "Decimal":
                 checkArgCount(args, 1, 2, type);
                 return DataTypeGenerators.decimal(intArg(args, 0), args.size() > 1 ? intArg(args, 1) : 0);
@@ -574,6 +614,11 @@ public final class GenerateTestDataSet {
                 return DataTypeGenerators.map(parseType(args.get(0)), parseType(args.get(1)));
             case "Nested":
                 return DataTypeGenerators.nested(namedElements(args, type));
+            case "QBit":
+                checkArgCount(args, 2, 3, type);
+                return args.size() > 2
+                        ? DataTypeGenerators.qbit(parseType(args.get(0)), intArg(args, 1), intArg(args, 2))
+                        : DataTypeGenerators.qbit(parseType(args.get(0)), intArg(args, 1));
             case "Nullable":
                 checkArgCount(args, 1, 1, type);
                 if ("Nothing".equals(args.get(0))) {
