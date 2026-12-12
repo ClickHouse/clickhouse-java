@@ -428,11 +428,21 @@ public class HttpAPIClientHelperTest {
                 {routingOnly, new NoRouteToHostException("no route to host"), true},
                 {routingOnly, new RuntimeException("transport failure", new UnknownHostException("unresolvable.invalid")), true},
                 {routingOnly, new RuntimeException("transport failure", new NoRouteToHostException("no route to host")), true},
+                {routingOnly, connectExceptionCausedBy(new NoRouteToHostException("no route to host")), true},
+                {routingOnly, connectExceptionCausedBy(new UnknownHostException("unresolvable.invalid")), true},
+                {connectTimeoutOnly, connectExceptionCausedBy(new NoRouteToHostException("no route to host")), false},
+                {connectTimeoutOnly, connectExceptionCausedBy(new UnknownHostException("unresolvable.invalid")), false},
                 {connectTimeoutOnly, new UnknownHostException("unresolvable.invalid"), false},
                 {connectTimeoutOnly, new NoRouteToHostException("no route to host"), false},
                 {socketTimeoutOnly, new UnknownHostException("unresolvable.invalid"), false},
                 {socketTimeoutOnly, new NoRouteToHostException("no route to host"), false},
         };
+    }
+
+    private static ConnectException connectExceptionCausedBy(Throwable cause) {
+        ConnectException ex = new ConnectException("connect failed");
+        ex.initCause(cause);
+        return ex;
     }
 
     /**
