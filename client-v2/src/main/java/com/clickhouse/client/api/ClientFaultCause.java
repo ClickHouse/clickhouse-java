@@ -6,6 +6,11 @@ public enum ClientFaultCause {
 
     NoHttpResponse,
     ConnectTimeout,
+    /**
+    * The endpoint host cannot be resolved ({@code UnknownHostException}) or there is no route to it
+    * ({@code NoRouteToHostException}).
+    */
+    Routing,
     ConnectionRequestTimeout,
     SocketTimeout,
     ServerRetryable,
