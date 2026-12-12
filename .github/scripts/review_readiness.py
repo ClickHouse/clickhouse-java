@@ -947,28 +947,45 @@ def _match_deprecated(
     return None
 
 
+def _lookup_deprecated(fqcn: str, index: DeprecatedIndex, scope: Scope) -> DeprecatedType | None:
+    typ = index.types_by_fqcn.get(fqcn)
+    if typ and typ.fqcn not in scope.symbols.declared_fqcns:
+        return typ
+    return None
+
+
 def _resolve_nested(
     parts: list[str],
     index: DeprecatedIndex,
     scope: Scope,
 ) -> DeprecatedType | None:
-    """Resolve Outer.Inner when only the nested type is deprecated."""
-    candidates = []
+    """Resolve Outer.Inner when only the nested type is deprecated.
+
+    A type declared in this file, or a single-type import, hides java.lang,
+    the rest of the package, and star imports. Searching past that binding
+    reports a different deprecated type than the one in scope.
+    """
     head = parts[0]
     rest = ".".join(parts[1:])
+    declared_here = head in scope.symbols.declared_simples and head not in scope.explicit
+    if declared_here:
+        package = scope.symbols.package
+        fqcn = f"{package}.{'.'.join(parts)}" if package else ".".join(parts)
+        return _lookup_deprecated(fqcn, index, scope)
     if head in scope.explicit:
-        candidates.append(f"{scope.explicit[head]}.{rest}")
-    candidates.append(f"java.lang.{'.'.join(parts)}")
+        return _lookup_deprecated(f"{scope.explicit[head]}.{rest}", index, scope)
+    candidates = []
     file_package = scope.symbols.package
     if file_package and not scope.symbols.package_deprecated:
         candidates.append(f"{file_package}.{'.'.join(parts)}")
+    candidates.append(f"java.lang.{'.'.join(parts)}")
     for package in scope.stars:
         if _own_package(package, scope):
             continue
         candidates.append(f"{package}.{'.'.join(parts)}")
     for fqcn in candidates:
-        typ = index.types_by_fqcn.get(fqcn)
-        if typ and typ.fqcn not in scope.symbols.declared_fqcns:
+        typ = _lookup_deprecated(fqcn, index, scope)
+        if typ:
             return typ
     return None
 
@@ -1570,6 +1587,20 @@ def _test_symbols() -> None:
     assert isinstance(local, DeprecatedType) and local.fqcn == "demo.Old.Inner"
     starred = _match_deprecated(["Old", "Inner"], index, Scope(app, {}, frozenset({"demo"})))
     assert isinstance(starred, DeprecatedType) and starred.fqcn == "demo.Old.Inner"
+    index.add_type("com.legacy.Outer.Inner", "com.legacy", "Inner", False)
+    hidden_import = _match_deprecated(
+        ["Outer", "Inner"],
+        index,
+        Scope(app, {"Outer": "com.safe.Outer"}, frozenset({"com.legacy"})),
+    )
+    assert hidden_import is None
+    declared = FileSymbols("app", False, frozenset({"Outer"}), frozenset({"app.Outer"}))
+    hidden_local = _match_deprecated(
+        ["Outer", "Inner"],
+        index,
+        Scope(declared, {}, frozenset({"com.legacy"})),
+    )
+    assert hidden_local is None
 
 
 def _test_class_parser() -> None:
