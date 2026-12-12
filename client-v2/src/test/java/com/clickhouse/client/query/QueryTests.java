@@ -605,6 +605,61 @@ public class QueryTests extends BaseIntegrationTest {
         }
     }
 
+    @DataProvider(name = "stringToBooleanCases")
+    static Object[][] getStringToBooleanCases() {
+        Object[][] texts = {
+                {"1", Boolean.TRUE},
+                {"0", Boolean.FALSE},
+                {"true", Boolean.TRUE},
+                {"TRUE", Boolean.TRUE},
+                {"false", Boolean.FALSE},
+                {"False", Boolean.FALSE},
+                {"Yes", Boolean.TRUE},
+                {"no", Boolean.FALSE},
+                {"on", null},
+                {"abc", null},
+                {"", null},
+                {" 1", null},
+                {"2", null},
+        };
+        List<Object[]> cases = new ArrayList<>();
+        for (boolean binaryStrings : new boolean[]{false, true}) {
+            for (Object[] text : texts) {
+                cases.add(new Object[]{text[0], text[1], binaryStrings});
+            }
+        }
+        return cases.toArray(new Object[0][]);
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "stringToBooleanCases")
+    public void testGetBooleanOfString(String text, Boolean expected, boolean binaryStrings) throws Exception {
+        String literal = "'" + text + "'";
+        String sql = "SELECT " + literal + " AS s, toNullable(" + literal + ") AS ns, toLowCardinality(" + literal
+                + ") AS lcs, " + literal + "::Dynamic AS d";
+        String[] columns = {"s", "ns", "lcs", "d"};
+        QuerySettings settings = new QuerySettings()
+                .setOption(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), binaryStrings);
+        try (QueryResponse response = client.query(sql, settings).get()) {
+            ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+            Assert.assertNotNull(reader.next());
+            for (String column : columns) {
+                assertGetBoolean(() -> reader.getBoolean(column), expected, column);
+            }
+        }
+        GenericRecord record = client.queryAll(sql, settings).get(0);
+        for (String column : columns) {
+            assertGetBoolean(() -> record.getBoolean(column), expected, column);
+        }
+    }
+
+    private static void assertGetBoolean(Supplier<Boolean> getter, Boolean expected, String column) {
+        if (expected == null) {
+            Assert.assertThrows(ClientException.class, getter::get);
+        } else {
+            Assert.assertEquals(getter.get(), expected, column);
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testBinaryStreamReader() throws Exception {
         final String table = "dynamic_schema_test_table";

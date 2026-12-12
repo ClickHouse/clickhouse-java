@@ -1165,10 +1165,30 @@ public class SerializerUtils {
         } else if (value instanceof Number) {
             return ((Number) value).longValue() != 0;
         } else if (value instanceof String) {
-            return Boolean.parseBoolean((String) value);
+            return stringToBoolean((String) value);
+        } else if (value instanceof StringValue) {
+            return stringToBoolean(((StringValue) value).asString());
         } else {
             throw new IllegalArgumentException("Cannot convert " + value + " to Boolean");
         }
+    }
+
+    /**
+     * Converts the text of a string value to boolean: {@code true}, {@code 1} and {@code yes} are {@code true},
+     * {@code false}, {@code 0} and {@code no} are {@code false}. The words are case-insensitive.
+     *
+     * @param value text to convert
+     * @return boolean value of the text
+     * @throws ClientException if the text is not one of the values above
+     */
+    public static boolean stringToBoolean(String value) {
+        if ("1".equals(value) || "true".equalsIgnoreCase(value) || "yes".equalsIgnoreCase(value)) {
+            return true;
+        } else if ("0".equals(value) || "false".equalsIgnoreCase(value) || "no".equalsIgnoreCase(value)) {
+            return false;
+        }
+        throw new ClientException("Cannot convert string '" + value
+                + "' to Boolean: expected true, false, 1, 0, yes or no");
     }
 
     public static List<?> convertArrayValueToList(Object value) {

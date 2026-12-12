@@ -3,6 +3,7 @@ package com.clickhouse.jdbc.types;
 import com.clickhouse.client.api.data_formats.internal.ValueConverters;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
+import com.clickhouse.data.ClickHouseEnum;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.JdbcUtils;
 import com.clickhouse.jdbc.metadata.ResultSetMetaDataImpl;
@@ -53,6 +54,7 @@ public class ArrayResultSet implements ResultSet {
     private Map<Class<?>, Function<Object, Object>> converterMap;
     private final Map<Class<?>, Function<Object, Object>> indexConverterMap;
     private final ClickHouseDataType componentDataType;
+    private final ClickHouseEnum enumConstants;
     private final Class<?> defaultClass;
     private final ClickHouseColumn column;
     private final int columnCount;
@@ -80,6 +82,9 @@ public class ArrayResultSet implements ResultSet {
         + valueColumn.getOriginalTypeName()).get(0))
                 , "", "", "", JdbcUtils.DATA_TYPE_CLASS_MAP, java.util.Collections.emptyMap());
         this.componentDataType = valueColumn.getDataType();
+        boolean enumElement = componentDataType == ClickHouseDataType.Enum8
+                || componentDataType == ClickHouseDataType.Enum16;
+        this.enumConstants = enumElement ? valueColumn.getEnumConstants() : null;
         this.defaultClass = JdbcUtils.DATA_TYPE_CLASS_MAP.get(componentDataType);
         indexConverterMap = defaultValueConverters.getConvertersForType(Integer.class);
     }
@@ -175,6 +180,14 @@ public class ArrayResultSet implements ResultSet {
             if (type == Array.class) {
                 return new com.clickhouse.jdbc.types.Array(elementColumn(column), JdbcUtils.arrayToObjectArray(value),
                         multiDimensionalElementType);
+            } else if (type == Boolean.class && enumConstants != null && value instanceof String) {
+                // an enum element is held as its name: convert its value, as the scalar getBoolean does
+                try {
+                    return enumConstants.value((String) value) != 0;
+                } catch (IllegalArgumentException e) {
+                    throw new SQLException("Failed to convert value of " + value.getClass() + " to " + type,
+                            ExceptionUtils.SQL_STATE_DATA_EXCEPTION, e);
+                }
             } else {
                 Map<Class<?>, Function<Object, Object>> valueConverterMap = initValueConverterMapIfNeeded(value);
                 return convertValue(value, type, valueConverterMap);

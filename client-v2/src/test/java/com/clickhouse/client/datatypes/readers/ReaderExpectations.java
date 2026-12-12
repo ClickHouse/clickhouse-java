@@ -38,7 +38,8 @@ import static com.clickhouse.client.datatypes.readers.ReaderAccessor.*;
  * <p>An accessor is a valid conversion for a column when it is listed in {@link #VALID_ACCESSORS} for the column
  * category; any other accessor must throw {@link ClientException}. A valid conversion must be lossless for the
  * value: integer accessors require an integral value in range, {@code getBigDecimal} a finite value,
- * {@code getBoolean} a value of 0 or 1, otherwise {@link ClientException} is expected. {@code getFloat} and
+ * {@code getBoolean} a value of 0 or 1 (for a string: {@code true}, {@code false}, {@code 1}, {@code 0},
+ * {@code yes} or {@code no}), otherwise {@link ClientException} is expected. {@code getFloat} and
  * {@code getDouble} may round, as documented, but must not overflow. {@code getString} returns the text
  * ClickHouse writes for the value, the same as in the {@code TabSeparated} format but unescaped.
  *
@@ -437,9 +438,14 @@ final class ReaderExpectations {
     private Expected booleanValue(Object value) {
         if (value instanceof Boolean) {
             return Expected.value(value);
-        } else if (value instanceof String && category == Category.STRING) {
-            return "true".equals(value) || "false".equals(value) ? Expected.value(Boolean.valueOf((String) value))
-                    : Expected.exception(ClientException.class);
+        } else if ((value instanceof String || value instanceof byte[]) && category == Category.STRING) {
+            String text = value instanceof byte[] ? new String((byte[]) value, StandardCharsets.UTF_8) : (String) value;
+            if ("1".equals(text) || "true".equalsIgnoreCase(text) || "yes".equalsIgnoreCase(text)) {
+                return Expected.value(true);
+            } else if ("0".equals(text) || "false".equalsIgnoreCase(text) || "no".equalsIgnoreCase(text)) {
+                return Expected.value(false);
+            }
+            return Expected.exception(ClientException.class);
         }
         BigDecimal number = number(value);
         if (number != null && number.compareTo(BigDecimal.ZERO) == 0) {
