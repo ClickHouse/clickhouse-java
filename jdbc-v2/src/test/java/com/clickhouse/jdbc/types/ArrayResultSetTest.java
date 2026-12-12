@@ -632,6 +632,18 @@ public class ArrayResultSetTest {
     }
 
     @Test
+    public void testGetUrlOfNullElement() throws Exception {
+        ArrayResultSet rs = new ArrayResultSet(new String[]{"https://clickhouse.com", null},
+                ClickHouseColumn.parse("v Array(Nullable(String))").get(0));
+        assertTrue(rs.next());
+        assertEquals(rs.getURL("VALUE"), new URL("https://clickhouse.com"));
+        assertFalse(rs.wasNull());
+        assertTrue(rs.next());
+        Assert.assertNull(rs.getURL("VALUE"));
+        assertTrue(rs.wasNull());
+    }
+
+    @Test
     public void testInvalidArgumentsThrowSQLException() throws SQLException {
         ArrayResultSet rs = new ArrayResultSet(new Integer[]{1}, ClickHouseColumn.parse("v Array(Int32)").get(0));
         assertTrue(rs.next());

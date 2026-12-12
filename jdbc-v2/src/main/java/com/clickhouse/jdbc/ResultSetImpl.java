@@ -1108,9 +1108,12 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Date getDate(String columnLabel, Calendar cal) throws SQLException {
-        columnLabelToIndex(columnLabel);
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-
+            if (!reader.hasValue(columnIndex)) {
+                wasNull = true;
+                return null;
+            }
             LocalDate ld = reader.getLocalDate(columnLabel);
             if (ld == null) {
                 wasNull = true;
@@ -1142,9 +1145,13 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Time getTime(String columnLabel, Calendar cal) throws SQLException {
-        columnLabelToIndex(columnLabel);
+        int columnIndex = columnLabelToIndex(columnLabel);
 
         try {
+            if (!reader.hasValue(columnIndex)) {
+                wasNull = true;
+                return null;
+            }
             LocalDateTime ld = reader.getLocalDateTime(columnLabel);
             if (ld == null) {
                 wasNull = true;
@@ -1175,6 +1182,10 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
     public Timestamp getTimestamp(int columnIndex, Calendar cal) throws SQLException {
         checkColumnIndex(columnIndex);
         try {
+            if (!reader.hasValue(columnIndex)) {
+                wasNull = true;
+                return null;
+            }
             ZonedDateTime zdt = reader.getZonedDateTime(columnIndex);
             if (zdt == null) {
                 wasNull = true;

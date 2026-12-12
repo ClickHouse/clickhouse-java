@@ -558,6 +558,8 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
             rs.close();
             ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1),
                     "ResultSet is closed.");
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "no_such_column", 0),
+                    "ResultSet is closed.");
         }
     }
 }

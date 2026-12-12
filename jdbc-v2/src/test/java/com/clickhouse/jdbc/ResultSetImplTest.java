@@ -784,20 +784,24 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             Assert.assertTrue(rs.next());
             rs.close();
             assertGettersThrowSQLException(columnGetters(rs, "txt", 1), "ResultSet is closed.");
+            assertGettersThrowSQLException(columnGetters(rs, "no_such_column", 0), "ResultSet is closed.");
         }
     }
 
     @Test(groups = {"integration"})
-    public void testTextAndUrlGettersForNullValue() throws Exception {
+    public void testGettersForNullValue() throws Exception {
         final String url = "https://clickhouse.com";
         try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT '" + url + "' AS v, CAST(NULL AS Nullable(String)) AS nul")) {
+             ResultSet rs = stmt.executeQuery("SELECT '" + url + "' AS v, CAST(NULL AS Nullable(String)) AS nul, NULL AS n")) {
             Assert.assertTrue(rs.next());
             for (Callable<?> getter : Arrays.<Callable<?>>asList(
                     () -> rs.getNString("nul"), () -> rs.getNString(2),
                     () -> rs.getNCharacterStream("nul"), () -> rs.getNCharacterStream(2),
                     () -> rs.getUnicodeStream("nul"), () -> rs.getUnicodeStream(2),
-                    () -> rs.getURL("nul"), () -> rs.getURL(2))) {
+                    () -> rs.getURL("nul"), () -> rs.getURL(2),
+                    () -> rs.getDate("n"), () -> rs.getDate(3),
+                    () -> rs.getTime("n"), () -> rs.getTime(3),
+                    () -> rs.getTimestamp("n"), () -> rs.getTimestamp(3))) {
                 Assert.assertEquals(rs.getString("v"), url);
                 Assert.assertFalse(rs.wasNull());
                 Assert.assertNull(getter.call());

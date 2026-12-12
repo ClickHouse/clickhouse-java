@@ -961,6 +961,9 @@ public class ArrayResultSet implements ResultSet {
         checkRowPosition();
         throwUnsupportedIndexOperation(columnIndex, "getURL");
         String value = getString(columnIndex);
+        if (value == null) {
+            return null;
+        }
         try {
             return new URL(value);
         } catch (MalformedURLException e) {
