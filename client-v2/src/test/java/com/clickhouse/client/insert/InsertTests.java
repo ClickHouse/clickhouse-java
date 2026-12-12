@@ -862,13 +862,15 @@ public class InsertTests extends BaseIntegrationTest {
             assertEquals(response.getWrittenRows(), data.size());
         }
 
-        List<GenericRecord> records = client.queryAll("SELECT rowId, toString(time) AS actual, "
-                        + "toString(multiIf(rowId = 1, toTime64('01:02:03.456', 3), rowId = 2, toTime64('-01:02:03.455210877', 3), NULL)) AS expected, "
-                        + "tail FROM " + tableName + " ORDER BY rowId",
+        String expected = "multiIf(rowId = 1, toTime64('01:02:03.456', 3), rowId = 2, toTime64('-01:02:03.455210877', 3), NULL)";
+        List<GenericRecord> records = client.queryAll("SELECT rowId, toString(time) AS actual, toString(" + expected
+                        + ") AS expected, ifNull(time = " + expected + ", time IS NULL) AS same, tail FROM " + tableName
+                        + " ORDER BY rowId",
                 new QuerySettings().serverSetting("allow_experimental_time_time64_type", "1"));
         assertEquals(records.size(), data.size());
         for (GenericRecord record : records) {
             assertEquals(record.getString("actual"), record.getString("expected"));
+            assertEquals(record.getInteger("same"), 1);
             assertEquals(record.getInteger("tail"), 7);
         }
         assertEquals(records.get(2).getString("actual"), null);
