@@ -22,6 +22,7 @@ import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseVersion;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.testng.Assert;
+import org.testng.SkipException;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -1399,32 +1400,35 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
     @Test(groups = {"integration"}, dataProvider = "time64Values")
     public void writeTime64Test(String type, Object value, String expected) throws Exception {
         if (!isVersionMatch("[25.6,)")) {
-            return;
+            throw new SkipException("Time64 needs ClickHouse 25.6 or later");
         }
 
         String tableName = "rowBinaryFormatWriterTest_writeTime64_" + UUID.randomUUID().toString().replace('-', '_');
         initTable(tableName, "CREATE TABLE \"" + tableName + "\" (id Int32, t " + type + ", tail Int32) ORDER BY id",
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_time_time64_type", "1"));
-        TableSchema schema = client.getTableSchema(tableName);
-        ClickHouseFormat format = ClickHouseFormat.RowBinaryWithDefaults;
-        try (InsertResponse response = client.insert(tableName, out -> {
-            RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
-            w.setValue("id", 1);
-            w.setValue("t", value);
-            w.setValue("tail", 7);
-            w.commitRow();
-        }, format, settings).get()) {
-            assertEquals(response.getWrittenRows(), 1);
-        }
+        try {
+            TableSchema schema = client.getTableSchema(tableName);
+            ClickHouseFormat format = ClickHouseFormat.RowBinaryWithDefaults;
+            try (InsertResponse response = client.insert(tableName, out -> {
+                RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
+                w.setValue("id", 1);
+                w.setValue("t", value);
+                w.setValue("tail", 7);
+                w.commitRow();
+            }, format, settings).get()) {
+                assertEquals(response.getWrittenRows(), 1);
+            }
 
-        List<GenericRecord> records = client.queryAll("SELECT id, toString(t) AS actual, toString(" + expected
-                        + ") AS expected, t = " + expected + " AS same, tail FROM \"" + tableName + "\"",
-                new QuerySettings().serverSetting("allow_experimental_time_time64_type", "1"));
-        assertEquals(records.size(), 1);
-        assertEquals(records.get(0).getInteger("id"), 1);
-        assertEquals(records.get(0).getString("actual"), records.get(0).getString("expected"));
-        assertEquals(records.get(0).getInteger("same"), 1);
-        assertEquals(records.get(0).getInteger("tail"), 7);
+            List<GenericRecord> records = client.queryAll("SELECT id, toString(t) AS actual, toString(" + expected
+                    + ") AS expected, t = " + expected + " AS same, tail FROM \"" + tableName + "\"", time64QuerySettings());
+            assertEquals(records.size(), 1);
+            assertEquals(records.get(0).getInteger("id"), 1);
+            assertEquals(records.get(0).getString("actual"), records.get(0).getString("expected"));
+            assertEquals(records.get(0).getInteger("same"), 1);
+            assertEquals(records.get(0).getInteger("tail"), 7);
+        } finally {
+            client.execute("DROP TABLE IF EXISTS \"" + tableName + "\"").get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
+        }
     }
 
     @DataProvider(name = "time64OutOfRangeValues")
@@ -1434,43 +1438,55 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
                 {BigInteger.ONE.shiftLeft(63).negate().subtract(BigInteger.ONE)},
                 {Instant.ofEpochSecond(Long.MAX_VALUE / 1_000_000_000L + 1)},
                 {Instant.ofEpochSecond(Long.MIN_VALUE / 1_000_000_000L - 1)},
+                {Instant.ofEpochSecond(Long.MAX_VALUE / 1_000_000_000L, Long.MAX_VALUE % 1_000_000_000L + 1)},
+                {Instant.ofEpochSecond(Long.MIN_VALUE / 1_000_000_000L - 1, 1_000_000_000L + Long.MIN_VALUE % 1_000_000_000L - 1)},
         };
     }
 
     @Test(groups = {"integration"}, dataProvider = "time64OutOfRangeValues")
     public void writeTime64OutOfRangeThrowsTest(Object value) throws Exception {
         if (!isVersionMatch("[25.6,)")) {
-            return;
+            throw new SkipException("Time64 needs ClickHouse 25.6 or later");
         }
 
         String tableName = "rowBinaryFormatWriterTest_writeTime64Range_" + UUID.randomUUID().toString().replace('-', '_');
         initTable(tableName, "CREATE TABLE \"" + tableName + "\" (id Int32, t Time64(9), tail Int32) ORDER BY id",
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_time_time64_type", "1"));
-        TableSchema schema = client.getTableSchema(tableName);
-        ClickHouseFormat format = ClickHouseFormat.RowBinaryWithDefaults;
+        try {
+            TableSchema schema = client.getTableSchema(tableName);
+            ClickHouseFormat format = ClickHouseFormat.RowBinaryWithDefaults;
 
-        Exception thrown = null;
-        try (InsertResponse response = client.insert(tableName, out -> {
-            RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
-            w.setValue("id", 1);
-            w.setValue("t", value);
-            w.setValue("tail", 7);
-            w.commitRow();
-        }, format, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
-            // The insert must not succeed: the value is outside the Int64 range of Time64.
-        } catch (Exception e) {
-            thrown = e;
-        }
-
-        Assert.assertNotNull(thrown, "Expected the insert to fail for " + value);
-        boolean illegalArgument = false;
-        for (Throwable t = thrown; t != null; t = t.getCause()) {
-            if (t instanceof IllegalArgumentException) {
-                illegalArgument = true;
-                break;
+            Exception thrown = null;
+            try (InsertResponse response = client.insert(tableName, out -> {
+                RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
+                w.setValue("id", 1);
+                w.setValue("t", value);
+                w.setValue("tail", 7);
+                w.commitRow();
+            }, format, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS)) {
+                // The insert must not succeed: the value is outside the Int64 range of Time64.
+            } catch (Exception e) {
+                thrown = e;
             }
+
+            Assert.assertNotNull(thrown, "Expected the insert to fail for " + value);
+            boolean illegalArgument = false;
+            for (Throwable t = thrown; t != null; t = t.getCause()) {
+                if (t instanceof IllegalArgumentException) {
+                    illegalArgument = true;
+                    break;
+                }
+            }
+            Assert.assertTrue(illegalArgument, "Expected an IllegalArgumentException for " + value + ", but got: " + thrown);
+            assertEquals(client.queryAll("SELECT count() FROM \"" + tableName + "\"", time64QuerySettings()).get(0).getLong(1), 0L);
+        } finally {
+            client.execute("DROP TABLE IF EXISTS \"" + tableName + "\"").get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
         }
-        Assert.assertTrue(illegalArgument, "Expected an IllegalArgumentException for " + value + ", but got: " + thrown);
-        assertEquals(client.queryAll("SELECT count() FROM \"" + tableName + "\"").get(0).getLong(1), 0L);
+    }
+
+    private QuerySettings time64QuerySettings() {
+        QuerySettings querySettings = new QuerySettings().serverSetting("allow_experimental_time_time64_type", "1");
+        readYourWritesSettings().forEach(querySettings::serverSetting);
+        return querySettings;
     }
 }
