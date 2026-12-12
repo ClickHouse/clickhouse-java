@@ -196,6 +196,79 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "nullableSimpleAggregateFunctionTypes")
+    public static Object[][] nullableSimpleAggregateFunctionTypes() {
+        return new Object[][] {
+                {"SimpleAggregateFunction(any, Nullable(String))", "x"},
+                {"SimpleAggregateFunction(anyLast, Nullable(Int64))", 5L},
+                {"SimpleAggregateFunction(any, LowCardinality(Nullable(String)))", "x"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "nullableSimpleAggregateFunctionTypes")
+    public void testWriterNullIntoNullableSimpleAggregateFunction(String type, Object value) throws Exception {
+        String table = "writer_stmt_saf_null_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("DROP TABLE IF EXISTS " + table);
+        runQuery("CREATE TABLE " + table + " (id Int32, v " + type + ", tail Int32) ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+            Assert.assertTrue(stmt instanceof WriterStatementImpl);
+            stmt.setInt(1, 1);
+            stmt.setObject(2, value);
+            stmt.setInt(3, 7);
+            stmt.addBatch();
+            stmt.setInt(1, 2);
+            stmt.setNull(2, Types.OTHER);
+            stmt.setInt(3, 8);
+            stmt.addBatch();
+            stmt.setInt(1, 3);
+            stmt.setObject(2, null);
+            stmt.setInt(3, 9);
+            stmt.addBatch();
+            stmt.executeBatch();
+        }
+
+        try (Connection connection = getJdbcConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT id, toString(v), isNull(v), tail FROM " + table + " ORDER BY id")) {
+            Assert.assertTrue(rs.next());
+            Assert.assertEquals(rs.getInt(1), 1);
+            Assert.assertEquals(rs.getString(2), String.valueOf(value));
+            Assert.assertEquals(rs.getInt(4), 7);
+            for (int id = 2; id <= 3; id++) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), id);
+                Assert.assertTrue(rs.getBoolean(3));
+                Assert.assertEquals(rs.getInt(4), id + 6);
+            }
+            Assert.assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterNullIntoNonNullableSimpleAggregateFunctionThrows() throws Exception {
+        String table = "writer_stmt_saf_non_null_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("DROP TABLE IF EXISTS " + table);
+        runQuery("CREATE TABLE " + table + " (id Int32, v SimpleAggregateFunction(sum, UInt64), tail Int32) ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+            Assert.assertTrue(stmt instanceof WriterStatementImpl);
+            stmt.setInt(1, 1);
+            stmt.setNull(2, Types.BIGINT);
+            stmt.setInt(3, 7);
+
+            SQLException thrown = Assert.expectThrows(SQLException.class, stmt::execute);
+            Assert.assertTrue(hasNonNullableColumnMessage(thrown),
+                    "Expected a clear non-nullable column error, but got: " + thrown);
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testWriterNullIntoDefaultedArrayUsesDefault() throws Exception {
         String table = "writer_stmt_arr_null_default_" + UUID.randomUUID().toString().replace('-', '_');
