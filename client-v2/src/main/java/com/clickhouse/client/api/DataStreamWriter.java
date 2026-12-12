@@ -9,7 +9,13 @@ public interface DataStreamWriter {
      * Called by client when output stream is ready for user data.
      * This method is called once for each request that the client sends. Write all data in this call.
      * A retry sends a new request, so the method is called again and must write all data again.
-     * Output stream will be closed by client.
+     * Output stream will be closed by client. A {@code close()} in this method does not end the request: the
+     * client ends the request body after this method returns. After a {@code close()}, a write throws an
+     * {@link IOException} and a flush does nothing. If this method throws, the client cancels the request, so the
+     * server gets an incomplete body and fails the query. An insert is not atomic: the server stores each insert
+     * block that it completed before the cancel (the insert block size settings, for example
+     * {@code min_insert_block_size_rows} and {@code min_insert_block_size_bytes}, decide where a block ends), and
+     * a retry can store those rows again.
      * When client compression is enabled, then output stream will be a compressing one.
      * If {@link ClientConfigProperties#APP_COMPRESSED_DATA} is set for an operation,
      * then {@param out} will be raw IO stream without compression.
