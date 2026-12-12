@@ -1,0 +1,252 @@
+name: Review readiness
+
+# Labels a pull request "ready for review" or "not ready for review".
+# A closed issue that has a milestone also sets "planned work". That label
+# does not decide whether the check passes. A missing Closes #N reference does.
+#
+# The diff check rejects a line-ending change, a formatting-only Java or XML
+# diff, and a large format sweep around a small edit. New production Java
+# (src/main) must not use a class or package marked @Deprecated, and PMD's
+# performance rules must not fire on added lines. Deprecated types come from
+# the Temurin 21 JDK that runs this job and from @Deprecated types in this
+# repository. Test sources are not linted.
+#
+# The label job does not check out the pull request and does not run its
+# script, so that script never receives a token that can write. A pull request
+# from a fork still runs the check. Its token cannot change labels.
+#
+# Run the workflow by hand to check a pull request that is already open. The
+# checker and rules come from the branch you select in the dispatch form. The
+# pull request is fetched only so its commits can be diffed.
+# The result is one pull request comment. A later run updates that comment.
+# Editing the pull request body re-runs the check, so adding Closes #N clears
+# a missing-reference failure without a new commit. A title-only edit does not.
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - edited
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number"
+        required: true
+        type: string
+
+concurrency:
+  group: review-readiness-${{ github.event.pull_request.number || github.event.inputs.pr }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  analyze:
+    name: Diff and lint
+    # An edited event also fires for the title and the base branch. Re-run only
+    # when the body changed, because that is what the Closes #N check reads.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.action != 'edited' ||
+      github.event.changes.body
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+      planned_work: ${{ steps.check.outputs.planned_work }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # Full history so both the base tip and the pull request head are present
+          # after the fetch below. The checker reads blobs by commit, not the work tree.
+          fetch-depth: 0
+
+      - name: Fetch the base branch and the pull request head
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags origin "${{ github.event.pull_request.base.ref }}"
+          git fetch --no-tags origin "pull/${{ github.event.pull_request.number }}/head"
+          git cat-file -e "${{ github.event.pull_request.base.sha }}^{commit}"
+          git cat-file -e "${{ github.event.pull_request.head.sha }}^{commit}"
+          {
+            echo "BASE_SHA=${{ github.event.pull_request.base.sha }}"
+            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch the selected pull request
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          case "$PR" in
+            ''|*[!0-9]*)
+              echo "::error::Pull request number must be digits."
+              exit 1
+              ;;
+          esac
+          gh api "repos/${REPO}/pulls/${PR}" > /tmp/pr.json
+          python3 - << 'PY'
+          import json
+          import os
+          import shlex
+
+          pr = json.load(open("/tmp/pr.json"))
+          values = {
+              "BASE_REF": pr["base"]["ref"],
+              "BASE_SHA": pr["base"]["sha"],
+              "HEAD_SHA": pr["head"]["sha"],
+          }
+          for key, value in values.items():
+              if not value or any(ch in value for ch in "\n\r"):
+                  raise SystemExit(f"{key} from the pull request is empty or unsafe.")
+          # GITHUB_ENV applies to later steps. This step still needs the values.
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for key, value in values.items():
+                  env.write(f"{key}={value}\n")
+          with open("/tmp/pr-env.sh", "w", encoding="utf-8") as shell:
+              for key, value in values.items():
+                  shell.write(f"export {key}={shlex.quote(value)}\n")
+          PY
+          # shellcheck disable=SC1091
+          . /tmp/pr-env.sh
+          git fetch --no-tags origin "$BASE_REF"
+          git fetch --no-tags origin "pull/${PR}/head"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+      - name: Install JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache PMD
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/clickhouse-java/pmd-bin-7.30.0
+          key: pmd-dist-7.30.0
+
+      - name: Self-test the checker
+        run: python3 .github/scripts/review_readiness.py --self-test
+
+      - name: Check the pull request diff
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+        run: |
+          set +e
+          python3 .github/scripts/review_readiness.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" \
+            --report-file review-readiness.md \
+            --planned-work-file review-readiness-planned
+          code=$?
+          set -e
+          if [ -f review-readiness-planned ]; then
+            echo "planned_work=$(tr -d '[:space:]' < review-readiness-planned)" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f review-readiness.md ]; then
+            delimiter="$(uuidgen)"
+            {
+              echo "report<<${delimiter}"
+              cat review-readiness.md
+              echo "${delimiter}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          exit "$code"
+
+      - name: Note fork label limit
+        if: >-
+          always() &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "The comment and labels are not updated for a pull request opened from a fork." >> "$GITHUB_STEP_SUMMARY"
+
+  label:
+    name: Set review label
+    needs: analyze
+    if: >-
+      always() &&
+      needs.analyze.result != 'cancelled' &&
+      needs.analyze.result != 'skipped' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Update the review comment
+        if: needs.analyze.outputs.report != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          REPORT: ${{ needs.analyze.outputs.report }}
+        run: |
+          set -eu
+          case "$NUM" in
+            ''|*[!0-9]*)
+              echo "::error::Pull request number must be digits."
+              exit 1
+              ;;
+          esac
+          {
+            echo '<!-- review-readiness -->'
+            printf '%s\n' "$REPORT"
+          } > /tmp/review-readiness-comment.md
+          ids=$(gh api --paginate "repos/${REPO}/issues/${NUM}/comments?per_page=100" \
+            --jq '.[] | select(.body != null and (.body | contains("<!-- review-readiness -->"))) | .id')
+          comment_id=$(printf '%s\n' "$ids" | head -n 1)
+          jq -n --rawfile body /tmp/review-readiness-comment.md '{body: $body}' > /tmp/review-readiness-payload.json
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH --input /tmp/review-readiness-payload.json \
+              "repos/${REPO}/issues/comments/${comment_id}"
+          else
+            gh api --method POST --input /tmp/review-readiness-payload.json \
+              "repos/${REPO}/issues/${NUM}/comments"
+          fi
+
+      - name: Set the ready or not-ready label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          READY: ${{ needs.analyze.result == 'success' }}
+        run: |
+          set -eu
+          case "$NUM" in
+            ''|*[!0-9]*)
+              echo "::error::Pull request number must be digits."
+              exit 1
+              ;;
+          esac
+          if [ "$READY" = "true" ]; then
+            add="ready for review"
+            remove="not ready for review"
+          else
+            add="not ready for review"
+            remove="ready for review"
+          fi
+          remove_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$remove")
+          gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${remove_enc}" || true
+          gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=${add}"
+          planned="${{ needs.analyze.outputs.planned_work }}"
+          planned_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "planned work")
+          if [ "$planned" = "true" ]; then
+            gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=planned work"
+          elif [ "$planned" = "false" ]; then
+            gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${planned_enc}" || true
+          fi

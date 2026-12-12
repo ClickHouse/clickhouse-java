@@ -123,6 +123,7 @@ public class BaseSQLTests extends JdbcIntegrationTest {
                 createTableQuery.append(") ORDER BY tuple()");
 
                 statement.execute(createTableQuery.toString());
+                waitForTableOnAllReplicas(tableName);
 
                 // Insert data
                 if (dataset.getData() != null && dataset.getData().length > 0) {

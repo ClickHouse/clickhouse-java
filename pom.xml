@@ -88,6 +88,7 @@
         <brotli.version>0.1.2</brotli.version>
         <brotli4j.version>1.24.0</brotli4j.version>
         <caffeine.version>3.1.7</caffeine.version>
+        <commons-codec.version>1.23.0</commons-codec.version>
         <compress.version>1.28.0</compress.version>
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <dnsjava.version>3.6.0</dnsjava.version>
@@ -188,6 +189,12 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-compress</artifactId>
                 <version>${compress.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>commons-codec</groupId>
+                <artifactId>commons-codec</artifactId>
+                <version>${commons-codec.version}</version>
             </dependency>
 
             <dependency>

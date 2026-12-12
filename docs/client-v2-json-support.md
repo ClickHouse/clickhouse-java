@@ -317,10 +317,8 @@ When the selected JSON library is not present on the classpath, construction
 or first use of the corresponding factory fails with the dependency-loading
 error raised by the JVM or the JSON library.
 
-The `all` jar of `clickhouse-jdbc` relocates the `com.google` packages but does
-not contain Gson, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`
-with that jar, also when Gson is on the classpath. Use
-`JacksonJsonParserFactory` with the `all` jar.
+The `all` jar of `clickhouse-jdbc` does not contain Jackson or Gson either: add
+the jar of the selected library to the classpath.
 
 ## Usage in `client-v2`
 

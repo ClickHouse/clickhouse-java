@@ -1585,6 +1585,14 @@ public class BinaryStreamReader {
                 typeNameBuilder.setLength(typeNameBuilder.length() - 1);
                 typeNameBuilder.append(")");
                 return ClickHouseColumn.of("v", typeNameBuilder.toString());
+            } else if (tag == ClickHouseDataType.QBIT_WITH_STRIDE_BIN_TAG) {
+                // 0x37 <element_type_encoding> <var_uint dimension> <var_uint stride> -> QBit(T, N, stride).
+                // The server sends 0x36 (no stride) when the stride equals the dimension.
+                ClickHouseColumn elementColumn = readDynamicData();
+                int dimension = readVarInt(input);
+                int stride = readVarInt(input);
+                return ClickHouseColumn.of("v", "QBit(" + elementColumn.getOriginalTypeName() + ", " + dimension
+                        + ", " + stride + ")");
             } else {
                 throw new ClientException("Unsupported data type with tag " + tag);
             }

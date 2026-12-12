@@ -126,6 +126,9 @@ public class DataTypeTests extends BaseIntegrationTest {
     // The Int8 element type and the stride parameter of QBit were introduced in ClickHouse 26.7.
     private static final String QBIT_INT8_STRIDE_UNSUPPORTED_VERSIONS = "(,26.6]";
 
+    // The stride parameter of QBit was introduced in ClickHouse 26.7.
+    private static final String QBIT_STRIDE_UNSUPPORTED_VERSIONS = "(,26.6]";
+
     @Data
     @AllArgsConstructor
     @NoArgsConstructor
@@ -458,6 +461,52 @@ public class DataTypeTests extends BaseIntegrationTest {
         Assert.assertEquals(row.getFloatArray("v"), new float[]{0.1f, -2f});
         Assert.assertNull(row.getFloatArray("missing"));
         Assert.assertNull(row.getDoubleArray("missing"));
+    }
+
+    @DataProvider(name = "stridedQBitInDynamicColumn")
+    public static Object[][] stridedQBitInDynamicColumn() {
+        float[] floats16 = new float[16];
+        double[] doubles16 = new double[16];
+        float[] floats256 = new float[256];
+        for (int i = 0; i < floats256.length; i++) {
+            floats256[i] = i + 1;
+            if (i < 16) {
+                floats16[i] = i + 1;
+                doubles16[i] = i + 1;
+            }
+        }
+        return new Object[][]{
+                {"QBit(Float32, 16, 8)", "range(1, 17)::Array(Float32)", floats16},
+                {"QBit(Float64, 16, 8)", "range(1, 17)::Array(Float64)", doubles16},
+                {"QBit(BFloat16, 16, 8)", "range(1, 17)::Array(BFloat16)", floats16},
+                {"QBit(Float32, 256, 128)", "range(1, 257)::Array(Float32)", floats256},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "stridedQBitInDynamicColumn")
+    public void testStridedQBitInDynamicColumn(String type, String vectorSQL, Object expected) throws Exception {
+        if (isVersionMatch(QBIT_STRIDE_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("QBit with a stride requires ClickHouse 26.7+");
+        }
+
+        // A strided QBit held in a Dynamic column encodes its concrete type on the wire as
+        // 0x37 <element_type_encoding> <var_uint dimension> <var_uint stride>, also as an Array element.
+        // The trailing 42 is the desync guard.
+        // "plain_arr" is the same Array value in a column of its own type.
+        String qbit = "CAST(" + vectorSQL + " AS " + type + ")";
+        List<GenericRecord> rows = client.queryAll("SELECT CAST(" + qbit + " AS Dynamic) AS d, CAST([" + qbit
+                + "] AS Dynamic) AS arr, [" + qbit + "] AS plain_arr, 42 AS tail "
+                + "SETTINGS allow_experimental_qbit_type = 1, allow_experimental_dynamic_type = 1");
+        Assert.assertEquals(rows.size(), 1);
+        GenericRecord row = rows.get(0);
+        if (expected instanceof double[]) {
+            Assert.assertEquals(row.getDoubleArray("d"), (double[]) expected);
+        } else {
+            Assert.assertEquals(row.getFloatArray("d"), (float[]) expected);
+        }
+        Assert.assertEquals(row.getList("arr").size(), 1);
+        Assert.assertEquals(row.getList("arr"), row.getList("plain_arr"));
+        Assert.assertEquals(row.getInteger("tail"), 42);
     }
 
     @DataProvider(name = "simpleAggregateFunctionInDynamicColumn")
@@ -1793,6 +1842,35 @@ public class DataTypeTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"})
+    public void testDynamicWithEnumConstantBody() throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+        final String table = "test_dynamic_enum_constant_body";
+        final int tail = 987654321;
+        client.execute("DROP TABLE IF EXISTS " + table).get();
+        client.execute(tableDefinition(table, "rowId Int32", "field Dynamic", "tail Int32"),
+                (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        client.register(DTOForDynamicDecimalTests.class, client.getTableSchema(table));
+
+        client.insert(table, Arrays.asList(
+                new DTOForDynamicDecimalTests(1, DataTypesTestingPOJO.EnumWithConstantBody.WITH_BODY, tail),
+                new DTOForDynamicDecimalTests(2, DataTypesTestingPOJO.EnumWithConstantBody.PLAIN, tail))).get().close();
+
+        List<GenericRecord> rows = client.queryAll(
+                "SELECT rowId, field, tail, dynamicType(field) AS type FROM " + table + " ORDER BY rowId");
+        Assert.assertEquals(rows.size(), 2);
+        String[] expectedNames = {"WITH_BODY", "PLAIN"};
+        for (int i = 0; i < rows.size(); i++) {
+            GenericRecord row = rows.get(i);
+            Assert.assertEquals(row.getInteger("rowId"), i + 1);
+            Assert.assertEquals(row.getString("field"), expectedNames[i]);
+            Assert.assertEquals(row.getInteger("tail"), tail);
+            Assert.assertEquals(row.getString("type"), "Enum8('PLAIN' = 0, 'WITH_BODY' = 1, 'LAST' = 2)");
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testDynamicWithParametrizedTypesInsideMapAndTuple() throws Exception {
         if (isVersionMatch("(,24.8]")) {
             return;
@@ -2164,14 +2242,14 @@ public class DataTypeTests extends BaseIntegrationTest {
                 {"Time64(3)","00:01:00.123", LocalDateTime.parse("1970-01-01T00:01:00.123")},
                 {"Time64(6)","00:01:00.123456", LocalDateTime.parse("1970-01-01T00:01:00.123456")},
                 {"Time64(9)","00:01:00.123456789", LocalDateTime.parse("1970-01-01T00:01:00.123456789")},
-                {"Time64","-00:01:00.123", LocalDateTime.parse("1969-12-31T23:59:00.123")},
-                {"Time64(3)","-00:01:00.123", LocalDateTime.parse("1969-12-31T23:59:00.123")},
-                {"Time64(6)","-00:01:00.123456", LocalDateTime.parse("1969-12-31T23:59:00.123456")},
-                {"Time64(9)","-00:01:00.123456789", LocalDateTime.parse("1969-12-31T23:59:00.123456789")},
-                {"Time64","-999:59:59.999", LocalDateTime.parse("1969-11-20T08:00:01.999")},
-                {"Time64(3)","-999:59:59.999", LocalDateTime.parse("1969-11-20T08:00:01.999")},
-                {"Time64(6)","-999:59:59.999999", LocalDateTime.parse("1969-11-20T08:00:01.999999")},
-                {"Time64(9)","-999:59:59.999999999", LocalDateTime.parse("1969-11-20T08:00:01.999999999")},
+                {"Time64","-00:01:00.123", LocalDateTime.parse("1969-12-31T23:58:59.877")},
+                {"Time64(3)","-00:01:00.123", LocalDateTime.parse("1969-12-31T23:58:59.877")},
+                {"Time64(6)","-00:01:00.123456", LocalDateTime.parse("1969-12-31T23:58:59.876544")},
+                {"Time64(9)","-00:01:00.123456789", LocalDateTime.parse("1969-12-31T23:58:59.876543211")},
+                {"Time64","-999:59:59.999", LocalDateTime.parse("1969-11-20T08:00:00.001")},
+                {"Time64(3)","-999:59:59.999", LocalDateTime.parse("1969-11-20T08:00:00.001")},
+                {"Time64(6)","-999:59:59.999999", LocalDateTime.parse("1969-11-20T08:00:00.000001")},
+                {"Time64(9)","-999:59:59.999999999", LocalDateTime.parse("1969-11-20T08:00:00.000000001")},
                 {"Time64","999:59:59.999", LocalDateTime.parse("1970-02-11T15:59:59.999")},
                 {"Time64(3)","999:59:59.999", LocalDateTime.parse("1970-02-11T15:59:59.999")},
                 {"Time64(6)","999:59:59.999999", LocalDateTime.parse("1970-02-11T15:59:59.999999")},

@@ -97,5 +97,4 @@ The column type is what selects the layout, so the reader cannot reject a `QBit`
 `Dynamic` or `JSON` column holds: the type of such a value is known only from the data. The Native
 reader reads `Dynamic` and `JSON` columns with the `RowBinary` layout, which gives wrong values or a
 failed read ([#3526](https://github.com/ClickHouse/clickhouse-java/issues/3526)). Read them through a
-`RowBinary` format. Over `RowBinary`, a strided `QBit` in a `Dynamic` column is not decoded yet
-([#3565](https://github.com/ClickHouse/clickhouse-java/issues/3565)).
+`RowBinary` format.
