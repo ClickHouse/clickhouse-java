@@ -557,7 +557,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setClob(int parameterIndex, Clob x) throws SQLException {
         ensureOpen();
-        setClob(parameterIndex, x.getCharacterStream());
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            setClob(parameterIndex, x.getCharacterStream());
+        }
     }
 
     @Override
@@ -575,7 +579,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBlob(int parameterIndex, Blob x) throws SQLException {
         ensureOpen();
-        setBlob(parameterIndex, x.getBinaryStream(), x.length());
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            setBlob(parameterIndex, x.getBinaryStream(), x.length());
+        }
     }
 
     @Override
@@ -599,7 +607,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNClob(int parameterIndex, NClob x) throws SQLException {
         ensureOpen();
-        setNClob(parameterIndex, x.getCharacterStream(), x.length());
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            setNClob(parameterIndex, x.getCharacterStream(), x.length());
+        }
     }
 
     @Override
@@ -611,13 +623,17 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setSQLXML(int parameterIndex, SQLXML x) throws SQLException {
         ensureOpen();
-        writer.setReader(parameterIndex, x.getCharacterStream(), -1);
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            writer.setReader(parameterIndex, x.getCharacterStream(), -1);
+        }
     }
 
     @Override
     public void setArray(int parameterIndex, Array x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, x.getArray());
+        writer.setValue(parameterIndex, x == null ? null : x.getArray());
     }
 
     @Override
