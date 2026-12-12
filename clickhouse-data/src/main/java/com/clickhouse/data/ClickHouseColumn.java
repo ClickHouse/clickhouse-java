@@ -1108,6 +1108,22 @@ public final class ClickHouseColumn implements Serializable {
         return enumConstants;
     }
 
+    /**
+     * Returns an estimated serialized size for one column value, in bytes.
+     *
+     * <p>For many non-null fixed-width types this matches the value width (for
+     * example, {@code Int32} is 4 bytes and a parsed {@code FixedString(4)}
+     * is 4 bytes). For nullable or variable-width types it is only a heuristic:
+     * it may account for a null marker or a length prefix, but not the full
+     * value. Zero can mean that no estimate was calculated, including for
+     * columns made by factories that take explicit precision and scale.
+     *
+     * <p>The unit is always bytes, not characters, decimal digits, array
+     * elements, or nesting levels. Do not use this estimate as an exact
+     * serialized size; see {@link #isFixedLength()} for the fixed-length flag.
+     *
+     * @return estimated serialized bytes for one value, possibly zero
+     */
     public int getEstimatedLength() {
         return estimatedByteLength;
     }
@@ -1184,10 +1200,38 @@ public final class ClickHouseColumn implements Serializable {
         return timeZone != null ? timeZone : defaultTz;
     }
 
+    /**
+     * Returns the precision metadata, whose meaning depends on the data type.
+     *
+     * <p>For {@code Decimal(P, S)}, this is the total number of decimal digits
+     * {@code P}; integer types report their maximum decimal digit count (for
+     * example, {@code Int16} reports 5). For {@code FixedString(N)}, this is
+     * the fixed length {@code N} in bytes. For {@code QBit(E, N)}, this is the
+     * vector dimension {@code N} in elements. Other types use their type
+     * catalog's maximum precision, which is not necessarily a count of
+     * significant decimal digits or bytes; zero means unspecified. A factory
+     * that accepts an explicit precision instead returns the supplied value.
+     *
+     * @return type-dependent precision metadata, or zero when unspecified
+     */
     public int getPrecision() {
         return precision;
     }
 
+    /**
+     * Returns the fractional scale when the data type defines one.
+     *
+     * <p>For {@code Decimal(P, S)} and {@code Decimal32(S)} through
+     * {@code Decimal256(S)}, this is the number of decimal digits to the right
+     * of the decimal point. For {@code DateTime64(P)} and {@code Time64(P)},
+     * it is the number of fractional-second digits. Floating-point types
+     * have no fixed decimal scale: their zero here means "not applicable",
+     * whereas zero on a decimal or fractional-second type can mean no
+     * fractional digits. A factory that accepts an explicit scale returns
+     * the supplied value even for a type without an intrinsic scale.
+     *
+     * @return fractional decimal or second digits when applicable; otherwise zero
+     */
     public int getScale() {
         return scale;
     }
