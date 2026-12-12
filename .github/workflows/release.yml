@@ -1,26 +1,39 @@
 name: Release
 
+# Publishing a GitHub release (or pre-release) builds, tests, signs and publishes the artifacts to Maven Central
+# under the version of the release tag (`v1.2.3` or `v1.2.3-rc1` -> `1.2.3` / `1.2.3-rc1`), then attaches the jars
+# to the release. GitHub reports promoting a pre-release to a release as `released`, which this does not listen to.
 on:
-  workflow_dispatch:
+  release:
+    types: [published]
 
 env:
   CH_VERSION: "26.8"
 
 jobs:
-  release:
+  publish:
     name: "Build and Publish Artifact"
     runs-on: "ubuntu-latest"
 
     permissions:
       contents: write
 
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
     steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v4
       - name: Read release version
         id: version
-        shell: bash
-        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ || "$VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::Release tag '$TAG' is not a release version"; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Check out Git repository
+        uses: actions/checkout@v4
       - name: Install JDK and Maven
         uses: actions/setup-java@v4
         with:
@@ -53,23 +66,21 @@ jobs:
           </toolchains>
           EOF
       - name: Update Configuration
-        run: |
-          sed -i 's|<revision>.*</revision>|<revision>${{ steps.version.outputs.version }}</revision>|g' pom.xml
-          find . -type f -name "simplelogger.*" -exec rm -fv '{}' \;
+        run: find . -type f -name "simplelogger.*" -exec rm -fv '{}' \;
       - name: Release Maven package
         env:
           MAVEN_USERNAME: ${{ secrets.SONATYPE_TOKEN_USER }}
           MAVEN_PASSWORD: ${{ secrets.SONATYPE_TOKEN }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ env.CH_VERSION }}
-        run: mvn -q --batch-mode -P release clean deploy
-      - name: Create Pre-release on Github
+          VERSION: ${{ steps.version.outputs.version }}
+        run: mvn -q --batch-mode -P release -Drevision="$VERSION" clean deploy
+      - name: Attach artifacts to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release create "v${{ steps.version.outputs.version }}" \
-            --prerelease \
-            --title "Release v${{ steps.version.outputs.version }}" \
+          gh release upload "$TAG" --clobber \
             LICENSE \
             clickhouse-client/target/clickhouse*.jar \
             clickhouse-data/target/clickhouse*.jar \
@@ -82,8 +93,8 @@ jobs:
   # Mirror Tableau TDVT after release (non-blocking).
   tdvt:
     name: "Tableau TDVT"
-    needs: release
-    if: ${{ needs.release.result == 'success' && startsWith(github.repository, 'ClickHouse/') }}
+    needs: publish
+    if: ${{ needs.publish.result == 'success' && startsWith(github.repository, 'ClickHouse/') }}
     runs-on: "ubuntu-latest"
     timeout-minutes: 150 # the TDVT matrix (latest/head/cloud, single-threaded) runs ~1h; allow for a queue
     steps:
@@ -100,8 +111,9 @@ jobs:
       - name: Run Tableau TDVT and mirror its result
         env:
           GH_TOKEN: ${{ steps.tdvt-token.outputs.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
         run: |
           python3 .github/scripts/mirror_tdvt.py \
             --event-type jdbc-release \
-            --version "$(cat VERSION)" \
+            --version "$VERSION" \
             --correlation-id "${{ github.repository }}#${{ github.run_id }}-${{ github.run_attempt }}"

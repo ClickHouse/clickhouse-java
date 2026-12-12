@@ -85,7 +85,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
   (one parametrized test) rather than multiple near-identical test methods — it stays compact
   and is trivial to extend with another row.
 - Don't put issue/PR-number references or narrative explanations inside test code. Let the
-  test name and assertions speak; keep the "why" in the commit/PR and `CHANGELOG.md`.
+  test name and assertions speak; keep the "why" in the commit and the PR description.
 - For serialization/round-trip tests, place the field under test **in the middle of the
   schema** with a fixed-width column after it (e.g. `Tuple(Int32, Nullable(X), Float64)`) and
   assert the **whole** row — a dropped/extra byte then shifts every following field and is
@@ -121,7 +121,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 ## Closeout checklist
 
 - Run the affected module's tests locally (see "Setup and test commands") before treating a change as done. Don't hand off a change with failing or unrun tests.
-- Update `CHANGELOG.md` for user-facing changes: what the problem was, how it was fixed, and a link to the issue.
+- Write the PR title and description for users, since they become the release notes: what the problem was, how it was fixed, and a link to the issue.
 - Update `docs/features.md` when a `client-v2` or `jdbc-v2` feature is added, removed, or its behavior intentionally changes.
 - In the final summary: state compatibility impact explicitly, describe any user-visible behavior
   change, and link the related issue (note that one should be created if it's missing).

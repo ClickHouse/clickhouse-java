@@ -75,7 +75,7 @@
     </ciManagement>
     
     <properties>
-        <revision>0.12.0-rc1-SNAPSHOT</revision>
+        <revision>0.0.0-SNAPSHOT</revision>
         <project.current.year>2026</project.current.year>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -980,6 +980,8 @@
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>published</waitUntil>
                             <excludeArtifacts>
                                 <!-- build-time tool of client-v2 and jdbc-v2, not a library -->
                                 <excludeArtifact>clickhouse-annotation-processor</excludeArtifact>

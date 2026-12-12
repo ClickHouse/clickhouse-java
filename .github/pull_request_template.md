@@ -10,5 +10,5 @@ Closes <!-- Link to an issue to close on merge. -->
 Delete items not relevant to your PR:
 - [ ] Closes #<issue ref>
 - [ ] Unit and integration tests covering the common scenarios were added
-- [ ] A human-readable description of the changes was provided to include in CHANGELOG
+- [ ] The PR title and description are written for users (they become the release notes)
 - [ ] For significant changes, documentation in https://github.com/ClickHouse/clickhouse-docs was updated with further explanations or tutorials
