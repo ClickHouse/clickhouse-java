@@ -67,6 +67,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     private ClickHouseBinaryFormatWriter writer;
     private final TableSchema tableSchema;
     private final int streamBufferSize;
+    private final boolean usesTableColumnOrder;
 
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
                                ParsedPreparedStatement parsedStatement)
@@ -99,6 +100,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         } else {
             this.tableSchema = tableSchema;
         }
+        // The wire insert has no column list, and the writer skips generated columns.
+        List<ClickHouseColumn> columns = this.tableSchema.getColumns();
+        this.usesTableColumnOrder = !parsedStatement.hasUnresolvedInsertColumns()
+                && columns.equals(tableSchema.getColumns())
+                && (!this.tableSchema.hasDefaults() || columns.stream().limit(parsedStatement.getArgCount())
+                        .noneMatch(column -> column.hasDefault()
+                                && column.getDefaultValue() != ClickHouseColumn.DefaultValue.DEFAULT));
         try {
             resetWriter();
         } catch (IOException e) {
@@ -579,6 +587,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        if (usesTableColumnOrder && x instanceof Date) {
+            ClickHouseDataType type = tableSchema.getColumnByIndex(parameterIndex).getDataType();
+            if (type == ClickHouseDataType.Date || type == ClickHouseDataType.Date32) {
+                setDate(parameterIndex, (Date) x);
+                return;
+            }
+        }
         // a String column stores the text of a java.sql.Array, as before
         if (x instanceof Array && !(hasColumn(parameterIndex) && isStringColumn(parameterIndex))) {
             setArray(parameterIndex, (Array) x);
