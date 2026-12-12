@@ -552,6 +552,8 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
 
             assertTrue(rs.next());
             assertEquals(rs.getString("txt"), "abc");
+            assertFalse(rs.next());
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1), null);
 
             rs.close();
             ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1),

@@ -632,13 +632,14 @@ public class ArrayResultSetTest {
     }
 
     @Test
-    public void testNullArgumentsThrowSQLException() throws SQLException {
+    public void testInvalidArgumentsThrowSQLException() throws SQLException {
         ArrayResultSet rs = new ArrayResultSet(new Integer[]{1}, ClickHouseColumn.parse("v Array(Int32)").get(0));
         assertTrue(rs.next());
         expectThrows(SQLException.class, () -> rs.findColumn(null));
         expectThrows(SQLException.class, () -> rs.getString(null));
         expectThrows(SQLException.class, () -> rs.getObject(2, (Map<String, Class<?>>) null));
         expectThrows(SQLException.class, () -> rs.getObject("VALUE", (Map<String, Class<?>>) null));
+        expectThrows(SQLException.class, () -> rs.getArray("VALUE"));
         assertEquals(rs.getObject("value"), 1);
     }
 }

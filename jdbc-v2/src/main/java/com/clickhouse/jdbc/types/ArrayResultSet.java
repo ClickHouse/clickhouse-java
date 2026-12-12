@@ -173,6 +173,9 @@ public class ArrayResultSet implements ResultSet {
             }
 
             if (type == Array.class) {
+                if (!value.getClass().isArray()) {
+                    throw new SQLException("Value of " + value.getClass() + " cannot be converted to " + type);
+                }
                 return new com.clickhouse.jdbc.types.Array(elementColumn(column), JdbcUtils.arrayToObjectArray(value),
                         multiDimensionalElementType);
             } else {

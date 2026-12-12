@@ -122,6 +122,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
             return true;
         }
         row = ResultSetImpl.AFTER_LAST;
+        record = null;
         return false;
     }
 

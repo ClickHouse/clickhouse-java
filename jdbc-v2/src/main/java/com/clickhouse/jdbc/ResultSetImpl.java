@@ -1118,7 +1118,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
             }
             wasNull = false;
 
-            return DataTypeUtils.toSqlDate(ld, cal.getTimeZone());
+            return DataTypeUtils.toSqlDate(ld, (cal != null ? cal : defaultCalendar).getTimeZone());
         } catch (Exception e) {
             ClickHouseColumn column = getSchema().getColumnByName(columnLabel);
             switch (column.getValueDataType()) {
@@ -1182,7 +1182,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
             }
             wasNull = false;
 
-            return DataTypeUtils.toSqlTimestamp(zdt.toLocalDateTime(), cal.getTimeZone());
+            return DataTypeUtils.toSqlTimestamp(zdt.toLocalDateTime(), (cal != null ? cal : defaultCalendar).getTimeZone());
         } catch (Exception e) {
             ClickHouseColumn column = getSchema().getColumnByIndex(columnIndex);
             switch (column.getValueDataType()) {

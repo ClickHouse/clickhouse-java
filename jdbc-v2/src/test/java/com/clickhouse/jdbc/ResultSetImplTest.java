@@ -813,6 +813,19 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = {"integration"})
+    public void testDateAndTimestampGettersWithNullCalendar() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT toDate('2024-03-15') AS d, toDateTime('2024-03-15 10:20:30') AS dt")) {
+            Assert.assertTrue(rs.next());
+            Assert.assertEquals(rs.getDate("d", null), rs.getDate("d"));
+            Assert.assertEquals(rs.getDate(1, null), rs.getDate(1));
+            Assert.assertEquals(rs.getTimestamp("dt", null), rs.getTimestamp("dt"));
+            Assert.assertEquals(rs.getTimestamp(2, null), rs.getTimestamp(2));
+            Assert.assertEquals(rs.getTime("dt", null), rs.getTime("dt"));
+        }
+    }
+
     /**
      * Returns the getters that read a column, each called once with {@code label} and once with {@code index}.
      */
@@ -855,8 +868,9 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
     }
 
     /**
-     * Calls each getter and fails with the list of getters that did not throw an {@link SQLException}, or threw one
-     * with a message other than {@code expectedMessage} (when it is not {@code null}).
+     * Calls each getter and fails with the list of getters that did not throw an {@link SQLException}, threw one that
+     * wraps an unchecked exception, or threw one with a message other than {@code expectedMessage} (when it is not
+     * {@code null}).
      */
     static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage) {
         List<String> failures = new ArrayList<>();
@@ -867,6 +881,12 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             } catch (SQLException e) {
                 if (expectedMessage != null && !expectedMessage.equals(e.getMessage())) {
                     failures.add(name + " threw SQLException: " + e.getMessage());
+                }
+                for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+                    if (cause instanceof RuntimeException) {
+                        failures.add(name + " threw SQLException caused by " + cause);
+                        break;
+                    }
                 }
             } catch (Exception e) {
                 failures.add(name + " threw " + e);
