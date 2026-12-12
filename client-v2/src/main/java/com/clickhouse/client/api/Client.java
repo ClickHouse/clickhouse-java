@@ -1615,7 +1615,7 @@ public class Client implements AutoCloseable {
         // the duration reported for a successful operation, so that both outcomes measure the same work.
         final long operationStartNanos = System.nanoTime();
         globalClientStats.get(operationId).start(ClientMetrics.OP_DURATION);
-        globalClientStats.get(operationId).start(ClientMetrics.OP_SERIALIZATION);
+        final ClientStatisticsHolder insertStats = globalClientStats.get(operationId);
 
 
         boolean hasDefaults = this.tableSchemaHasDefaults.get(tableName);
@@ -1662,6 +1662,8 @@ public class Client implements AutoCloseable {
                     // Execute request
                     TransportRequest transportRequest = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(),
                             out -> {
+                                // each attempt writes the body again, so the metric is that of the last one
+                                insertStats.start(ClientMetrics.OP_SERIALIZATION);
                                 out.write("INSERT INTO ".getBytes());
                                 out.write(tableName.getBytes());
                                 out.write(" \n FORMAT ".getBytes());
@@ -1678,6 +1680,7 @@ public class Client implements AutoCloseable {
                                     }
                                 }
                                 out.close();
+                                insertStats.stop(ClientMetrics.OP_SERIALIZATION).freeze();
                             });
 
                     registerTransportReq(queryId, transportRequest);
