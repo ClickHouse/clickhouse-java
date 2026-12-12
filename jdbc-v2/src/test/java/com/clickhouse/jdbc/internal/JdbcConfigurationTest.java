@@ -20,10 +20,8 @@ import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -265,47 +263,13 @@ public class JdbcConfigurationTest {
             assertEquals(info.choices, expected.get(info.name), "Choices of " + info.name);
         }
 
-        Arrays.stream(infos).filter(info -> info.name.equals(ClientConfigProperties.SSL_MODE.getKey()))
-            .findAny().orElseThrow().choices[0] = "changed";
-        DriverPropertyInfo sslMode = Arrays.stream(new Driver().getPropertyInfo(url, properties))
-            .filter(info -> info.name.equals(ClientConfigProperties.SSL_MODE.getKey())).findAny().orElseThrow();
-        assertEquals(sslMode.choices[0], "DISABLED");
-
-        List<String> expectedParserChoices = Arrays.asList(expected.get(DriverProperties.SQL_PARSER.getKey()));
-        List<String> parserChoices = DriverProperties.SQL_PARSER.getChoices();
-        try {
-            assertThrows(UnsupportedOperationException.class, () -> parserChoices.add("changed"));
-            assertThrows(UnsupportedOperationException.class, () -> parserChoices.remove(0));
-            parserChoices.set(0, "changed");
-            parserChoices.sort(Comparator.reverseOrder());
-            assertEquals(DriverProperties.SQL_PARSER.getChoices(), expectedParserChoices);
-            DriverPropertyInfo parser = Arrays.stream(new Driver().getPropertyInfo(url, properties))
-                .filter(info -> info.name.equals(DriverProperties.SQL_PARSER.getKey())).findAny().orElseThrow();
-            assertEquals(Arrays.asList(parser.choices), expectedParserChoices);
-        } finally {
-            restoreList(parserChoices, expectedParserChoices);
+        Map<String, String[]> otherChoices = new HashMap<>();
+        for (DriverPropertyInfo info : new Driver().getPropertyInfo("jdbc:clickhouse://localhost:8123", new Properties())) {
+            otherChoices.put(info.name, info.choices);
         }
-
-        List<String> noChoices = DriverProperties.SCHEMA_TERM.getChoices();
-        assertTrue(noChoices.isEmpty());
-        assertThrows(UnsupportedOperationException.class, () -> noChoices.set(0, "changed"));
-    }
-
-    /**
-     * Puts the values back into a list that a test changed, so that a failed test does not change the list for the
-     * next tests. A list that cannot be changed is left as it is.
-     */
-    private static void restoreList(List<String> list, List<String> values) {
-        try {
-            list.clear();
-            list.addAll(values);
-        } catch (UnsupportedOperationException e) {
-            try {
-                for (int i = 0; i < values.size(); i++) {
-                    list.set(i, values.get(i));
-                }
-            } catch (UnsupportedOperationException ignored) {
-                // an unmodifiable list: the test changed nothing
+        for (DriverPropertyInfo info : infos) {
+            if (info.choices != null) {
+                Assert.assertSame(info.choices, otherChoices.get(info.name), "Choices of " + info.name + " are made once");
             }
         }
     }

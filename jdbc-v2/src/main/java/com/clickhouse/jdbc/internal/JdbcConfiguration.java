@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,10 +55,12 @@ public class JdbcConfiguration {
     private static final Map<String, String> PROPERTY_DESCRIPTIONS = propertyDescriptions();
 
     /**
-     * The values that the driver accepts for {@code ssl_mode}: the choices of the client and the driver alias
-     * {@code none}, which the client does not accept.
+     * The choices of the client and driver properties that have choices, as the arrays of
+     * {@link DriverPropertyInfo#choices}. They are made once, and all connections use the same arrays. The choices of
+     * {@code ssl_mode} also have the driver alias {@code none}, which the client does not accept.
      */
-    private static final List<String> SSL_MODE_CHOICES = sslModeChoices();
+    private static final Map<ClientConfigProperties, String[]> CLIENT_PROPERTY_CHOICES = clientPropertyChoices();
+    private static final Map<DriverProperties, String[]> DRIVER_PROPERTY_CHOICES = driverPropertyChoices();
 
     private final boolean disableFrameworkDetection;
     private final Map<String, Class<?>> typeMap;
@@ -444,8 +447,7 @@ public class JdbcConfiguration {
                 propertyInfo.description = PROPERTY_DESCRIPTIONS.get(clientProp.getKey());
                 propertyInfos.put(clientProp.getKey(), propertyInfo);
             }
-            setChoices(propertyInfo, clientProp == ClientConfigProperties.SSL_MODE ? SSL_MODE_CHOICES
-                    : clientProp.getChoices());
+            propertyInfo.choices = CLIENT_PROPERTY_CHOICES.get(clientProp);
         }
 
         // Fill list of driver properties information, add not specified properties,
@@ -457,7 +459,7 @@ public class JdbcConfiguration {
                 propertyInfo.description = PROPERTY_DESCRIPTIONS.get(driverProp.getKey());
                 propertyInfos.put(driverProp.getKey(), propertyInfo);
             }
-            setChoices(propertyInfo, driverProp.getChoices());
+            propertyInfo.choices = DRIVER_PROPERTY_CHOICES.get(driverProp);
         }
 
         listOfProperties = propertyInfos.values().stream().sorted(Comparator.comparing(o -> o.name)).collect(Collectors.toList());
@@ -474,20 +476,28 @@ public class JdbcConfiguration {
         return Collections.unmodifiableMap(descriptions);
     }
 
-    private static List<String> sslModeChoices() {
-        List<String> choices = new ArrayList<>(ClientConfigProperties.SSL_MODE.getChoices());
-        choices.add(SSL_MODE_NONE);
-        return Collections.unmodifiableList(choices);
+    private static Map<ClientConfigProperties, String[]> clientPropertyChoices() {
+        Map<ClientConfigProperties, String[]> choices = new EnumMap<>(ClientConfigProperties.class);
+        for (ClientConfigProperties property : ClientConfigProperties.values()) {
+            List<String> values = new ArrayList<>(property.getChoices());
+            if (property == ClientConfigProperties.SSL_MODE) {
+                values.add(SSL_MODE_NONE);
+            }
+            if (!values.isEmpty()) {
+                choices.put(property, values.toArray(new String[0]));
+            }
+        }
+        return Collections.unmodifiableMap(choices);
     }
 
-    /**
-     * Sets the choices of a property information when the property has choices. The array is new for each property
-     * information, because the caller can change {@link DriverPropertyInfo#choices}.
-     */
-    private static void setChoices(DriverPropertyInfo propertyInfo, List<String> choices) {
-        if (!choices.isEmpty()) {
-            propertyInfo.choices = choices.toArray(new String[0]);
+    private static Map<DriverProperties, String[]> driverPropertyChoices() {
+        Map<DriverProperties, String[]> choices = new EnumMap<>(DriverProperties.class);
+        for (DriverProperties property : DriverProperties.values()) {
+            if (!property.getChoices().isEmpty()) {
+                choices.put(property, property.getChoices().toArray(new String[0]));
+            }
         }
+        return Collections.unmodifiableMap(choices);
     }
 
     /**
