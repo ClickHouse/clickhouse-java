@@ -991,9 +991,9 @@ public class Client implements AutoCloseable {
          * Sets list of causes that should be retried on.
          * Default {@code [NoHttpResponse, ConnectTimeout, ConnectionRequestTimeout, ServerRetryable]}
          * Use {@link ClientFaultCause#None} to disable retries.
-         * A retry after {@link ClientFaultCause#NoHttpResponse} or {@link ClientFaultCause#SocketTimeout} can run a
-         * write statement two times. The settings of one operation can turn off its retries: see
-         * {@link ClientFaultCause#NoHttpResponse}.
+         * A retry can run a write statement two times, because the server can have run the first request (for
+         * example after {@link ClientFaultCause#NoHttpResponse}). The settings of one operation can turn off its
+         * retries: see {@link ClientFaultCause#NoHttpResponse}.
          *
          * @param causes - list of causes
          * @return
@@ -1595,6 +1595,9 @@ public class Client implements AutoCloseable {
      * }
      * </pre>
      *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
+     *
      * @param tableName - destination table name
      * @param data  - data stream to insert
      * @param settings - insert operation settings
@@ -1790,9 +1793,9 @@ public class Client implements AutoCloseable {
      * stream that cannot be reset, use {@link #insert(String, List, DataStreamWriter, ClickHouseFormat, InsertSettings)},
      * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to {@link ClientFaultCause#None}.</p>
      *
-     * <p>After {@link ClientFaultCause#NoHttpResponse} (in the default retry causes), the server can have stored the
-     * data already, so a retry can store the rows two times. To prevent this, set an
-     * {@code insert_deduplication_token} on a table with deduplication, or turn off the retries in {@code settings}
+     * <p>The server can have stored the data already, for example after {@link ClientFaultCause#NoHttpResponse} (in
+     * the default retry causes), so a retry can store the rows two times. To prevent this, set an
+     * {@code insert_deduplication_token} on a table with deduplication, or turn off all retries in {@code settings}
      * (see {@link ClientFaultCause#NoHttpResponse}).</p>
      *
      * @param tableName - destination table name
@@ -1853,6 +1856,9 @@ public class Client implements AutoCloseable {
 
     /**
      * Does an insert request to a server. Data is pushed when a {@link DataStreamWriter#onOutput(OutputStream)} is called.
+     *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
      *
      * @param tableName - target table name
      * @param columnNames - list of column names to insert data into. If null or empty, all columns will be used.
@@ -2002,9 +2008,9 @@ public class Client implements AutoCloseable {
      * <li>If specified in both, the format that wins depends on the server version: a server before v26.8 uses the
      * format from the `sqlQuery`, a server since v26.8 uses the format from the `settings`.</li>
      * <li>After a failure in {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE}, the client sends the statement
-     * again. After {@link ClientFaultCause#NoHttpResponse} (in the default list), the server can have run the statement
-     * already, so a write statement (for example {@code INSERT} or {@code ALTER TABLE ... UPDATE}) can run two times.
-     * For a statement that must not run two times, turn off the retries in {@code settings}:
+     * again. The server can have run the statement already, for example after {@link ClientFaultCause#NoHttpResponse}
+     * (in the default list), so a write statement (for example {@code INSERT} or {@code ALTER TABLE ... UPDATE}) can
+     * run two times. For a statement that must not run two times, turn off all retries in {@code settings}:
      * {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
      * Collections.singletonList(ClientFaultCause.None))}.</li>
      * </ul>
@@ -2548,10 +2554,9 @@ public class Client implements AutoCloseable {
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
      *
-     * <p>After {@link ClientFaultCause#NoHttpResponse} (in the default retry causes), the server can have run the
-     * command already, so a retry can run it two times (for example an {@code INSERT} or an
-     * {@code ALTER TABLE ... UPDATE}). For a command that must not run two times, turn off the retries in
-     * {@code settings}: {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+     * <p>A retry can run a command two times (for example an {@code INSERT} or an {@code ALTER TABLE ... UPDATE}):
+     * the server can have run the command already, for example after {@link ClientFaultCause#NoHttpResponse} (in the
+     * default retry causes). For a command that must not run two times, turn off all retries in {@code settings}: {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
      * Collections.singletonList(ClientFaultCause.None))}.</p>
      *
      * @param sql      - SQL command

@@ -699,16 +699,21 @@ The `Client` has built-in support for retrying requests that fail due to *transi
 
 **Stale Connection:** when connection in the pool is not used for a long time server can close it and next request that uses such a connection will fail. Usually it is `NoHttpResponse` error. Use `ClientFaultCause.NoHttpResponse` to retry on such errors. Usually TCP keepalive doesn't solve the problem because TCP will not check connection in hours and OS configuration would be needed to change this time period.
 
-**A retry can run a write two times.** `NoHttpResponse` (in the default list) means that the client sent the request and got no response. The server can have run the request already, for example when the connection closed after the server got the request. A retry then sends the statement again: an `INSERT` stores its rows two times, and a mutation such as `ALTER TABLE ... UPDATE v = v + 1` runs two times. The same applies to `SocketTimeout` when it is in the list. For an operation that must not run two times, turn off its retries in the operation settings. The value must be a `List<ClientFaultCause>`, and it replaces the client list for that operation:
+**A retry can run a write two times.** `NoHttpResponse` (in the default list) means that the client sent the request and got no response. The server can have run the request already, for example when the connection closed after the server got the request. A retry then sends the statement again: a mutation such as `ALTER TABLE ... UPDATE v = v + 1` runs two times, and an `INSERT` stores its rows two times (a table that deduplicates inserts, for example a `Replicated*MergeTree` table, drops the same block). Other failures in the default list can also come after the server got the request: a `502` or `503` response of a proxy (the client reports it as `ConnectTimeout`), and some `ServerRetryable` errors, for example `319` (`UNKNOWN_STATUS_OF_INSERT`). The same applies to `SocketTimeout` when it is in the list. So, for an operation that must not run two times, turn off all its retries in the operation settings, not only some causes. The value must be a `List<ClientFaultCause>`, and it replaces the client list for that operation:
 
 ```java
+import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.ClientFaultCause;
+import com.clickhouse.client.api.command.CommandSettings;
+import java.util.Collections;
+
 CommandSettings settings = new CommandSettings();
 settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
         Collections.singletonList(ClientFaultCause.None));
 client.execute("ALTER TABLE events UPDATE v = v + 1 WHERE id = 1", settings).get();
 ```
 
-`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (`ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`QuerySettings#setQueryId`) in `system.processes` and `system.query_log`. `InsertSettings` takes the same option for the insert methods.
+`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (for example `ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`QuerySettings#setQueryId`) in `system.processes` and `system.query_log`. The server writes `system.query_log` with a delay (`SYSTEM FLUSH LOGS` writes it at once), and on a cluster each replica has its own log (`clusterAllReplicas`), so a missing row alone does not prove that the statement did not run. `InsertSettings` takes the same option for the insert methods.
 
 **Configuring Retries:**
 
@@ -765,12 +770,14 @@ void doSync() {
 
 See [`ClientFaultCause`](../client-v2/src/main/java/com/clickhouse/client/api/ClientFaultCause.java) for the full set.
 
+A retriable error can go away on a new attempt, but a new attempt is not always safe for a write: after a connection-level failure or an error such as `319` (`UNKNOWN_STATUS_OF_INSERT`), the server can have run the write already. See "A retry can run a write two times" in [Retry Policy](#retry-policy).
+
 > **Note:** Retries are never triggered for application errors (bad SQL, type mismatch), authentication failures, or client-side value validation errors.
 
 #### Tuning retry logic
 
 - Use a higher retry count in long-running ingestion or ETL jobs, but stick to fewer retries for user-facing APIs (to avoid delays).
-- You may override `retry` and `client_retry_on_failures` **per query** via `setOption("retry", ...)` and `setOption("client_retry_on_failures", ...)`.
+- You may override `retry` and `client_retry_on_failures` **per query** via `setOption("retry", ...)` and `setOption("client_retry_on_failures", ...)` (the value of `client_retry_on_failures` is a `List<ClientFaultCause>`).
 
 #### Negative test: Making sure unrecoverable errors are not retried
 
@@ -1186,7 +1193,7 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 |---------|-------------|----------|
 | Type mismatch, missing/extra column, quota exceeded, read-only table | `ServerException` | Mostly **not retryable** (schema errors). Fix the payload or schema. Check `isRetryable()` before retrying. |
 | Transient server condition (too-many-parts `252`, memory limit `241`, network `210`, ...) | `ServerException` with `isRetryable() == true` | The built-in `retry` policy already re-sends. See the caveat below before relying on it. |
-| Timeout/drop **after** the server received the body | `ServerException` code `319` (`UNKNOWN_STATUS_OF_INSERT`) or transport error | **Ambiguous** — you cannot tell whether the insert committed. Treat as "maybe written" and rely on a deduplication token so a safe re-insert cannot double-write. |
+| Timeout/drop **after** the server received the body | `ServerException` code `319` (`UNKNOWN_STATUS_OF_INSERT`) or transport error | **Ambiguous** — you cannot tell whether the insert committed. Treat as "maybe written" and rely on a deduplication token so a safe re-insert cannot double-write. The client retries `319` and a lost response by default: turn off the retries of the insert if the table does not deduplicate (see [Retry Policy](#retry-policy)). |
 
 **Retrying an insert re-sends the whole payload — this is the key difference from reads.** On a retry the client calls `DataStreamWriter.onRetry()` and then re-invokes `onOutput(...)`, so your data source must be **replayable**:
 

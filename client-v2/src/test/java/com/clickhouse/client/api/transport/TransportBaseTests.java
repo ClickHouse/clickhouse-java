@@ -449,6 +449,52 @@ public class TransportBaseTests extends BaseIntegrationTest {
         }
     }
 
+    /**
+     * With two endpoints, a retry count of {@code 0} still sends the request to the next endpoint after a request with
+     * no response. {@link ClientFaultCause#None} in the operation settings also stops that resend.
+     */
+    @Test(groups = {"integration"}, dataProvider = "noResponseRetryPerOperationProvider")
+    public void testRetriesDisabledPerOperationStopsFailover(String operation,
+                                                             ThrowingFunction<Client, Void> function,
+                                                             boolean expectResend) {
+        if (isCloud()) {
+            return; // mocked server
+        }
+
+        WireMockServer first = startMockServer();
+        WireMockServer second = startMockServer();
+        for (WireMockServer server : new WireMockServer[]{first, second}) {
+            server.addStubMapping(WireMock.post(WireMock.anyUrl())
+                    .willReturn(WireMock.aResponse().withFault(Fault.EMPTY_RESPONSE)).build());
+        }
+
+        try (Client client = new Client.Builder()
+                .addEndpoint(Protocol.HTTP, "localhost", first.port(), false)
+                .addEndpoint(Protocol.HTTP, "localhost", second.port(), false)
+                .setUsername("default")
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .compressClientRequest(false)
+                .compressServerResponse(false)
+                .setMaxRetries(0)
+                .build()) {
+            function.apply(client);
+            Assert.fail("[" + operation + "] expected the failure of a request with no response");
+        } catch (ConnectionInitiationException e) {
+            Assert.assertTrue(e.getCause() instanceof NoHttpResponseException,
+                    "[" + operation + "] unexpected cause: " + e.getCause());
+        } catch (Exception e) {
+            Assert.fail("[" + operation + "] unexpected exception type", e);
+        } finally {
+            first.stop();
+            second.stop();
+        }
+
+        Assert.assertEquals(first.findAll(WireMock.postRequestedFor(WireMock.anyUrl())).size(), 1,
+                "[" + operation + "] unexpected number of attempts on the first endpoint");
+        Assert.assertEquals(second.findAll(WireMock.postRequestedFor(WireMock.anyUrl())).size(),
+                expectResend ? 1 : 0, "[" + operation + "] unexpected number of attempts on the second endpoint");
+    }
+
     private static ResponseDefinitionBuilder timeoutExceededResponse() {
         return WireMock.aResponse()
                 .withStatus(HttpStatus.SC_INTERNAL_SERVER_ERROR)
