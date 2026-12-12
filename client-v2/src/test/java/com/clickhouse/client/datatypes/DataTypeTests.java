@@ -404,6 +404,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                 .serverSetting("allow_experimental_qbit_type", "1");
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "rowId Int64", "vec " + type, "tail Int32"), ddl).get();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " SELECT number, " + valueSql + ", 42 FROM numbers(3)", ddl).get();
 
         Map<ClickHouseFormat, List<String>> valueClasses = new HashMap<>();

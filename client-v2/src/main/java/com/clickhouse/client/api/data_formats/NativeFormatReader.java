@@ -347,11 +347,17 @@ public class NativeFormatReader extends AbstractBinaryFormatReader {
      * @param columnName name of the result column for the error message (the element of an {@code Array} column has
      *                   no name of its own)
      * @return the stride
-     * @throws ClientException when ClickHouse does not allow the stride: it must divide the dimension, and it must be
-     *         a multiple of 8 when it is smaller than the dimension
+     * @throws ClientException when ClickHouse does not allow the dimension or the stride: the dimension must be
+     *         positive, and the stride must divide the dimension and be a multiple of 8 when it is smaller than the
+     *         dimension
      */
     private static int qbitStride(ClickHouseColumn column, String columnName) {
         final int dimension = column.getPrecision();
+        if (dimension <= 0) {
+            throw new ClientException("Failed to read QBit column '" + columnName
+                    + "' from the Native format: ClickHouse requires a positive QBit dimension. Got dimension "
+                    + dimension);
+        }
         final List<String> parameters = column.getParameters();
         final int stride = parameters.size() > 2 ? Integer.parseInt(parameters.get(2).trim()) : dimension;
         if (stride <= 0 || dimension % stride != 0 || (stride < dimension && stride % 8 != 0)) {

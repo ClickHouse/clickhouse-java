@@ -384,20 +384,21 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
     @DataProvider(name = "qbitStridesNotAllowed")
     public static Object[][] qbitStridesNotAllowed() {
         return new Object[][] {
-                {"QBit(Float32, 12, 8)", 8},
-                {"QBit(Float32, 4, 2)", 2},
-                {"QBit(Int8, 16, 4)", 4},
-                {"QBit(Float64, 24, 12)", 12},
+                {"QBit(Float32, 12, 8)", "Got stride 8"},
+                {"QBit(Float32, 4, 2)", "Got stride 2"},
+                {"QBit(Int8, 16, 4)", "Got stride 4"},
+                {"QBit(Float64, 24, 12)", "Got stride 12"},
+                {"QBit(Float32, 0, 8)", "Got dimension 0"},
         };
     }
 
     @Test(dataProvider = "qbitStridesNotAllowed")
-    public void testReadQBitNativeRejectsStrideThatServerDoesNotAllow(String columnType, int stride)
+    public void testReadQBitNativeRejectsStrideThatServerDoesNotAllow(String columnType, String messageEnd)
             throws IOException {
         // The block has enough zero bytes for every plane, so only the stride check can fail the read.
         byte[] block = qbitBlock(columnType, 1, new byte[4096]);
         ClientException ex = Assert.expectThrows(ClientException.class, () -> nativeReader(block));
-        Assert.assertTrue(ex.getMessage().endsWith("Got stride " + stride), columnType + ": " + ex.getMessage());
+        Assert.assertTrue(ex.getMessage().endsWith(messageEnd), columnType + ": " + ex.getMessage());
     }
 
     @Test

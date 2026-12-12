@@ -27,6 +27,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Connection;
@@ -560,7 +561,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     /**
      * The server cuts a Float32 value to its high 16 bits to get a BFloat16 value, so a Float32 literal parsed 1 ULP
-     * low becomes the next BFloat16 value toward zero, and the smallest subnormal values become zero.
+     * low becomes the next BFloat16 value toward zero, and the smallest subnormal values become zero. Only a literal
+     * that is not exact in Float32 can be parsed low: an exact literal must give the same value.
      */
     private static boolean columnMatchesOneBFloat16StepTowardZero(String expected, String actual) {
         List<String> expectedTokens = tokenizeTsvField(expected);
@@ -579,7 +581,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             }
             float ef = Float.parseFloat(e);
             float af = Float.parseFloat(a);
-            if (!Float.isFinite(ef) || !Float.isFinite(af)) {
+            if (!Float.isFinite(ef) || !Float.isFinite(af)
+                    || new BigDecimal(e).compareTo(new BigDecimal(ef)) == 0) {
                 return false;
             }
             int eb = Float.floatToRawIntBits(ef);
