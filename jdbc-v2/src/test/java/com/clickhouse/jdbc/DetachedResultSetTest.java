@@ -527,4 +527,35 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
             }
         }
     }
+
+    @Test(groups = {"integration"}, dataProvider = "invalidColumns", dataProviderClass = ResultSetImplTest.class)
+    public void testGettersThrowSQLExceptionForInvalidColumn(String columnLabel, int columnIndex) throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
+            assertTrue(rs.next());
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, columnLabel, columnIndex), null);
+
+            assertEquals(rs.getString("txt"), "abc");
+            assertFalse(rs.wasNull());
+            assertEquals(rs.getInt("nul"), 0);
+            assertTrue(rs.wasNull());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testGettersThrowSQLExceptionWithoutCurrentRowOrWhenClosed() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt")) {
+            ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1), null);
+
+            assertTrue(rs.next());
+            assertEquals(rs.getString("txt"), "abc");
+
+            rs.close();
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1),
+                    "ResultSet is closed.");
+        }
+    }
 }

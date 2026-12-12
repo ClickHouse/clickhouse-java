@@ -327,10 +327,10 @@ public class ArrayResultSet implements ResultSet {
     }
 
     private int getColumnIndex(String columnLabel) throws SQLException {
-        if (columnLabel.equalsIgnoreCase(INDEX_COLUMN.getColumnName())) {
+        if (INDEX_COLUMN.getColumnName().equalsIgnoreCase(columnLabel)) {
             return 1;
         }
-        if (columnLabel.equalsIgnoreCase(VALUE_COLUMN)) {
+        if (VALUE_COLUMN.equalsIgnoreCase(columnLabel)) {
             return 2;
         }
 
@@ -832,6 +832,9 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public Object getObject(int columnIndex, Map<String, Class<?>> map) throws SQLException {
+        if (map == null) {
+            throw new SQLException("map must be not null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         Class<?> type = map.get(componentDataType.getName());
         if (type == null) {
             SQLType sqlType = JdbcUtils.CLICKHOUSE_TO_SQL_TYPE_MAP.get(componentDataType);

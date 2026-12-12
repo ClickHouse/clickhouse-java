@@ -123,11 +123,34 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
     }
 
     private String columnIndexToName(int index) throws SQLException {
-        try {
-            return getSchema().columnIndexToName(index);
-        } catch (Exception e) {
-            throw ExceptionUtils.toSqlState(String.format("Method: columnIndexToName(%s) encountered an exception.", index), String.format("SQL: [%s]", parentStatement.getLastStatementSql()), e);
+        checkColumnIndex(index);
+        return getSchema().columnIndexToName(index);
+    }
+
+    /**
+     * Checks that the result set is open and has a column with the given 1-based index.
+     *
+     * @throws SQLException if the result set is closed or the index is out of range
+     */
+    private void checkColumnIndex(int columnIndex) throws SQLException {
+        checkClosed();
+        if (columnIndex < 1 || columnIndex > getSchema().getColumns().size()) {
+            throw new SQLException("Column index out of range: " + columnIndex, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
+    }
+
+    /**
+     * Returns the 1-based index of the column with the given label.
+     *
+     * @throws SQLException if the result set is closed or has no column with this label
+     */
+    private int columnLabelToIndex(String columnLabel) throws SQLException {
+        checkClosed();
+        int columnIndex = getSchema().findColumnIndex(columnLabel);
+        if (columnIndex < 1) {
+            throw new SQLException("Column \"" + columnLabel + "\" does not exist.", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        return columnIndex;
     }
 
 
@@ -249,7 +272,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public byte[] getBytes(int columnIndex) throws SQLException {
-        checkClosed();
+        checkColumnIndex(columnIndex);
         try {
             if (reader.hasValue(columnIndex)) {
                 wasNull = false;
@@ -291,7 +314,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public InputStream getBinaryStream(int columnIndex) throws SQLException {
-        checkClosed();
+        checkColumnIndex(columnIndex);
         try {
             if (reader.hasValue(columnIndex)) {
                 byte[] bytes = reader.getByteArray(columnIndex);
@@ -313,9 +336,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public String getString(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 String value = reader.getString(columnLabel);
                 return value == null ? null : trimFixedString(columnLabel, value);
@@ -355,9 +378,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public boolean getBoolean(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getBoolean(columnLabel);
             } else {
@@ -371,9 +394,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public byte getByte(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getByte(columnLabel);
             } else {
@@ -387,9 +410,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public short getShort(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getShort(columnLabel);
             } else {
@@ -403,9 +426,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public int getInt(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getInteger(columnLabel);
             } else {
@@ -419,9 +442,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public long getLong(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getLong(columnLabel);
             } else {
@@ -435,9 +458,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public float getFloat(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getFloat(columnLabel);
             } else {
@@ -451,9 +474,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public double getDouble(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getDouble(columnLabel);
             } else {
@@ -467,9 +490,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public BigDecimal getBigDecimal(String columnLabel, int scale) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getBigDecimal(columnLabel);
             } else {
@@ -483,7 +506,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public byte[] getBytes(String columnLabel) throws SQLException {
-        return getBytes(getSchema().nameToColumnIndex(columnLabel));
+        return getBytes(columnLabelToIndex(columnLabel));
     }
 
     @Override
@@ -511,13 +534,23 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public InputStream getUnicodeStream(String columnLabel) throws SQLException {
-        checkClosed();
-        return new ByteArrayInputStream(reader.getString(columnLabel).getBytes(StandardCharsets.UTF_8));
+        int columnIndex = columnLabelToIndex(columnLabel);
+        try {
+            if (reader.hasValue(columnIndex)) {
+                wasNull = false;
+                return new ByteArrayInputStream(reader.getString(columnLabel).getBytes(StandardCharsets.UTF_8));
+            } else {
+                wasNull = true;
+                return null;
+            }
+        } catch (Exception e) {
+            throw ExceptionUtils.toSqlState(String.format("Method: getUnicodeStream(\"%s\") encountered an exception.", columnLabel), String.format("SQL: [%s]", parentStatement.getLastStatementSql()), e);
+        }
     }
 
     @Override
     public InputStream getBinaryStream(String columnLabel) throws SQLException {
-        return getBinaryStream(getSchema().nameToColumnIndex(columnLabel));
+        return getBinaryStream(columnLabelToIndex(columnLabel));
     }
 
     @Override
@@ -581,9 +614,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public BigDecimal getBigDecimal(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            if (reader.hasValue(columnLabel)) {
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 return reader.getBigDecimal(columnLabel);
             } else {
@@ -1075,7 +1108,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Date getDate(String columnLabel, Calendar cal) throws SQLException {
-        checkClosed();
+        columnLabelToIndex(columnLabel);
         try {
 
             LocalDate ld = reader.getLocalDate(columnLabel);
@@ -1109,7 +1142,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Time getTime(String columnLabel, Calendar cal) throws SQLException {
-        checkClosed();
+        columnLabelToIndex(columnLabel);
 
         try {
             LocalDateTime ld = reader.getLocalDateTime(columnLabel);
@@ -1140,7 +1173,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Timestamp getTimestamp(int columnIndex, Calendar cal) throws SQLException {
-        checkClosed();
+        checkColumnIndex(columnIndex);
         try {
             ZonedDateTime zdt = reader.getZonedDateTime(columnIndex);
             if (zdt == null) {
@@ -1169,7 +1202,7 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Timestamp getTimestamp(String columnLabel, Calendar cal) throws SQLException {
-        return getTimestamp(getSchema().nameToColumnIndex(columnLabel), cal);
+        return getTimestamp(columnLabelToIndex(columnLabel), cal);
     }
 
     @Override
@@ -1179,9 +1212,15 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public URL getURL(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            return new URL(reader.getString(columnLabel));
+            if (reader.hasValue(columnIndex)) {
+                wasNull = false;
+                return new URL(reader.getString(columnLabel));
+            } else {
+                wasNull = true;
+                return null;
+            }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(String.format("Method: getURL(\"%s\") encountered an exception.", columnLabel), String.format("SQL: [%s]", parentStatement.getLastStatementSql()), e);
         }
@@ -1331,9 +1370,15 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public String getNString(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            return reader.getString(columnLabel);
+            if (reader.hasValue(columnIndex)) {
+                wasNull = false;
+                return reader.getString(columnLabel);
+            } else {
+                wasNull = true;
+                return null;
+            }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(String.format("Method: getNString(\"%s\") encountered an exception.", columnLabel), String.format("SQL: [%s]", parentStatement.getLastStatementSql()), e);
         }
@@ -1346,9 +1391,15 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Reader getNCharacterStream(String columnLabel) throws SQLException {
-        checkClosed();
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            return new StringReader(reader.getString(columnLabel));
+            if (reader.hasValue(columnIndex)) {
+                wasNull = false;
+                return new StringReader(reader.getString(columnLabel));
+            } else {
+                wasNull = true;
+                return null;
+            }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(String.format("Method: getNCharacterStream(\"%s\") encountered an exception.", columnLabel), String.format("SQL: [%s]", parentStatement.getLastStatementSql()), e);
         }
@@ -1543,13 +1594,10 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
 
     @SuppressWarnings("unchecked")
     public <T> T getObjectImpl(String columnLabel, Class<?> type, Map<String, Class<?>> typeMap) throws SQLException {
+        int columnIndex = columnLabelToIndex(columnLabel);
         try {
-            ClickHouseColumn column = getSchema().getColumnByName(columnLabel);
-            if (column == null) {
-                throw new SQLException("Column \"" + columnLabel + "\" does not exist.");
-            }
-
-            if (reader.hasValue(columnLabel)) {
+            ClickHouseColumn column = getSchema().getColumnByIndex(columnIndex);
+            if (reader.hasValue(columnIndex)) {
                 wasNull = false;
                 Object value = reader.readValue(columnLabel);
 

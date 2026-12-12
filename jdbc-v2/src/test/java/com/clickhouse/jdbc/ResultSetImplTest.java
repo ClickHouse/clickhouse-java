@@ -8,10 +8,13 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringReader;
 import java.math.BigDecimal;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
@@ -31,10 +34,15 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.Callable;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
@@ -748,5 +756,122 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "invalidColumns")
+    public void testGettersThrowSQLExceptionForInvalidColumn(String columnLabel, int columnIndex) throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            Assert.assertTrue(rs.next());
+            assertGettersThrowSQLException(columnGetters(rs, columnLabel, columnIndex), null);
+
+            Assert.assertEquals(rs.getString("txt"), "abc");
+            Assert.assertFalse(rs.wasNull());
+            Assert.assertEquals(rs.getInt("nul"), 0);
+            Assert.assertTrue(rs.wasNull());
+        }
+    }
+
+    @DataProvider
+    public static Object[][] invalidColumns() {
+        return new Object[][]{{"no_such_column", 3}, {null, 0}, {"", -1}};
+    }
+
+    @Test(groups = {"integration"})
+    public void testGettersThrowSQLExceptionForClosedResultSet() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt");
+            Assert.assertTrue(rs.next());
+            rs.close();
+            assertGettersThrowSQLException(columnGetters(rs, "txt", 1), "ResultSet is closed.");
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testTextAndUrlGettersForNullValue() throws Exception {
+        final String url = "https://clickhouse.com";
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT '" + url + "' AS v, CAST(NULL AS Nullable(String)) AS nul")) {
+            Assert.assertTrue(rs.next());
+            for (Callable<?> getter : Arrays.<Callable<?>>asList(
+                    () -> rs.getNString("nul"), () -> rs.getNString(2),
+                    () -> rs.getNCharacterStream("nul"), () -> rs.getNCharacterStream(2),
+                    () -> rs.getUnicodeStream("nul"), () -> rs.getUnicodeStream(2),
+                    () -> rs.getURL("nul"), () -> rs.getURL(2))) {
+                Assert.assertEquals(rs.getString("v"), url);
+                Assert.assertFalse(rs.wasNull());
+                Assert.assertNull(getter.call());
+                Assert.assertTrue(rs.wasNull());
+            }
+
+            Assert.assertEquals(rs.getNString("v"), url);
+            Assert.assertFalse(rs.wasNull());
+            Assert.assertEquals(new BufferedReader(rs.getNCharacterStream("v")).readLine(), url);
+            Assert.assertEquals(new String(rs.getUnicodeStream("v").readAllBytes(), StandardCharsets.UTF_8), url);
+            Assert.assertEquals(rs.getURL("v"), new URL(url));
+            Assert.assertFalse(rs.wasNull());
+        }
+    }
+
+    /**
+     * Returns the getters that read a column, each called once with {@code label} and once with {@code index}.
+     */
+    static Map<String, Callable<?>> columnGetters(ResultSet rs, String label, int index) {
+        Calendar cal = Calendar.getInstance();
+        Map<String, Callable<?>> getters = new LinkedHashMap<>();
+        putGetter(getters, "getString", () -> rs.getString(label), () -> rs.getString(index));
+        putGetter(getters, "getNString", () -> rs.getNString(label), () -> rs.getNString(index));
+        putGetter(getters, "getBoolean", () -> rs.getBoolean(label), () -> rs.getBoolean(index));
+        putGetter(getters, "getByte", () -> rs.getByte(label), () -> rs.getByte(index));
+        putGetter(getters, "getShort", () -> rs.getShort(label), () -> rs.getShort(index));
+        putGetter(getters, "getInt", () -> rs.getInt(label), () -> rs.getInt(index));
+        putGetter(getters, "getLong", () -> rs.getLong(label), () -> rs.getLong(index));
+        putGetter(getters, "getFloat", () -> rs.getFloat(label), () -> rs.getFloat(index));
+        putGetter(getters, "getDouble", () -> rs.getDouble(label), () -> rs.getDouble(index));
+        putGetter(getters, "getBigDecimal", () -> rs.getBigDecimal(label), () -> rs.getBigDecimal(index));
+        putGetter(getters, "getBigDecimal(scale)", () -> rs.getBigDecimal(label, 2), () -> rs.getBigDecimal(index, 2));
+        putGetter(getters, "getBytes", () -> rs.getBytes(label), () -> rs.getBytes(index));
+        putGetter(getters, "getDate", () -> rs.getDate(label), () -> rs.getDate(index));
+        putGetter(getters, "getDate(cal)", () -> rs.getDate(label, cal), () -> rs.getDate(index, cal));
+        putGetter(getters, "getTime", () -> rs.getTime(label), () -> rs.getTime(index));
+        putGetter(getters, "getTime(cal)", () -> rs.getTime(label, cal), () -> rs.getTime(index, cal));
+        putGetter(getters, "getTimestamp", () -> rs.getTimestamp(label), () -> rs.getTimestamp(index));
+        putGetter(getters, "getTimestamp(cal)", () -> rs.getTimestamp(label, cal), () -> rs.getTimestamp(index, cal));
+        putGetter(getters, "getUnicodeStream", () -> rs.getUnicodeStream(label), () -> rs.getUnicodeStream(index));
+        putGetter(getters, "getBinaryStream", () -> rs.getBinaryStream(label), () -> rs.getBinaryStream(index));
+        putGetter(getters, "getNCharacterStream", () -> rs.getNCharacterStream(label), () -> rs.getNCharacterStream(index));
+        putGetter(getters, "getURL", () -> rs.getURL(label), () -> rs.getURL(index));
+        putGetter(getters, "getObject", () -> rs.getObject(label), () -> rs.getObject(index));
+        putGetter(getters, "getObject(class)", () -> rs.getObject(label, String.class), () -> rs.getObject(index, String.class));
+        putGetter(getters, "getObject(map)", () -> rs.getObject(label, Collections.emptyMap()),
+                () -> rs.getObject(index, Collections.emptyMap()));
+        putGetter(getters, "getArray", () -> rs.getArray(label), () -> rs.getArray(index));
+        return getters;
+    }
+
+    private static void putGetter(Map<String, Callable<?>> getters, String name, Callable<?> byLabel, Callable<?> byIndex) {
+        getters.put(name + "(label)", byLabel);
+        getters.put(name + "(index)", byIndex);
+    }
+
+    /**
+     * Calls each getter and fails with the list of getters that did not throw an {@link SQLException}, or threw one
+     * with a message other than {@code expectedMessage} (when it is not {@code null}).
+     */
+    static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage) {
+        List<String> failures = new ArrayList<>();
+        getters.forEach((name, getter) -> {
+            try {
+                getter.call();
+                failures.add(name + " did not throw");
+            } catch (SQLException e) {
+                if (expectedMessage != null && !expectedMessage.equals(e.getMessage())) {
+                    failures.add(name + " threw SQLException: " + e.getMessage());
+                }
+            } catch (Exception e) {
+                failures.add(name + " threw " + e);
+            }
+        });
+        Assert.assertTrue(failures.isEmpty(), String.join("\n", failures));
     }
 }

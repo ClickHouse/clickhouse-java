@@ -128,7 +128,6 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void close() throws SQLException {
         closed = true;
-        metaData = null;
         record = null;
         iterator = null;
     }
@@ -1174,6 +1173,10 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     }
 
     private Object getObjectImpl(String columnLabel, Class<?> type, Object nullValue) throws SQLException {
+        findColumn(columnLabel);
+        if (record == null) {
+            throw new SQLException("No current row", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         Object value = record.get(columnLabel);
         wasNull = value == null;
         if (wasNull) {

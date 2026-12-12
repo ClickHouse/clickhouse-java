@@ -25,6 +25,7 @@ import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.GregorianCalendar;
+import java.util.Map;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
@@ -628,5 +629,16 @@ public class ArrayResultSetTest {
         assertEquals(rs.getInt(valueColumn), 2);
         assertEquals(rs.getObject(valueColumn, String.class), "2");
         assertEquals(rs.getString(valueColumn), rs.getObject(valueColumn, String.class));
+    }
+
+    @Test
+    public void testNullArgumentsThrowSQLException() throws SQLException {
+        ArrayResultSet rs = new ArrayResultSet(new Integer[]{1}, ClickHouseColumn.parse("v Array(Int32)").get(0));
+        assertTrue(rs.next());
+        expectThrows(SQLException.class, () -> rs.findColumn(null));
+        expectThrows(SQLException.class, () -> rs.getString(null));
+        expectThrows(SQLException.class, () -> rs.getObject(2, (Map<String, Class<?>>) null));
+        expectThrows(SQLException.class, () -> rs.getObject("VALUE", (Map<String, Class<?>>) null));
+        assertEquals(rs.getObject("value"), 1);
     }
 }
