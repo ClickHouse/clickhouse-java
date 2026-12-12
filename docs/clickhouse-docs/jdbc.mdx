@@ -75,6 +75,7 @@ as is to the driver. Driver has some own properties that aren't part of the clie
 `Driver#getPropertyInfo` returns all client and driver properties with their default values and descriptions.
 For a property with a fixed set of values, for example `ssl_mode`, `compression.method` and `jdbc_sql_parser`, `DriverPropertyInfo#choices` holds these values.
 The choices of `ssl_mode` also include `none`, the driver alias for `TRUST`. For the other properties, `choices` is `null`.
+All `Driver#getPropertyInfo` results share the same `choices` arrays, so do not change them.
 
 **Driver properties**:
 | Property                         | Default | Description                                                    |

@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
+import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
@@ -269,7 +270,7 @@ public class JdbcConfigurationTest {
         }
         for (DriverPropertyInfo info : infos) {
             if (info.choices != null) {
-                Assert.assertSame(info.choices, otherChoices.get(info.name), "Choices of " + info.name + " are made once");
+                assertSame(info.choices, otherChoices.get(info.name), "Choices of " + info.name + " are made once");
             }
         }
     }
