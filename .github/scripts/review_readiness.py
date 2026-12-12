@@ -8,6 +8,8 @@ The check compares ``--base`` and ``--head``:
    and a large format sweep around a tiny edit fail.
 3. New production Java (``src/main``) does not use a ``@Deprecated`` class, and
    PMD's performance rules do not fire on added lines.
+4. The pull request closes an issue. An issue in a milestone sets the
+   ``planned work`` label and does not fail the check.
 
 Exit 0 when every check passes. Exit 1 when a check fails.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -43,6 +46,14 @@ NOISE_PRESENTED_LINES = 60
 NOISE_TOKEN_FACTOR = 8
 
 CODE_SUFFIXES = (".java", ".xml", ".xsl", ".xsd")
+# GitHub closing keywords, then #123, owner/repo#123, or a GitHub issue/pull URL.
+_CLOSING_REF = re.compile(
+    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
+    r"(?:https://github\.com/(?P<url_owner>[A-Za-z0-9_.-]+)/(?P<url_repo>[A-Za-z0-9_.-]+)"
+    r"/(?:issues|pull)/(?P<url_num>\d+)"
+    r"|(?P<qual_owner>[A-Za-z0-9_.-]+)/(?P<qual_repo>[A-Za-z0-9_.-]+)#(?P<qual_num>\d+)"
+    r"|#(?P<num>\d+))"
+)
 MAX_TEXT_BYTES = 2_000_000
 
 RULESET = Path(__file__).resolve().parent.parent / "lint" / "review-readiness-pmd.xml"
@@ -117,6 +128,21 @@ class Scope:
     symbols: FileSymbols
     explicit: dict[str, str]
     stars: frozenset[str]
+
+
+@dataclass(frozen=True)
+class IssueCheck:
+    findings: list[Finding]
+    planned_work: bool
+    notes: list[str]
+
+
+@dataclass(frozen=True)
+class LinkedIssue:
+    number: int
+    is_pr: bool
+    milestone_title: str | None
+    milestone_open: bool
 
 
 @dataclass(frozen=True)
@@ -1359,7 +1385,114 @@ def evaluate(repo: str, base: str, head: str, *, skip_pmd: bool = False) -> list
     return findings
 
 
-def format_report(findings: list[Finding], *, main_java: bool) -> str:
+def closing_issue_numbers(body: str, repo: str) -> list[int]:
+    """Issue numbers this repository would close from a pull request body."""
+    text = re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL)
+    owner, name = repo.split("/", 1) if "/" in repo else ("", repo)
+    numbers: list[int] = []
+    seen: set[int] = set()
+    for match in _CLOSING_REF.finditer(text):
+        link_owner = match.group("url_owner") or match.group("qual_owner")
+        link_repo = match.group("url_repo") or match.group("qual_repo")
+        if link_owner and (link_owner != owner or link_repo != name):
+            continue
+        number = int(match.group("num") or match.group("url_num") or match.group("qual_num"))
+        if number in seen:
+            continue
+        seen.add(number)
+        numbers.append(number)
+    return numbers
+
+
+def milestone_findings(numbers: list[int], issues: dict[int, LinkedIssue | None]) -> IssueCheck:
+    """Fail only when the pull request does not close an issue.
+
+    An issue that has a milestone sets ``planned work`` and does not fail the check.
+    """
+    if not numbers:
+        return IssueCheck(
+            findings=[
+                Finding(
+                    "Issue",
+                    "",
+                    "The pull request does not close an issue. Add `Closes #N`.",
+                )
+            ],
+            planned_work=False,
+            notes=[],
+        )
+    notes: list[str] = []
+    planned = False
+    for number in numbers:
+        issue = issues.get(number)
+        ref = f"#{number}"
+        if issue is None:
+            notes.append(f"{ref} could not be read.")
+            continue
+        if issue.is_pr:
+            notes.append(f"{ref} is a pull request, so it does not set `planned work`.")
+            continue
+        if not issue.milestone_title:
+            notes.append(f"{ref} has no milestone.")
+            continue
+        planned = True
+        state = "open" if issue.milestone_open else "closed"
+        notes.append(f"{ref} is in the {state} milestone {issue.milestone_title}. `planned work` is set.")
+    return IssueCheck(findings=[], planned_work=planned, notes=notes)
+
+
+def _fetch_pr_body(repo_slug: str, pr_number: int) -> str:
+    proc = subprocess.run(
+        ["gh", "api", f"repos/{repo_slug}/pulls/{pr_number}", "--jq", ".body // \"\""],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(detail or f"Could not read pull request #{pr_number}.")
+    return proc.stdout
+
+
+def _fetch_linked_issue(repo_slug: str, number: int) -> LinkedIssue | None:
+    proc = subprocess.run(
+        ["gh", "api", f"repos/{repo_slug}/issues/{number}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    data = json.loads(proc.stdout)
+    milestone = data.get("milestone") or {}
+    return LinkedIssue(
+        number=number,
+        is_pr="pull_request" in data,
+        milestone_title=milestone.get("title"),
+        milestone_open=milestone.get("state") == "open",
+    )
+
+
+def issue_milestone_findings(repo_slug: str, pr_number: int) -> IssueCheck:
+    try:
+        body = _fetch_pr_body(repo_slug, pr_number)
+    except (RuntimeError, OSError) as exc:
+        return IssueCheck(
+            findings=[Finding("Issue", "", f"The pull request body could not be read. {exc}")],
+            planned_work=False,
+            notes=[],
+        )
+    numbers = closing_issue_numbers(body, repo_slug)
+    issues = {number: _fetch_linked_issue(repo_slug, number) for number in numbers}
+    return milestone_findings(numbers, issues)
+
+
+def format_report(
+    findings: list[Finding],
+    *,
+    main_java: bool,
+    issue_notes: list[str] | None = None,
+) -> str:
     lines = ["## Review readiness", ""]
     if findings:
         lines.append(f"Result: **not ready** ({len(findings)} finding{'s' if len(findings) != 1 else ''}).")
@@ -1369,7 +1502,13 @@ def format_report(findings: list[Finding], *, main_java: bool) -> str:
     if not main_java:
         lines.append("No production Java (`src/main`) changed, so the deprecated-class and PMD checks did not run.")
         lines.append("")
-    order = ["Line endings", "Reformat", "Deprecated class", "Optimization"]
+    if issue_notes:
+        lines.append("### Issue")
+        lines.append("")
+        for note in issue_notes:
+            lines.append(f"- {note}")
+        lines.append("")
+    order = ["Issue", "Line endings", "Reformat", "Deprecated class", "Optimization"]
     grouped: dict[str, list[Finding]] = {name: [] for name in order}
     for finding in findings:
         grouped.setdefault(finding.check, []).append(finding)
@@ -1380,6 +1519,9 @@ def format_report(findings: list[Finding], *, main_java: bool) -> str:
         lines.append(f"### {name}")
         lines.append("")
         for item in items[:100]:
+            if not item.path:
+                lines.append(f"- {item.message}")
+                continue
             where = f"`{item.path}`"
             if item.line:
                 where += f":{item.line}"
@@ -1400,7 +1542,9 @@ def format_report(findings: list[Finding], *, main_java: bool) -> str:
         )
         lines.append("")
     if not findings:
-        lines.append("Line endings are unchanged, the diff is not a reformat, and new production Java passed the lint rules.")
+        lines.append(
+            "Line endings are unchanged, the diff is not a reformat, and new production Java passed the lint rules."
+        )
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -1414,28 +1558,53 @@ def emit_annotations(findings: list[Finding]) -> None:
         print(f"::error {location}::{finding.check}: {message}")
 
 
-def write_summary(report: str) -> None:
+def write_summary(report: str, report_file: str | None = None) -> None:
     print(report, end="" if report.endswith("\n") else "\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(report)
+    if report_file:
+        Path(report_file).write_text(report, encoding="utf-8")
 
 
-def check(repo: str, base: str, head: str, *, skip_pmd: bool = False) -> int:
+def check(
+    repo: str,
+    base: str,
+    head: str,
+    *,
+    skip_pmd: bool = False,
+    pr_number: int | None = None,
+    repo_slug: str | None = None,
+    report_file: str | None = None,
+    planned_work_file: str | None = None,
+) -> int:
     changes = parse_raw_diff(repo, base, head)
     main_java = any(
         change.status[:1] != "D" and _regular_file(change.new_mode) and is_main_java(change.new_path)
         for change in changes
     )
     findings = evaluate(repo, base, head, skip_pmd=skip_pmd)
-    write_summary(format_report(findings, main_java=main_java))
+    issue_notes: list[str] = []
+    planned_work = False
+    if pr_number is not None and repo_slug:
+        issue_check = issue_milestone_findings(repo_slug, pr_number)
+        findings.extend(issue_check.findings)
+        issue_notes = issue_check.notes
+        planned_work = issue_check.planned_work
+    if planned_work_file:
+        Path(planned_work_file).write_text("true\n" if planned_work else "false\n", encoding="utf-8")
+    write_summary(
+        format_report(findings, main_java=main_java, issue_notes=issue_notes),
+        report_file,
+    )
     emit_annotations(findings)
     return 1 if findings else 0
 
 
 def self_test() -> None:
     _test_make_executable()
+    _test_issue_links()
     _test_symbols()
     _test_class_parser()
     _test_deprecated_resolution()
@@ -1443,6 +1612,37 @@ def self_test() -> None:
     if pmd_binary() or os.environ.get("REVIEW_READINESS_INSTALL_PMD") == "1":
         _test_pmd_smoke()
     print("review_readiness self-test passed")
+
+
+def _test_issue_links() -> None:
+    repo = "ClickHouse/clickhouse-java"
+    body = """
+    ## Summary
+    Closes <!-- Link to an issue to close on merge. -->
+    Fixes #3504
+    Also closes ClickHouse/clickhouse-java#3417 and fixes #3504.
+    See https://github.com/ClickHouse/clickhouse-java/issues/3468.
+    Closes https://github.com/ClickHouse/clickhouse-java/issues/3468
+    Closes other/repo#9
+    <!-- Closes #1 -->
+    """
+    assert closing_issue_numbers(body, repo) == [3504, 3417, 3468]
+    assert closing_issue_numbers("No link here.", repo) == []
+
+    open_issue = LinkedIssue(3504, False, "0.12.0", True)
+    planned = milestone_findings([3504], {3504: open_issue})
+    assert planned.findings == [] and planned.planned_work
+    missing = milestone_findings([], {})
+    assert len(missing.findings) == 1 and "does not close an issue" in missing.findings[0].message
+    assert not missing.planned_work
+    bare = milestone_findings([10], {10: LinkedIssue(10, False, None, False)})
+    assert bare.findings == [] and not bare.planned_work and "no milestone" in bare.notes[0]
+    closed = milestone_findings([11], {11: LinkedIssue(11, False, "0.9.0", False)})
+    assert closed.findings == [] and closed.planned_work and "closed milestone" in closed.notes[0]
+    as_pr = milestone_findings([12], {12: LinkedIssue(12, True, "0.12.0", True)})
+    assert as_pr.findings == [] and not as_pr.planned_work
+    unread = milestone_findings([13], {13: None})
+    assert unread.findings == [] and "could not be read" in unread.notes[0]
 
 
 def _test_make_executable() -> None:
@@ -1956,6 +2156,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--base", help="Base commit of the pull request.")
     parser.add_argument("--head", help="Head commit of the pull request.")
     parser.add_argument("--repo", default=".", help="Git working tree. Defaults to the current directory.")
+    parser.add_argument("--pr", type=int, help="Pull request number. Enables the milestone check.")
+    parser.add_argument(
+        "--github-repo",
+        default=os.environ.get("GITHUB_REPOSITORY", ""),
+        help="owner/name used to read the pull request and its issues.",
+    )
+    parser.add_argument("--report-file", help="Write the markdown report to this path.")
+    parser.add_argument(
+        "--planned-work-file",
+        help="Write true or false: whether to set the planned work label.",
+    )
     parser.add_argument(
         "--skip-pmd",
         action="store_true",
@@ -1970,7 +2181,16 @@ def main(argv: list[str]) -> int:
     if not args.base or not args.head:
         parser.error("--base and --head are required")
     repo = str(Path(args.repo).resolve())
-    return check(repo, args.base, args.head, skip_pmd=args.skip_pmd)
+    return check(
+        repo,
+        args.base,
+        args.head,
+        skip_pmd=args.skip_pmd,
+        pr_number=args.pr,
+        repo_slug=args.github_repo or None,
+        report_file=args.report_file,
+        planned_work_file=args.planned_work_file,
+    )
 
 
 if __name__ == "__main__":

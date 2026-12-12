@@ -1,6 +1,8 @@
 name: Review readiness
 
 # Labels a pull request "ready for review" or "not ready for review".
+# A closed issue that has a milestone also sets "planned work". That label
+# does not decide whether the check passes. A missing Closes #N reference does.
 #
 # The diff check rejects a line-ending change, a formatting-only Java or XML
 # diff, and a large format sweep around a small edit. New production Java
@@ -16,6 +18,7 @@ name: Review readiness
 # Run the workflow by hand to check a pull request that is already open. The
 # checker and rules come from the branch you select in the dispatch form. The
 # pull request is fetched only so its commits can be diffed.
+# The result is one pull request comment. A later run updates that comment.
 
 on:
   pull_request:
@@ -37,6 +40,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: read
   pull-requests: read
 
 jobs:
@@ -44,6 +48,9 @@ jobs:
     name: Diff and lint
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      report: ${{ steps.check.outputs.report }}
+      planned_work: ${{ steps.check.outputs.planned_work }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -124,11 +131,39 @@ jobs:
         run: python3 .github/scripts/review_readiness.py --self-test
 
       - name: Check the pull request diff
-        run: python3 .github/scripts/review_readiness.py --base "$BASE_SHA" --head "$HEAD_SHA"
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+        run: |
+          set +e
+          python3 .github/scripts/review_readiness.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" \
+            --report-file review-readiness.md \
+            --planned-work-file review-readiness-planned
+          code=$?
+          set -e
+          if [ -f review-readiness-planned ]; then
+            echo "planned_work=$(tr -d '[:space:]' < review-readiness-planned)" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f review-readiness.md ]; then
+            delimiter="$(uuidgen)"
+            {
+              echo "report<<${delimiter}"
+              cat review-readiness.md
+              echo "${delimiter}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          exit "$code"
 
       - name: Note fork label limit
-        if: always() && github.event.pull_request.head.repo.full_name != github.repository
-        run: echo "Labels are not updated for a pull request opened from a fork." >> "$GITHUB_STEP_SUMMARY"
+        if: >-
+          always() &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "The comment and labels are not updated for a pull request opened from a fork." >> "$GITHUB_STEP_SUMMARY"
 
   label:
     name: Set review label
@@ -144,6 +179,37 @@ jobs:
     permissions:
       pull-requests: write
     steps:
+      - name: Update the review comment
+        if: needs.analyze.outputs.report != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          REPORT: ${{ needs.analyze.outputs.report }}
+        run: |
+          set -eu
+          case "$NUM" in
+            ''|*[!0-9]*)
+              echo "::error::Pull request number must be digits."
+              exit 1
+              ;;
+          esac
+          {
+            echo '<!-- review-readiness -->'
+            printf '%s\n' "$REPORT"
+          } > /tmp/review-readiness-comment.md
+          ids=$(gh api --paginate "repos/${REPO}/issues/${NUM}/comments?per_page=100" \
+            --jq '.[] | select(.body != null and (.body | contains("<!-- review-readiness -->"))) | .id')
+          comment_id=$(printf '%s\n' "$ids" | head -n 1)
+          jq -n --rawfile body /tmp/review-readiness-comment.md '{body: $body}' > /tmp/review-readiness-payload.json
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH --input /tmp/review-readiness-payload.json \
+              "repos/${REPO}/issues/comments/${comment_id}"
+          else
+            gh api --method POST --input /tmp/review-readiness-payload.json \
+              "repos/${REPO}/issues/${NUM}/comments"
+          fi
+
       - name: Set the ready or not-ready label
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,3 +234,10 @@ jobs:
           remove_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$remove")
           gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${remove_enc}" || true
           gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=${add}"
+          planned="${{ needs.analyze.outputs.planned_work }}"
+          planned_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "planned work")
+          if [ "$planned" = "true" ]; then
+            gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=planned work"
+          elif [ "$planned" = "false" ]; then
+            gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${planned_enc}" || true
+          fi
