@@ -134,7 +134,7 @@ The [com.clickhouse.client.api.Client](/client-v2/src/main/java/com/clickhouse/c
 - Read, write, and command operations
 - Getting a table schema (`getTableSchema`) and creating binary format readers (`newBinaryFormatReader`)
 - Registering POJOs (`register`) for read and insert operations
-- Manipulating active sessions and cancelling in-flight requests (`cancelTransportRequest`)
+- Manipulating active sessions, cancelling in-flight requests (`cancelTransportRequest`), and stopping queries on the server (`killQuery`)
 - Updating user credentials, roles, client name, and timeouts at runtime
 
 Each `Client` instance is thread-safe and manages the state required to execute requests:
@@ -943,6 +943,10 @@ public void streamEvents(Client client) throws Exception {
 ```
 
 > **Reader schema source.** The one-argument `client.newBinaryFormatReader(response)` only works when the format carries its own schema (e.g. `RowBinaryWithNamesAndTypes`, `Native`). For a plain `RowBinary` stream, which has no embedded column names/types, use the two-argument overload `client.newBinaryFormatReader(response, schema)` and pass a `TableSchema`, or the reader cannot decode the rows.
+
+### Closing a response before the end
+
+If the application closes a `QueryResponse` before it reads all rows, the client reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `close()` of the reader, of the `InputStream` of the response, and of `Records`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, set a limit on the server (`max_result_rows` with `result_overflow_mode = 'break'`, or `QuerySettings#setMaxExecutionTime`), or call `Client#killQuery` from another thread while `close()` of the response or reader runs (not with `wait_end_of_query`, which `queryRecords` uses). See [Closing a Response Before the End](https://clickhouse.com/docs/integrations/language-clients/java/client#closing-a-response-before-the-end) in the official documentation.
 
 ### Direct InputStream access
 

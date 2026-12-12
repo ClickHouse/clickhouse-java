@@ -842,6 +842,41 @@ try (Connection conn = dataSource.getConnection(...);
 }
 ```
 
+### Closing a `ResultSet` Before the End {#closing-a-resultset-before-the-end}
+
+If the application closes a `ResultSet` before it reads all rows, the driver reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `Statement#close()`. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
+
+To make this time short:
+- Add `LIMIT` to the query when the application needs only some rows.
+- Use `Statement#setMaxRows` with the connection property `jdbc_use_max_result_rows=true`: the driver sends [`max_result_rows`](/reference/settings/session-settings/max-result#max_result_rows) with `result_overflow_mode = 'break'`. Without this property, `setMaxRows` limits only the rows of the `ResultSet`, and `close()` reads the full result.
+- Use `Statement#setQueryTimeout(seconds)`: the driver sends [`max_execution_time`](/reference/settings/session-settings/max-execution#max_execution_time) (not with `async=true`).
+- To stop a query that runs, call `Statement#cancel()` while the `ResultSet` closes. The driver sends [`KILL QUERY`](/reference/statements/kill#kill-query) with the query ID, and the server stops the query:
+
+```java
+try (Statement stmt = conn.createStatement();
+     ResultSet rs = stmt.executeQuery("SELECT * FROM events")) {
+    while (rs.next()) {
+        // process row data
+        if (noMoreRowsNeeded()) {
+            CompletableFuture<Void> cancel = CompletableFuture.runAsync(() -> {
+                try {
+                    stmt.cancel();
+                } catch (SQLException e) {
+                    throw new CompletionException(e);
+                }
+            });
+            rs.close(); // reads the rest of the response until the server stops the query
+            cancel.join();
+            break;
+        }
+    }
+}
+```
+
+Call `cancel()` at the same time as `ResultSet#close()`, not before it, and keep the `Statement` open until `cancel()` returns: after `Statement#close()` starts, `cancel()` does nothing. With `clickhouse_setting_wait_end_of_query=1`, the server makes the full result before it sends the first row, and `cancel()` does not make `close()` shorter. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `cancel()` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails with an `SQLException`.
+
+`cancel()` uses a second connection of the pool. `KILL QUERY` stops a query only on the server that gets it: when a load balancer sends the connections to more than one server, set the connection property `jdbc_cluster_name`, and `cancel()` sends `KILL QUERY ON CLUSTER`.
+
 ### Queries with `WITH TOTALS` {#with-totals}
 
 A `ResultSet` does not have the totals row of a `GROUP BY ... WITH TOTALS` query. A `ResultSet` reads only a binary format (`RowBinaryWithNamesAndTypes` by default) or `JSONEachRow` (`format=JSONEachRow` with `jdbc_json_parser_factory`), and the server does not write the totals row in these formats. The `ResultSet` has only the group rows, the driver does not raise an error, and `getMoreResults()` returns `false`.

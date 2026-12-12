@@ -46,6 +46,7 @@ import com.clickhouse.client.api.serde.DataSerializationException;
 import com.clickhouse.client.api.serde.POJOFieldDeserializer;
 import com.clickhouse.client.api.serde.POJOFieldSerializer;
 import com.clickhouse.client.api.serde.POJOSerDe;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.client.api.transport.ClientNodeSelector;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
@@ -2854,6 +2855,58 @@ public class Client implements AutoCloseable {
         TransportRequest req = ongoingRequests.get(queryId);
         if (req != null) {
             req.cancel();
+        }
+    }
+
+    /**
+     * Kills a query on the server: sends {@code KILL QUERY WHERE query_id = '<queryId>'}.
+     * See {@link #killQuery(String, String)}.
+     *
+     * @param queryId - ID of the query to kill, for example {@link QueryResponse#getQueryId()}
+     */
+    public void killQuery(String queryId) {
+        killQuery(queryId, null);
+    }
+
+    /**
+     * Kills a query on the server: sends {@code KILL QUERY WHERE query_id = '<queryId>'}.
+     * The cluster name is needed to form {@code KILL QUERY ON CLUSTER <clusterName>}, which goes to all servers of
+     * the cluster: use it when the requests of the client can go to different servers, for example through a load
+     * balancer or on ClickHouse Cloud. Use this method to stop a long query, for example from another thread while
+     * {@link QueryResponse#close()} reads the rest of a result that the application does not need.
+     *
+     * @param queryId - ID of the query to kill, for example {@link QueryResponse#getQueryId()}
+     * @param clusterName - name of the cluster, or {@code null} for a {@code KILL QUERY} without {@code ON CLUSTER}
+     * @throws ServerException if the server rejects the {@code KILL QUERY}, for example for an unknown cluster
+     * @throws ClickHouseException if the client cannot send the {@code KILL QUERY}
+     */
+    public void killQuery(String queryId, String clusterName) {
+        Objects.requireNonNull(queryId, "queryId should be not null");
+        String sql = "KILL QUERY"
+                + (clusterName == null ? "" : " ON CLUSTER " + SQLUtils.enquoteIdentifier(clusterName))
+                + " WHERE query_id = " + SQLUtils.enquoteLiteral(queryId);
+        // Not on the operation executor: the caller can be a task of that executor, and the KILL QUERY would wait
+        // for it. Not with the query ID generator: it can give the ID of the query to stop. A distributed (ON CLUSTER)
+        // KILL QUERY sends a status row for each server: with wait_end_of_query, the error of a server comes in the
+        // HTTP status, and it is not lost when the response closes unread.
+        QuerySettings settings = new QuerySettings()
+                .clearSession()
+                .setQueryId(UUID.randomUUID().toString())
+                .waitEndOfQuery(true)
+                .setOption(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), false);
+        try (QueryResponse response = query(sql, settings).get()) {
+            // nothing to read: the server stops the query
+        } catch (ServerException e) {
+            if (e.getCode() == ServerException.NOTHING_TO_KILL) {
+                // The query is not running (it ended or did not start): there is nothing to stop.
+                LOG.debug("Query was not killed because it is not running");
+                return;
+            }
+            throw e;
+        } catch (ClickHouseException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ClientException("Failed to kill query", e);
         }
     }
 
