@@ -248,6 +248,28 @@ public class ClientBuilderTest {
     }
 
     @Test
+    public void testClientKeyWithoutCertificateRejected() {
+        ClientMisconfigurationException e = Assert.expectThrows(ClientMisconfigurationException.class, () -> new Client.Builder()
+                .addEndpoint("https://localhost:8443")
+                .setUsername("default")
+                .setPassword("")
+                .setClientKey("client.key")
+                .build());
+        Assert.assertTrue(e.getMessage().contains("requires a client certificate"), e.getMessage());
+    }
+
+    @Test
+    public void testClientCertificateWithoutKeyRejected() {
+        ClientMisconfigurationException e = Assert.expectThrows(ClientMisconfigurationException.class, () -> new Client.Builder()
+                .addEndpoint("https://localhost:8443")
+                .setUsername("default")
+                .setPassword("")
+                .setClientCertificate("client.crt")
+                .build());
+        Assert.assertTrue(e.getMessage().contains("requires a client key"), e.getMessage());
+    }
+
+    @Test
     public void testSetSSLContextStoredInConfiguration() throws Exception {
         SSLContext customContext = SSLContext.getInstance("TLS");
         customContext.init(null, null, null);
