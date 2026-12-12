@@ -12,8 +12,9 @@ public enum ClientFaultCause {
      * The client sent the request and got no response, for example because the server or a proxy closed an idle
      * connection of the pool. In the default retry causes. The server can have run the request already, so a retry can
      * run a write (for example an {@code INSERT} or an {@code ALTER TABLE ... UPDATE}) two times. Other causes can also
-     * come after the server got the request (see {@link #ConnectTimeout} and {@link #ServerRetryable}), so for an
-     * operation that must not run two times, turn off all its retries in its settings:
+     * come after the server got the request (see {@link #ConnectTimeout}, {@link #SocketTimeout},
+     * {@link #ServerRetryable} and {@link #ServerTimeoutExceeded}), so for an operation that must not run two times,
+     * turn off all its retries in its settings:
      * <pre>{@code
      * settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
      *         Collections.singletonList(ClientFaultCause.None));
@@ -22,9 +23,9 @@ public enum ClientFaultCause {
     NoHttpResponse,
 
     /**
-     * The client could not connect to the server in time. The client also reports a {@code 502} or a {@code 503}
-     * response with no ClickHouse error as this cause: a proxy can send such a response after the server got the
-     * request.
+     * The client could not connect to the server (a timeout or a refused connection). The client also reports a
+     * {@code 502} or a {@code 503} response with no ClickHouse error as this cause: a proxy can send such a response
+     * after the server got the request.
      */
     ConnectTimeout,
     ConnectionRequestTimeout,
@@ -43,7 +44,8 @@ public enum ClientFaultCause {
 
     /**
      * Server error {@code 159} ({@code TIMEOUT_EXCEEDED}). Not covered by {@link #ServerRetryable} and not retried
-     * by default.
+     * by default. The statement can have run partly or still run (for example a distributed DDL query), so a retry
+     * can run a write two times (see {@link #NoHttpResponse}).
      */
     ServerTimeoutExceeded,
 }

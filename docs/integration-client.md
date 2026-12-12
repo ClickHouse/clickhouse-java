@@ -699,7 +699,7 @@ The `Client` has built-in support for retrying requests that fail due to *transi
 
 **Stale Connection:** when connection in the pool is not used for a long time server can close it and next request that uses such a connection will fail. Usually it is `NoHttpResponse` error. Use `ClientFaultCause.NoHttpResponse` to retry on such errors. Usually TCP keepalive doesn't solve the problem because TCP will not check connection in hours and OS configuration would be needed to change this time period.
 
-**A retry can run a write two times.** `NoHttpResponse` (in the default list) means that the client sent the request and got no response. The server can have run the request already, for example when the connection closed after the server got the request. A retry then sends the statement again: a mutation such as `ALTER TABLE ... UPDATE v = v + 1` runs two times, and an `INSERT` stores its rows two times (a table that deduplicates inserts, for example a `Replicated*MergeTree` table, drops the same block). Other failures in the default list can also come after the server got the request: a `502` or `503` response of a proxy (the client reports it as `ConnectTimeout`), and some `ServerRetryable` errors, for example `319` (`UNKNOWN_STATUS_OF_INSERT`). The same applies to `SocketTimeout` when it is in the list. So, for an operation that must not run two times, turn off all its retries in the operation settings, not only some causes. The value must be a `List<ClientFaultCause>`, and it replaces the client list for that operation:
+**A retry can run a write two times.** `NoHttpResponse` (in the default list) means that the client sent the request and got no response. The server can have run the request already, for example when the connection closed after the server got the request. A retry then sends the statement again: a mutation such as `ALTER TABLE ... UPDATE v = v + 1` runs two times, and an `INSERT` stores its rows two times (a table that deduplicates inserts, for example a `Replicated*MergeTree` table, drops the same block). Other failures in the default list can also come after the server got the request: a `502` or `503` response of a proxy (the client reports it as `ConnectTimeout`), and some `ServerRetryable` errors, for example `319` (`UNKNOWN_STATUS_OF_INSERT`). The same applies to `SocketTimeout` and `ServerTimeoutExceeded` when they are in the list. An `INSERT` that failed can also have stored a part of its rows (the blocks written before the failure), and a retry sends all rows again. So, for an operation that must not run two times, turn off all its retries in the operation settings, not only some causes. The value must be a `List<ClientFaultCause>`, and it replaces the client list for that operation:
 
 ```java
 import com.clickhouse.client.api.ClientConfigProperties;
@@ -713,7 +713,7 @@ settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
 client.execute("ALTER TABLE events UPDATE v = v + 1 WHERE id = 1", settings).get();
 ```
 
-`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (for example `ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`QuerySettings#setQueryId`) in `system.processes` and `system.query_log`. The server writes `system.query_log` with a delay (`SYSTEM FLUSH LOGS` writes it at once), and on a cluster each replica has its own log (`clusterAllReplicas`), so a missing row alone does not prove that the statement did not run. `InsertSettings` takes the same option for the insert methods.
+`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (for example `ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`QuerySettings#setQueryId`) in `system.processes` and `system.query_log`. The server writes `system.query_log` with a delay (`SYSTEM FLUSH LOGS` writes it at once), and on a cluster each replica has its own log (`clusterAllReplicas`), so a missing row alone does not prove that the statement did not run. An exception in `system.query_log` does not prove that an `INSERT` stored no rows: check the table, or send the insert again with the same `insert_deduplication_token` on a table with deduplication. `InsertSettings` takes the same option for the insert methods.
 
 **Configuring Retries:**
 
@@ -754,7 +754,7 @@ void doSync() {
         // ... client request ...
     } catch (ServerException e) {
         if (e.isRetriable()) {
-            // Retry logic: safe to reattempt
+            // A new attempt can help; a write can run two times (see Retry Policy)
             // (Most users should use the client's built-in retry mechanism instead)
         } else {
             // Not retriable: fail/abort or escalate

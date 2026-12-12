@@ -1841,6 +1841,9 @@ public class Client implements AutoCloseable {
     /**
      * Does an insert request to a server. Data is pushed when a {@link DataStreamWriter#onOutput(OutputStream)} is called.
      *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
+     *
      * @param tableName - target table name
      * @param writer - {@link DataStreamWriter} implementation
      * @param format - source format
@@ -2556,7 +2559,8 @@ public class Client implements AutoCloseable {
      *
      * <p>A retry can run a command two times (for example an {@code INSERT} or an {@code ALTER TABLE ... UPDATE}):
      * the server can have run the command already, for example after {@link ClientFaultCause#NoHttpResponse} (in the
-     * default retry causes). For a command that must not run two times, turn off all retries in {@code settings}: {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+     * default retry causes). For a command that must not run two times, turn off all retries in {@code settings}:
+     * {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
      * Collections.singletonList(ClientFaultCause.None))}.</p>
      *
      * @param sql      - SQL command
