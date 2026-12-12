@@ -1329,10 +1329,18 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 for (String database : databases) {
                     stmt.execute("CREATE DATABASE " + String.format(database, suffix) + onCluster());
                 }
+                int tablesInTestDatabase = 0;
                 for (String table : tables) {
                     boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
                     stmt.execute("CREATE TABLE " + String.format(table, suffix) + (inOtherDatabase ? onCluster() : "")
                             + " (id Int32) ORDER BY ()");
+                    if (!inOtherDatabase) {
+                        tablesInTestDatabase++;
+                    }
+                }
+                if (tablesInTestDatabase > 0) {
+                    waitForAllReplicas("replicas", "database = '" + getDatabase() + "' AND position(table, '" + suffix
+                            + "') > 0 AND is_readonly = 0", tablesInTestDatabase);
                 }
 
                 if (expectInsert) {
@@ -1829,6 +1837,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
 
             try {
+                waitForTableOnAllReplicas(table);
                 List<List<Object>> expectedRows = new ArrayList<>();
                 try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
                     Assert.assertTrue(ps instanceof WriterStatementImpl);
