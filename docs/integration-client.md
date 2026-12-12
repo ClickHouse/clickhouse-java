@@ -706,14 +706,16 @@ import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientFaultCause;
 import com.clickhouse.client.api.command.CommandSettings;
 import java.util.Collections;
+import java.util.UUID;
 
 CommandSettings settings = new CommandSettings();
 settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
         Collections.singletonList(ClientFaultCause.None));
+settings.setQueryId(UUID.randomUUID().toString()); // to find the outcome after a failure
 client.execute("ALTER TABLE events UPDATE v = v + 1 WHERE id = 1", settings).get();
 ```
 
-`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (for example `ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`QuerySettings#setQueryId`) in `system.processes` and `system.query_log`. The server writes `system.query_log` with a delay (`SYSTEM FLUSH LOGS` writes it at once), and on a cluster each replica has its own log (`clusterAllReplicas`), so a missing row alone does not prove that the statement did not run. An exception in `system.query_log` does not prove that an `INSERT` stored no rows: check the table, or send the insert again with the same `insert_deduplication_token` on a table with deduplication. `InsertSettings` takes the same option for the insert methods.
+`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (for example `ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id in `system.processes` and `system.query_log`: set the query id before the call, as in the example (without one, the error has no query id). For a mutation (with the default `mutations_sync=0`), `QueryFinish` in `system.query_log` means only that the server queued it: check `is_done` and `latest_fail_reason` in `system.mutations`. The server writes `system.query_log` with a delay (`SYSTEM FLUSH LOGS` writes it at once), and on a cluster each replica has its own log (`clusterAllReplicas`), so a missing row alone does not prove that the statement did not run. An exception in `system.query_log` does not prove that an `INSERT` stored no rows: check the table, or send the insert again with the same `insert_deduplication_token` on a table with deduplication (the server drops the block only while the first one is in the deduplication window of the table). `InsertSettings` takes the same option for the insert methods.
 
 **Configuring Retries:**
 
@@ -1199,7 +1201,7 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 
 - A one-shot `InputStream`, a drained queue, or a consumed iterator **cannot be re-read** — the retry either fails or sends truncated data. Buffer the batch in memory, hand the client a rewindable source, or implement `onRetry()` to reset your stream.
 - Even a successful retry can **duplicate rows** unless you set a stable `insert_deduplication_token` (see [Idempotency](#idempotency--deduplication-token) above) on a MergeTree-family table.
-- If retries are not safe for your source, disable them (`client_retry_on_failures` set to `ClientFaultCause.None` in the `InsertSettings`, see [Retry Policy](#retry-policy)) and handle re-submission at the application level with a dedup token.
+- If retries are not safe for your source, disable them (`client_retry_on_failures` set to `Collections.singletonList(ClientFaultCause.None)` in the `InsertSettings`, see [Retry Policy](#retry-policy)) and handle re-submission at the application level with a dedup token.
 ---
 
 ## Optimization

@@ -1574,6 +1574,9 @@ public class Client implements AutoCloseable {
      * }
      * </pre>
      *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
+     *
      * @param tableName - destination table name
      * @param data  - data stream to insert
      * @return {@code CompletableFuture<InsertResponse>} - a promise to insert response
@@ -1795,7 +1798,8 @@ public class Client implements AutoCloseable {
      *
      * <p>The server can have stored the data already, for example after {@link ClientFaultCause#NoHttpResponse} (in
      * the default retry causes), so a retry can store the rows two times. To prevent this, set an
-     * {@code insert_deduplication_token} on a table with deduplication, or turn off all retries in {@code settings}
+     * {@code insert_deduplication_token} on a table with deduplication (it drops a block only while the first one is
+     * in the deduplication window of the table), or turn off all retries in {@code settings}
      * (see {@link ClientFaultCause#NoHttpResponse}).</p>
      *
      * @param tableName - destination table name
@@ -1995,7 +1999,8 @@ public class Client implements AutoCloseable {
     }
 
     /**
-     * Sends SQL query to server. Default settings are applied.
+     * Sends SQL query to server. Default settings are applied. A retry can run a write statement two times: see
+     * {@link #query(String, QuerySettings)}.
      * @param sqlQuery - complete SQL query.
      * @return {@code CompletableFuture<QueryResponse>} - a promise to query response.
      */
@@ -2582,6 +2587,8 @@ public class Client implements AutoCloseable {
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
      *
+     * <p>A retry can run a command two times: see {@link #execute(String, CommandSettings)}.</p>
+     *
      * @param sql      - SQL command
      * @param params   - query parameters
      * @return {@code CompletableFuture<CommandResponse>} - a promise to command response
@@ -2622,6 +2629,8 @@ public class Client implements AutoCloseable {
     /**
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
+     *
+     * <p>A retry can run a command two times: see {@link #execute(String, CommandSettings)}.</p>
      *
      * @param sql - SQL command
      * @return {@code CompletableFuture<CommandResponse>} - a promise to command response

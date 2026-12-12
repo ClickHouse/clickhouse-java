@@ -472,7 +472,7 @@ public class TransportBaseTests extends BaseIntegrationTest {
                 .addEndpoint(Protocol.HTTP, "localhost", first.port(), false)
                 .addEndpoint(Protocol.HTTP, "localhost", second.port(), false)
                 .setUsername("default")
-                .setPassword(ClickHouseServerForTest.getPassword())
+                .setPassword("mock-password")
                 .compressClientRequest(false)
                 .compressServerResponse(false)
                 .setMaxRetries(0)
