@@ -120,6 +120,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -637,10 +638,24 @@ public class HttpAPIClientHelper {
         private final HttpPost delegate;
         private final Map<String, Object> config;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicReference<Error> bodyWriteError;
 
         TransportRequestImpl(HttpPost delegate, Map<String, Object> config) {
+            this(delegate, config, null);
+        }
+
+        TransportRequestImpl(HttpPost delegate, Map<String, Object> config,
+                             AtomicReference<Error> bodyWriteError) {
             this.delegate = delegate;
             this.config = config;
+            this.bodyWriteError = bodyWriteError;
+        }
+
+        void rethrowBodyWriteError() {
+            Error error = bodyWriteError == null ? null : bodyWriteError.get();
+            if (error != null) {
+                throw error;
+            }
         }
 
         @Override
@@ -916,6 +931,9 @@ public class HttpAPIClientHelper {
             LOG.debug("Failed to connect to '{}': {}", req.getAuthority(), e.getMessage());
             throw e;
         } catch (Exception e) {
+            if (transportRequest instanceof TransportRequestImpl) {
+                ((TransportRequestImpl) transportRequest).rethrowBodyWriteError();
+            }
             LOG.debug("Failed to execute request to '" + req.getAuthority() + "': " + e.getMessage(), e);
             if (e instanceof RequestFailedException && req.isCancelled()) {
                 throw new TransportException("Request was cancelled on client side", e, getQueryId(httpResponse, req));
@@ -931,16 +949,26 @@ public class HttpAPIClientHelper {
     public TransportRequest createRequest(Endpoint server, Map<String, Object> requestConfig, IOCallback<OutputStream> writeCallback) {
         final URI uri = createRequestURI(server, requestConfig, false);
         final HttpPost req = createPostRequest(uri, requestConfig);
+        final AtomicReference<Error> bodyWriteError = new AtomicReference<>();
         try {
             String contentEncoding = req.containsHeader(HttpHeaders.CONTENT_ENCODING) ? req.getHeader(HttpHeaders.CONTENT_ENCODING).getValue() : null;
             req.setEntity(wrapRequestEntity(
-                    new EntityTemplate(-1, CONTENT_TYPE, contentEncoding, writeCallback),
+                    new EntityTemplate(-1, CONTENT_TYPE, contentEncoding, out -> {
+                        try {
+                            writeCallback.execute(out);
+                        } catch (Error error) {
+                            // MainClientExec closes the shared connection manager when an Error reaches it.
+                            // Let it clean up this request as an IOException, then rethrow the Error above it.
+                            bodyWriteError.compareAndSet(null, error);
+                            throw new IOException("Request body callback failed", error);
+                        }
+                    }),
                     requestConfig));
         } catch (ProtocolException e) {
             throw new ClientException("failed to create request body entity", e);
         }
 
-        return new TransportRequestImpl(req, requestConfig);
+        return new TransportRequestImpl(req, requestConfig, bodyWriteError);
     }
 
     private static String queryIdForLog(String queryId) {
