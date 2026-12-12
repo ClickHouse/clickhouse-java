@@ -228,6 +228,7 @@ public enum ClientConfigProperties {
             + "ClientFaultCause constants. None disables the retries.")
     CLIENT_RETRY_ON_FAILURE("client_retry_on_failures", List.class,
             String.join(",", ClientFaultCause.NoHttpResponse.name(), ClientFaultCause.ConnectTimeout.name(),
+            ClientFaultCause.Routing.name(),
             ClientFaultCause.ConnectionRequestTimeout.name(), ClientFaultCause.ServerRetryable.name())) {
         @Override
         public Object parseValue(String value) {

@@ -47,6 +47,40 @@ public class ClientFailoverUnitTest {
         }
     }
 
+    /**
+ * An endpoint whose host does not resolve must be quarantined like a refused connection, so the
+ * request fails over to the healthy endpoint instead of failing outright.
+ */
+@Test
+public void testFailoverFromUnresolvableEndpoint() throws Exception {
+    WireMockServer mockServer = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+    mockServer.start();
+    try {
+        mockServer.stubFor(WireMock.post(WireMock.anyUrl())
+                .willReturn(WireMock.aResponse().withStatus(200)
+                        .withHeader("Content-Type", "text/plain")
+                        .withBody("")));
+
+        try (Client client = new Client.Builder()
+                .addEndpoint("http://unresolvable.invalid:8123") // host does not resolve
+                .addEndpoint("http://localhost:" + mockServer.port()) // healthy mock endpoint
+                .setUsername("default")
+                .setPassword("password")
+                .setDefaultDatabase("default")
+                .setMaxRetries(3)
+                .build()) {
+
+            try (QueryResponse response = client.query("SELECT 1").get(30, TimeUnit.SECONDS)) {
+                Assert.assertNotNull(response);
+            }
+        }
+        mockServer.verify(1, WireMock.postRequestedFor(WireMock.anyUrl()));
+    } finally {
+        mockServer.stop();
+    }
+}
+
+
     @DataProvider(name = "retryLogging")
     public static Object[][] retryLogging() {
         return new Object[][] {
