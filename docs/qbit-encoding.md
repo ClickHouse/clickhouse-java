@@ -28,9 +28,9 @@ tuple **column-major**. Concretely, for a block of `nRows` rows of `QBit(E, N, S
 - Let `element_size` be the element bit width: `8` (`Int8`), `16` (`BFloat16`), `32` (`Float32`),
   `64` (`Float64`).
 - The `N` elements are split into `N / S` **stride groups** of `S` consecutive elements. A QBit
-  without a stride has one group. ClickHouse requires that `S` divides `N`, and that `S` is a multiple
-  of `8` when it is smaller than `N`. The Native reader rejects a column with another stride before it
-  reads the payload of the column.
+  without a stride has one group. ClickHouse requires that `N` is positive, that `S` divides `N`, and
+  that `S` is a multiple of `8` when it is smaller than `N`. The Native reader rejects a column with
+  another dimension or stride before it reads the payload of the column.
 - Let `bytesPerPlane = ceil(S / 8)` and `totalBits = bytesPerPlane * 8`.
 - Each group has `element_size` **bit planes**, most-significant plane first: plane `p` (0-based) of a
   group carries element bit `element_size - 1 - p` of every element in that group. The planes are

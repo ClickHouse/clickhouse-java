@@ -567,8 +567,9 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     /**
      * The server cuts a Float32 value to its high 16 bits to get a BFloat16 value, so a Float32 literal parsed 1 ULP
-     * low becomes the next BFloat16 value toward zero, and the smallest subnormal values become zero. Only a literal
-     * that is not exact in Float32 can be parsed low: an exact literal must give the same value.
+     * low becomes the next BFloat16 value toward zero, and the smallest subnormal values become zero. The driver sends
+     * the {@code Float.toString} literal of each value: the server can parse it low only when it has an exponent or is
+     * not exact in Float32, so another literal must give the same value.
      */
     private static boolean columnMatchesOneBFloat16StepTowardZero(String expected, String actual) {
         List<String> expectedTokens = tokenizeTsvField(expected);
@@ -587,8 +588,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             }
             float ef = Float.parseFloat(e);
             float af = Float.parseFloat(a);
-            if (!Float.isFinite(ef) || !Float.isFinite(af)
-                    || new BigDecimal(e).compareTo(new BigDecimal(ef)) == 0) {
+            if (!Float.isFinite(ef) || !Float.isFinite(af)) {
+                return false;
+            }
+            String sent = Float.toString(ef);
+            if (sent.indexOf('E') < 0 && new BigDecimal(sent).compareTo(new BigDecimal(ef)) == 0) {
                 return false;
             }
             int eb = Float.floatToRawIntBits(ef);
