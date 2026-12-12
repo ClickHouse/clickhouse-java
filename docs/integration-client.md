@@ -1333,7 +1333,7 @@ Data processing consumes memory, and it creates different problems down the road
 reading a lot of data many objects are created on the heap. After processing all these objects should be GC'ed. Usually it happens on the edge of two requests (one finished and one starting).
 The new request needs memory for its object and GC has to work hard to free it what may result in long world pause. This creates second problem network gets more data queued for client. 
 
-Selection of proper GC would help and here is [official guide](https://docs.oracle.com/en/java/javase/27/gctuning/introduction-garbage-collection-tuning.html).
+See [Java Client — JVM Memory and Garbage Collection Strategies](https://clickhouse.com/docs/integrations/language-clients/java/client#gc-strategies) for collector selection (`G1GC`, `Generational ZGC`, `Shenandoah`, `Parallel GC`, `Serial GC`), container heap sizing, and client-side allocation tuning (streaming reads/writes, `allowBinaryReaderToReuseBuffers`, and typed primitive getters).
 Allocating adequate amount of memory for JVM will reduce GC pressure but costs so we recommend load testing to find optimal values.
 Using objects pool reduces number of memory allocations however considered unsafe in some cases (to avoid cross-talk, for example, when data of one customers present in objects of another customer).
 
