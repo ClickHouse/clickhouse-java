@@ -1563,6 +1563,48 @@ public class ClickHouseColumnTest {
         }
     }
 
+    @DataProvider(name = "newValueTypes")
+    private static Object[][] newValueTypes() {
+        return new Object[][] {
+                { "Int32", "ClickHouseIntegerValue" },
+                { "Enum8('ok' = 1)", "ClickHouseEnumValue" },
+                { "DateTime64(3, 'UTC')", "ClickHouseOffsetDateTimeValue" },
+                { "Time64(3, 'UTC')", "ClickHouseOffsetDateTimeValue" },
+                { "Nested(a UInt8)", "ClickHouseNestedValue" },
+                { "Geometry", "ClickHouseTupleValue" },
+                { "UInt8", "UnsignedByteValue" },
+                { "DateTime64(3)", "ClickHouseDateTimeValue" },
+                { "Map(String, UInt32)", "ClickHouseMapValue" },
+                { "Array(UInt32)", "UnsignedIntArrayValue" },
+                { "SimpleAggregateFunction(max, UInt64)", "UnsignedLongValue" },
+                { "AggregateFunction(any, UInt64)", "UnsignedLongValue" },
+                { "AggregateFunction(groupBitmap, UInt32)", "ClickHouseBitmapValue" },
+                { "AggregateFunction(max, UInt64)", "ClickHouseEmptyValue" },
+        };
+    }
+
+    @Test(groups = { "unit" }, dataProvider = "newValueTypes")
+    public void testNewValueTypes(String definition, String valueClass) {
+        ClickHouseColumn column = ClickHouseColumn.of("v", definition);
+        Assert.assertEquals(column.newValue(new ClickHouseTestDataConfig()).getClass().getSimpleName(), valueClass);
+    }
+
+    @Test(groups = { "unit" })
+    public void testNewValueCopiesTemplate() {
+        ClickHouseColumn column = ClickHouseColumn.of("v", "Int32");
+        ClickHouseValue first = column.newValue(null);
+        ClickHouseValue second = column.newValue(null);
+        Assert.assertNotSame(first, second);
+        first.update(42);
+        Assert.assertNull(second.asObject());
+    }
+
+    @Test(groups = { "unit" }, expectedExceptions = IllegalArgumentException.class,
+            expectedExceptionsMessageRegExp = "Unsupported data type: QBit")
+    public void testNewValueUnsupportedType() {
+        ClickHouseColumn.of("v", "QBit(Float32, 8)").newValue(new ClickHouseTestDataConfig());
+    }
+
     @DataProvider(name = "variantRuntimeValues")
     private static Object[][] variantRuntimeValues() {
         return new Object[][] {
