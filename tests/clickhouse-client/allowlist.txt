@@ -10,7 +10,7 @@
 #
 # The known failures are at the end of this file, one section per group.
 #
-# Running: client 10175, jdbc 10053 (10052 on both backends,
+# Running: client 10174, jdbc 10052 (10051 on both backends,
 # 123 on client only (known=jdbc), 1 only=jdbc).
 # Known failures: 773 tests (client 650, jdbc 773)
 # in 30 groups (24 client, 6 shim).
@@ -4172,7 +4172,6 @@
 03054_analyzer_join_alias
 03055_analyzer_subquery_group_array
 03057_analyzer_subquery_alias_join
-03057_private_attach_disk_web
 03058_analyzer_ambiguous_columns
 03059_analyzer_join_engine_missing_column
 03060_analyzer_regular_view_alias
