@@ -562,6 +562,57 @@ public class ClickHouseColumnTest {
                 ClickHouseDataType.MultiPoint);
     }
 
+    @DataProvider(name = "variantMemberOrderProvider")
+    public Object[][] variantMemberOrderProvider() {
+        return new Object[][] {
+                {"Variant(UInt64, String, Bool)", new String[] {"Bool", "String", "UInt64"}},
+                {"Variant(Array(Int64), Array(Float64))", new String[] {"Array(Float64)", "Array(Int64)"}},
+                {"Variant(Array(String), Array(Int32))", new String[] {"Array(Int32)", "Array(String)"}},
+                {"Variant(Map(String, String), Map(String, Int128))",
+                        new String[] {"Map(String, Int128)", "Map(String, String)"}},
+                {"Variant(Map(String,String),Map(String,Int128))",
+                        new String[] {"Map(String,Int128)", "Map(String,String)"}},
+                {"Variant(Map(String, String), LowCardinality(String))",
+                        new String[] {"LowCardinality(String)", "Map(String, String)"}},
+                {"Variant(String, LowCardinality(String), UInt64)",
+                        new String[] {"LowCardinality(String)", "String", "UInt64"}},
+                {"Variant(Decimal32(4), Decimal64(2))", new String[] {"Decimal64(2)", "Decimal32(4)"}},
+                {"Variant(Array(BIGINT), Array(Int32))", new String[] {"Array(Int32)", "Array(BIGINT)"}},
+                {"Variant(Enum('a' = 1), Enum16('b' = 1000))", new String[] {"Enum16('b' = 1000)", "Enum('a' = 1)"}},
+        };
+    }
+
+    @DataProvider(name = "canonicalTypeNameProvider")
+    public Object[][] canonicalTypeNameProvider() {
+        return new Object[][] {
+                {"Decimal32(4)", "Decimal(9, 4)"},
+                {"Decimal(12)", "Decimal(12, 0)"},
+                {"Decimal", "Decimal(10, 0)"},
+                {"Array(BIGINT)", "Array(Int64)"},
+                {"Map(String,Array(INT))", "Map(String, Array(Int32))"},
+                {"Tuple(a BIGINT, b Decimal64(3))", "Tuple(a Int64, b Decimal(18, 3))"},
+                {"Enum('a,b'=1, 'c' = 2)", "Enum8('a,b' = 1, 'c' = 2)"},
+                {"Enum('a' = 1000)", "Enum16('a' = 1000)"},
+                {"DateTime64(3,'Asia/Tokyo')", "DateTime64(3, 'Asia/Tokyo')"},
+                {"LowCardinality(Nullable(String))", "LowCardinality(Nullable(String))"},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "canonicalTypeNameProvider")
+    public void testCanonicalTypeName(String typeName, String expected) {
+        Assert.assertEquals(ClickHouseColumn.canonicalTypeName(typeName), expected);
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "variantMemberOrderProvider")
+    public void testVariantMemberOrder(String typeName, String[] expectedMemberTypes) {
+        List<ClickHouseColumn> members = ClickHouseColumn.of("v", typeName).getNestedColumns();
+        String[] actual = new String[members.size()];
+        for (int i = 0; i < actual.length; i++) {
+            actual[i] = members.get(i).getOriginalTypeName();
+        }
+        Assert.assertEquals(actual, expectedMemberTypes);
+    }
+
     private static int getVariantOrdNum(ClickHouseColumn column, ClickHouseDataType dataType) {
         for (int i = 0; i < column.getNestedColumns().size(); i++) {
             if (column.getNestedColumns().get(i).getDataType() == dataType) {
