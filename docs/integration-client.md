@@ -703,8 +703,8 @@ The `Client` has built-in support for retrying requests that fail due to *transi
 
 | Property                  | Builder Method                         | Purpose                                                    |
 |---------------------------|----------------------------------------|------------------------------------------------------------|
-| `retry`                   | `.setRetryOnFailure(int)`              | Max automatic retries for retriable (not user/SQL) errors. |
-| `client_retry_on_failures`| `.setRetryOnFailureFor(ClientFaultCause...)` | Select which failure types will be retried.                |
+| `retry`                   | `.setMaxRetries(int)`              | Max automatic retries for retriable (not user/SQL) errors. |
+| `client_retry_on_failures`| `.retryOnFailures(ClientFaultCause...)` | Select which failure types will be retried.                |
 
 Example:
 
@@ -715,8 +715,8 @@ import com.clickhouse.client.api.ClientFaultCause;
 public Client.Builder createResilientClient() {
     return new Client.Builder()
         .addEndpoint("http://localhost:8123")
-        .setRetryOnFailure(5)
-        .setRetryOnFailureFor(
+        .setMaxRetries(5)
+        .retryOnFailures(
             ClientFaultCause.NoHttpResponse,       // stale connection problem
             ClientFaultCause.ConnectTimeout,       // server did not accept connection
             ClientFaultCause.ServerRetryable       // transient HTTP 5xx errors, server overload
