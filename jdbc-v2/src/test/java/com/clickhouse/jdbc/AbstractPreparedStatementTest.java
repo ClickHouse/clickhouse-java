@@ -23,10 +23,15 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Connection;
@@ -64,6 +69,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 
 import static org.testng.Assert.assertEquals;
@@ -167,6 +173,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute(dataSet.getCreateTableSql(table, null, isCluster()));
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
                     assertEquals(ps.getClass(), expectedPreparedStatementClass());
                     for (Object[] row : dataSet.getRows()) {
@@ -273,6 +280,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute(dataSet.getCreateTableSql(table, null, isCluster()));
             try {
+                waitForTableOnAllReplicas(table);
                 try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
                     assertEquals(ps.getClass(), expectedPreparedStatementClass());
                     for (int r = 0; r < batchSplit; r++) {
@@ -629,6 +637,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("CREATE TABLE " + table
                     + " (id Int32, ts DateTime, abs_v Int32, upper_s String, expr_v Int64, tail Float64) ORDER BY id");
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table
                         + " (id, ts, abs_v, upper_s, expr_v, tail) VALUES (?, now(), abs(?), upper(?), ? + 100, ?)";
 
@@ -752,6 +761,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("CREATE TABLE IF NOT EXISTS " + table +
                         " ( ts DateTime DEFAULT now(), v1 Int32, v2 Float32, v3 Int32) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             final int nBatches = 10;
@@ -804,6 +814,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table + " SYNC");
                 stmt.execute("CREATE TABLE " + table + " (v1 Int32, v2 Int32) ORDER BY tuple()");
+                waitForTableOnAllReplicas(table);
             }
 
             final int nBatches = 10;
@@ -883,6 +894,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("CREATE TABLE " + table
                     + " (id Int32, label String, payload String, computed Int64, tail Float64) ORDER BY id");
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table
                         + " (id, label, payload, computed, tail) VALUES (?, upper(?), ?, ? * 2, ?)";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -957,6 +969,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("CREATE TABLE " + table
                     + " (id Int32, val Int32, d Date, text String, tail Float64) ORDER BY id");
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table
                         + " (id, val, d, text, tail) VALUES (?, abs(?), '2025-01-15', ?, ?);";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -1043,6 +1056,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             st.execute("CREATE TABLE " + table + " (id Int32, val Int32) ORDER BY id");
             try {
+                waitForTableOnAllReplicas(table);
                 String sql = "INSERT INTO " + table + " (id, val) VALUES (?, abs(?))";
                 try (PreparedStatement ps = conn.prepareStatement(sql)) {
                     assertEquals(ps.getClass(), expectedPreparedStatementClass());
@@ -1449,6 +1463,326 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
+    @FunctionalInterface
+    private interface StreamBinder {
+        void bind(PreparedStatement stmt) throws Exception;
+    }
+
+    private static final byte[] TURTLE_UTF8 = "żółw".getBytes(StandardCharsets.UTF_8); // 7 bytes, 4 characters
+
+    private static final byte[] NOT_UTF8 = {0x00, (byte) 0xFF, (byte) 0x80, 0x41};
+
+    /**
+     * A cut UTF-8 sequence, an overlong form, a surrogate, a quote, a backslash and a byte that UTF-8 never has.
+     */
+    private static final byte[] INVALID_UTF8 = {(byte) 0xC5, (byte) 0xBC, (byte) 0xC3, (byte) 0xC0, (byte) 0xAF,
+            (byte) 0xED, (byte) 0xA0, (byte) 0x80, '\'', '\\', (byte) 0xF5, 0x41};
+
+    /**
+     * Stream of {@code data} whose first three reads return 0.
+     */
+    private static InputStream zeroReadsFirst(byte[] data) {
+        return new ByteArrayInputStream(data) {
+            private int zeroReads = 3;
+
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                return zeroReads-- > 0 ? 0 : super.read(buffer, offset, length);
+            }
+        };
+    }
+
+    /**
+     * Stream of {@code data} whose reads after the data return {@code end} (a count, or an exception).
+     */
+    private static InputStream endingStream(byte[] data, IntSupplier end) {
+        return new ByteArrayInputStream(data) {
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                return pos < count ? super.read(buffer, offset, length) : end.getAsInt();
+            }
+        };
+    }
+
+    /**
+     * Reader of {@code text} whose reads after the text return {@code end} (a count, or an exception).
+     */
+    private static Reader endingReader(String text, IntSupplier end) {
+        StringReader reader = new StringReader(text);
+        int[] left = {text.length()};
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                if (left[0] == 0) {
+                    return end.getAsInt();
+                }
+                int readCount = reader.read(buffer, offset, Math.min(length, left[0]));
+                left[0] -= readCount;
+                return readCount;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    /**
+     * Stream of {@code data} in whole frames of {@code frameSize} bytes, as {@code AudioInputStream} does: a read with
+     * room for less than one frame returns 0, also at the end of the stream.
+     */
+    private static InputStream frameStream(byte[] data, int frameSize) {
+        return new ByteArrayInputStream(data) {
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                int frames = length - length % frameSize;
+                return frames == 0 ? 0 : super.read(buffer, offset, frames);
+            }
+        };
+    }
+
+    /**
+     * 16-bit stereo audio stream of {@code data}: frames of 4 bytes.
+     */
+    private static InputStream audioStream(String data) {
+        byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+        return new AudioInputStream(new ByteArrayInputStream(bytes), new AudioFormat(8000, 16, 2, true, false),
+                bytes.length / 4);
+    }
+
+    /**
+     * Stream of {@code data} whose next {@code zeroReads} reads at position {@code at} return 0.
+     */
+    private static InputStream zeroReadsAt(byte[] data, int at, int zeroReads) {
+        return new ByteArrayInputStream(data) {
+            private int left = zeroReads;
+
+            @Override
+            public synchronized int read(byte[] buffer, int offset, int length) {
+                if (pos == at && left > 0) {
+                    left--;
+                    return 0;
+                }
+                return super.read(buffer, offset, length);
+            }
+        };
+    }
+
+    /**
+     * Reader of {@code text} in whole frames of 3 characters: a read with room for less than one frame returns 0,
+     * also at the end of the text.
+     */
+    private static Reader frameReader(String text) {
+        Reader reader = endingReader(text, () -> -1);
+        return new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                int frames = length - length % 3;
+                return frames == 0 ? 0 : reader.read(buffer, offset, frames);
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static int injectedReadFailure() {
+        throw new IllegalStateException("injected read failure");
+    }
+
+    @DataProvider(name = "streamSetterValues")
+    public static Object[][] streamSetterValues() {
+        return new Object[][] {
+                {"setBinaryStream(int)", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7), "C5BCC3B3C58277"},
+                {"setBinaryStream(long) prefix", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 3L), "C5BCC3"},
+                {"setBinaryStream(long) not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8), 3L), "00FF80"},
+                {"setBinaryStream not UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
+                {"setBinaryStream ends with -2", (StreamBinder) s -> s.setBinaryStream(1, endingStream(TURTLE_UTF8, () -> -2)), "C5BCC3B3C58277"},
+                {"setBlob(long) ends with -2", (StreamBinder) s -> s.setBlob(1, endingStream(TURTLE_UTF8, () -> -2), 7L), "C5BCC3B3C58277"},
+                {"setBinaryStream invalid UTF-8", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(INVALID_UTF8)), "C5BCC3C0AFEDA080275CF541"},
+                {"setBinaryStream(long) zero length", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 0L), ""},
+                {"setBinaryStream(long) null", (StreamBinder) s -> s.setBinaryStream(1, null, 3L), null},
+                {"setBlob(long) not UTF-8", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(NOT_UTF8), 4L), "00FF8041"},
+                {"setBlob not UTF-8", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(NOT_UTF8)), "00FF8041"},
+                {"setAsciiStream(long)", (StreamBinder) s -> s.setAsciiStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7L), "C5BCC3B3C58277"},
+                {"setAsciiStream(long) zero reads", (StreamBinder) s -> s.setAsciiStream(1, zeroReadsFirst(TURTLE_UTF8), 7L), "C5BCC3B3C58277"},
+                {"setUnicodeStream", (StreamBinder) s -> s.setUnicodeStream(1, new ByteArrayInputStream(TURTLE_UTF8), 7), "C5BCC3B3C58277"},
+                {"setCharacterStream(long)", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
+                {"setNCharacterStream(long)", (StreamBinder) s -> s.setNCharacterStream(1, new StringReader("żółw"), 2L), "C5BCC3B3"},
+                {"setClob(long)", (StreamBinder) s -> s.setClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
+                {"setNClob(long)", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw"), 4L), "C5BCC3B3C58277"},
+                {"setBlob(long) frames", (StreamBinder) s -> s.setBlob(1, frameStream("abc".getBytes(StandardCharsets.UTF_8), 3), 3L), "616263"},
+                {"setBlob(long) audio", (StreamBinder) s -> s.setBlob(1, audioStream("abcd"), 4L), "61626364"},
+                {"setClob(long) frames", (StreamBinder) s -> s.setClob(1, frameReader("abc"), 3L), "616263"},
+                {"setBlob(long) ends with 0", (StreamBinder) s -> s.setBlob(1, endingStream(TURTLE_UTF8, () -> 0), 7L), "C5BCC3B3C58277"},
+                {"setClob(long) ends with 0", (StreamBinder) s -> s.setClob(1, endingReader("żółw", () -> 0), 4L), "C5BCC3B3C58277"},
+                {"setClob", (StreamBinder) s -> s.setClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
+                {"setNClob", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
+                {"setObject InputStream", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8)), "C5BCC3B3C58277"},
+                {"setObject InputStream with length", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8), Types.VARCHAR, 7), "C5BCC3B3C58277"},
+                {"setObject Reader", (StreamBinder) s -> s.setObject(1, new StringReader("żółw"), JDBCType.VARCHAR, 2), "C5BCC3B3"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "streamSetterValues", timeOut = 60000)
+    public void testStreamSetterValue(String setter, StreamBinder binder, String expectedHex) throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ? AS v, hex(v)")) {
+            binder.bind(stmt);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(rs.getString(2), expectedHex, setter);
+                assertFalse(rs.next());
+            }
+        }
+    }
+
+    @DataProvider(name = "invalidStreamSetterValues")
+    public static Object[][] invalidStreamSetterValues() {
+        return new Object[][] {
+                {"setBinaryStream shorter than length", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), 8L), "07000"},
+                {"setAsciiStream shorter than length", (StreamBinder) s -> s.setAsciiStream(1, new ByteArrayInputStream(TURTLE_UTF8), 8), "07000"},
+                {"setCharacterStream shorter than length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), 3L), "07000"},
+                {"setObject Reader shorter than length", (StreamBinder) s -> s.setObject(1, new StringReader("ab"), Types.VARCHAR, 3), "07000"},
+                {"setClob shorter than length", (StreamBinder) s -> s.setClob(1, new StringReader("ab"), 3L), "07000"},
+                {"setClob longer than length", (StreamBinder) s -> s.setClob(1, new StringReader("abcdef"), 3L), "07000"},
+                {"setNClob longer than length", (StreamBinder) s -> s.setNClob(1, new StringReader("abcdef"), 3L), "07000"},
+                {"setBlob longer than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 6L), "07000"},
+                {"setBlob longer than length, frames", (StreamBinder) s -> s.setBlob(1, frameStream("abcdef".getBytes(StandardCharsets.UTF_8), 3), 3L), "07000"},
+                {"setBlob longer than length, audio", (StreamBinder) s -> s.setBlob(1, audioStream("abcdefgh"), 4L), "07000"},
+                {"setBlob longer than length, frames of the buffer size", (StreamBinder) s -> s.setBlob(1, frameStream(new byte[2 * PreparedStatementImpl.DEFAULT_STREAM_BUFFER_SIZE], PreparedStatementImpl.DEFAULT_STREAM_BUFFER_SIZE), PreparedStatementImpl.DEFAULT_STREAM_BUFFER_SIZE), "07000"},
+                {"setBlob longer than length, zero reads after the length", (StreamBinder) s -> s.setBlob(1, zeroReadsAt("abcdef".getBytes(StandardCharsets.UTF_8), 3, 1000), 3L), "07000"},
+                {"setClob longer than length, frames", (StreamBinder) s -> s.setClob(1, frameReader("abcdef"), 3L), "07000"},
+                {"setNClob longer than length, frames", (StreamBinder) s -> s.setNClob(1, frameReader("abcdef"), 3L), "07000"},
+                {"setBlob shorter than length", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), 8L), "07000"},
+                {"setNClob shorter than length", (StreamBinder) s -> s.setNClob(1, new StringReader("ab"), 3L), "07000"},
+                {"setBinaryStream read failure", (StreamBinder) s -> s.setBinaryStream(1, new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new IOException("injected read failure");
+                    }
+                }), "07000"},
+                {"setBinaryStream unchecked read failure", (StreamBinder) s -> s.setBinaryStream(1, endingStream(new byte[0], AbstractPreparedStatementTest::injectedReadFailure)), "07000"},
+                {"setCharacterStream unchecked read failure", (StreamBinder) s -> s.setCharacterStream(1, endingReader("", AbstractPreparedStatementTest::injectedReadFailure)), "07000"},
+                {"setCharacterStream read returns -2", (StreamBinder) s -> s.setCharacterStream(1, endingReader("", () -> -2)), "07000"},
+                {"setBlob unchecked read failure after the length", (StreamBinder) s -> s.setBlob(1, endingStream(TURTLE_UTF8, AbstractPreparedStatementTest::injectedReadFailure), 7L), "07000"},
+                {"setClob read returns -2 after the length", (StreamBinder) s -> s.setClob(1, endingReader("abc", () -> -2), 3L), "07000"},
+                {"setCharacterStream negative length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), -1L), "HY000"},
+                {"setBinaryStream null with negative length", (StreamBinder) s -> s.setBinaryStream(1, null, -1), "HY000"},
+                {"setBinaryStream length too large", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), (long) Integer.MAX_VALUE), "HY000"},
+                {"setBinaryStream length Long.MAX_VALUE", (StreamBinder) s -> s.setBinaryStream(1, new ByteArrayInputStream(TURTLE_UTF8), Long.MAX_VALUE), "HY000"},
+                {"setBlob length Long.MAX_VALUE", (StreamBinder) s -> s.setBlob(1, new ByteArrayInputStream(TURTLE_UTF8), Long.MAX_VALUE), "HY000"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "invalidStreamSetterValues", timeOut = 60000)
+    public void testStreamSetterFailsForInvalidLength(String setter, StreamBinder binder, String sqlState)
+            throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ?")) {
+            SQLException thrown = expectThrows(SQLException.class, () -> binder.bind(stmt));
+            assertEquals(thrown.getSQLState(), sqlState, setter);
+            assertTrue(thrown.getMessage().contains("parameter 1"), thrown.getMessage());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testStreamSettersReadOnlyLengthAndKeepStreamOpen() throws Exception {
+        boolean[] binaryClosed = {false};
+        ByteArrayInputStream binary = new ByteArrayInputStream("abcdef".getBytes(StandardCharsets.UTF_8)) {
+            @Override
+            public void close() throws IOException {
+                binaryClosed[0] = true;
+                super.close();
+            }
+        };
+        StringReader chars = new StringReader("abcdef");
+        StringReader whole = new StringReader("abc");
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ? AS v1, ? AS v2, ? AS v3")) {
+            stmt.setBinaryStream(1, binary, 3L);
+            stmt.setCharacterStream(2, chars, 3L);
+            stmt.setCharacterStream(3, whole);
+            assertFalse(binaryClosed[0]);
+            assertEquals(binary.read(), 'd');
+            assertEquals(chars.read(), 'd');
+            assertEquals(whole.read(), -1);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(Arrays.asList(rs.getString(1), rs.getString(2), rs.getString(3)),
+                        Arrays.asList("abc", "abc", "abc"));
+                assertFalse(rs.next());
+            }
+        }
+    }
+
+    @DataProvider(name = "binaryStreamLiterals")
+    public static Object[][] binaryStreamLiterals() {
+        byte[] large = new byte[150 * 1024];
+        Arrays.fill(large, (byte) 'a');
+        byte[] largeNotUtf8 = Arrays.copyOf(large, large.length);
+        largeNotUtf8[largeNotUtf8.length - 1] = (byte) 0xFF;
+        return new Object[][] {
+                {"SELECT toString(length(?))", large, String.valueOf(large.length)},
+                {"SELECT concat(toString(length(v)), ' ', hex(right(v, 1))) FROM (SELECT ? AS v)", largeNotUtf8, largeNotUtf8.length + " FF"},
+                {"SELECT getSetting('log_comment') SETTINGS log_comment = ?", TURTLE_UTF8, "żółw"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "binaryStreamLiterals")
+    public void testBinaryStreamIsSentAsStringLiteral(String sql, byte[] value, String expected) throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setBinaryStream(1, new ByteArrayInputStream(value), value.length);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(rs.getString(1), expected);
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testInsertStreamSetterValues() throws Exception {
+        String table = tablePrefix() + "stream_values";
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection conn = getJdbcConnection(properties)) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("DROP TABLE IF EXISTS " + table);
+                stmt.execute("CREATE TABLE " + table + " (id Int32, v String, tail Float64) ORDER BY id");
+            }
+
+            try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+                stmt.setInt(1, 1);
+                stmt.setBinaryStream(2, new ByteArrayInputStream(NOT_UTF8), 3L);
+                stmt.setDouble(3, 1.5);
+                stmt.addBatch();
+                stmt.setInt(1, 2);
+                stmt.setBlob(2, new ByteArrayInputStream(TURTLE_UTF8), 7L);
+                stmt.setDouble(3, 2.5);
+                stmt.addBatch();
+                stmt.setInt(1, 3);
+                stmt.setClob(2, new StringReader("ż'ółw"), 5L);
+                stmt.setDouble(3, 3.5);
+                stmt.addBatch();
+                stmt.executeBatch();
+            }
+
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT id, hex(v), tail FROM " + table + " ORDER BY id")) {
+                List<List<Object>> rows = new ArrayList<>();
+                while (rs.next()) {
+                    rows.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getDouble(3)));
+                }
+                assertEquals(rows, Arrays.asList(
+                        Arrays.asList(1, "00FF80", 1.5),
+                        Arrays.asList(2, "C5BCC3B3C58277", 2.5),
+                        Arrays.asList(3, "C5BC27C3B3C58277", 3.5)));
+            }
+        }
+    }
+
     @Test(groups = { "integration" })
     public void testEscapeStrings() throws Exception {
         try (Connection conn = getJdbcConnection()) {
@@ -1502,6 +1836,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (v1 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
                 stmt.execute("INSERT INTO " + table + " VALUES ('A'), ('B')");
             }
             final Timestamp target_time = Timestamp.valueOf(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
@@ -1618,6 +1953,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 try (Statement stmt = conn.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
                     stmt.execute("CREATE TABLE " + table + " ( `off16` Int16, `str` String, `p_int8` Int8, `p_int16` Int16, `p_int32` Int32, `p_int64` Int64, `p_float32` Float32, `p_float64` Float64, `p_bool` Bool) ORDER BY ()");
+                    waitForTableOnAllReplicas(table);
                 }
                 String insertQuery = "INSERT INTO " + table + " (off16, str, p_int8, p_int16, p_int32, p_int64, p_float32, p_float64, p_bool) VALUES (?,?,?,?,?,?,?,?,?)";
                 try (PreparedStatement stmt = conn.prepareStatement(insertQuery)) {
@@ -1653,6 +1989,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                          int colCountAfterExecution) throws Exception {
         String tableName = tablePrefix() + "get_metadata";
         runQuery("CREATE TABLE IF NOT EXISTS " + tableName + " ( a1 String, b2 Float, b3 Float ) ORDER BY ()");
+        waitForTableOnAllReplicas(tableName);
 
         try (Connection conn = getJdbcConnection();
              PreparedStatement stmt = conn.prepareStatement(String.format(sql, tableName))) {
@@ -1751,6 +2088,10 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("CREATE TABLE `users_tmp02` (`id` Int32, `name` Nullable(String), `last_login` Nullable(DateTime64(3, 'GMT0')), `password` Nullable(String)) ORDER BY ();");
             }
             try {
+                waitForTableOnAllReplicas("users");
+                waitForTableOnAllReplicas("users_tmp");
+                waitForTableOnAllReplicas("users_tmp01");
+                waitForTableOnAllReplicas("users_tmp02");
                 try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO `users` (`name`, `last_login`, `password`, `id`) VALUES (?, `parseDateTimeBestEffort`(?, ?), ?, 1), (?, `parseDateTimeBestEffort`(?, ?), ?, 2), (?, `parseDateTimeBestEffort`(?, ?), ?, 3), (?, `parseDateTimeBestEffort`(?, ?), ?, 4), (?, `parseDateTimeBestEffort`(?, ?), ?, 5), (?, `parseDateTimeBestEffort`(?, ?), ?, 6), (?, `parseDateTimeBestEffort`(?, ?), ?, 7), (?, `parseDateTimeBestEffort`(?, ?), ?, 8), (?, `parseDateTimeBestEffort`(?, ?), ?, 9), (?, `parseDateTimeBestEffort`(?, ?), ?, 10), (?, `parseDateTimeBestEffort`(?, ?), ?, 11), (?, `parseDateTimeBestEffort`(?, ?), ?, 12), (?, `parseDateTimeBestEffort`(?, ?), ?, 13), (?, `parseDateTimeBestEffort`(?, ?), ?, 14), (?, `parseDateTimeBestEffort`(?, ?), ?, 15)")) {
                     stmt.setObject(1, "Plato Yeshua");
                     stmt.setObject(2, "2014-04-01 08:30:00.000");
@@ -1923,6 +2264,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (s DateTime, n Int32) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
             try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table
                     + " (s, n) VALUES (toDateTime({ts '2024-01-01 00:00:00'}), ?)")) {
@@ -1952,6 +2294,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (s String, n Int32) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
             try (PreparedStatement stmt = conn.prepareStatement(
                     "INSERT INTO " + table + " (s, n) VALUES ($$a@b$$, ?)")) {
@@ -1979,6 +2322,8 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("CREATE TABLE `" + complexTable + "` (`v?``1` Int32, " +
                         "\"v?\"\"2\" Int32,`v?\\`3` Int32, \"v?\\\"4\" Int32) ORDER BY ();");
                 stmt.execute("CREATE TABLE `" + splitTable + "` (v1 Int32, v2 String) ORDER BY (); ");
+                waitForTableOnAllReplicas(complexTable);
+                waitForTableOnAllReplicas(splitTable);
                 stmt.execute("INSERT INTO `" + splitTable + "` VALUES (1, 'abc'), (2, '?'), (3, '?')");
             }
             String insertQuery = "-- line comment1 ?\n"
@@ -2106,6 +2451,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("CREATE TABLE IF NOT EXISTS " + table +
                         " ( ts DateTime, v1 Int32, v2 Float32, v3 Int32) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             final int nBatches = 10;
@@ -2153,6 +2499,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (v1 Int32, v2 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement stmt = conn.prepareStatement(
@@ -2195,6 +2542,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("CREATE TABLE IF NOT EXISTS `" + table + "` (`id` Nullable(String), `uuid` UUID) ORDER BY ();");
             }
             try (PreparedStatementImpl ps = (PreparedStatementImpl) conn.prepareStatement(sql)) {
+                waitForTableOnAllReplicas(table);
                 UUID uuid = UUID.randomUUID();
                 ps.setString(1, "testId01");
                 ps.setObject(2, uuid);
@@ -2234,6 +2582,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("CREATE TABLE IF NOT EXISTS `" + table + "` (`id` Nullable(String), `name` Nullable(String), `age` Int32, `arr` Array(String)) ORDER BY ();");
             }
             try (PreparedStatementImpl ps = (PreparedStatementImpl) conn.prepareStatement(sql)) {
+                waitForTableOnAllReplicas(table);
                 Assert.assertEquals(ps.getParametersCount(), 4);
                 Collection<String> arr = new ArrayList<>();
                 ps.setString(1, "testId01");
@@ -2326,6 +2675,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table +
                         "(v1 Int32, v2 Map(String, String), v3 String, v4 Int32) ORDER BY (v1)");
+                waitForTableOnAllReplicas(table);
             }
 
             Map<String, String> map1 = new LinkedHashMap<>();
@@ -2418,6 +2768,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table +
                         "(v1 Int32, v2 Nullable(Int32)) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
@@ -2474,6 +2825,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 try (Statement stmt = conn.createStatement()) {
                     stmt.execute("DROP TABLE IF EXISTS " + table);
                     stmt.execute("CREATE TABLE " + table + " (v1 Int32, v2 String) ORDER BY ()");
+                    waitForTableOnAllReplicas(table);
                     stmt.execute("INSERT INTO `" + table + "` VALUES (1000, 'test')");
                 }
 
@@ -2724,6 +3076,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (id Int32, d Date) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             String[] testDates = {
@@ -2791,6 +3144,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (id Int32, d Date) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             java.sql.Date testDate = java.sql.Date.valueOf("2024-06-15");
@@ -2895,6 +3249,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (v1 String, v2 String) ORDER BY ()");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement stmt = conn.prepareStatement(

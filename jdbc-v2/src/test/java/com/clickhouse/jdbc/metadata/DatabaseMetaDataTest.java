@@ -166,6 +166,36 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" })
+    public void testGetColumnsIsNullableTypeIsString() throws Exception {
+        Properties props = new Properties();
+        if (isVersionMatch("[26.11,)")) {
+            props.setProperty(ClientConfigProperties.serverSetting("optimize_if_transform_const_strings_to_lowcardinality"), "1");
+        }
+        try (Connection conn = getJdbcConnection(props)) {
+            final String tableName = "get_columns_is_nullable_test";
+            try (Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("DROP TABLE IF EXISTS " + tableName);
+                stmt.executeUpdate("CREATE TABLE " + tableName + " (id Int32, v Nullable(Int8)) ORDER BY id");
+            }
+
+            try (ResultSet rs = conn.getMetaData().getColumns(null, getDatabase(), tableName, null)) {
+                int isNullable = rs.findColumn("IS_NULLABLE");
+                ResultSetMetaData rsmd = rs.getMetaData();
+                assertEquals(rsmd.getColumnTypeName(isNullable), "String");
+                assertEquals(rsmd.getColumnType(isNullable), Types.VARCHAR);
+
+                assertTrue(rs.next());
+                assertEquals(rs.getString("COLUMN_NAME"), "id");
+                assertEquals(rs.getString(isNullable), "NO");
+                assertTrue(rs.next());
+                assertEquals(rs.getString("COLUMN_NAME"), "v");
+                assertEquals(rs.getString(isNullable), "YES");
+                assertFalse(rs.next());
+            }
+        }
+    }
+
     /**
      * Database metadata is materialized internally by querying ClickHouse system tables, whose results contain
      * top-level {@code String} columns (e.g. {@code TABLE_NAME}, {@code COLUMN_NAME}, {@code TYPE_NAME}). When the

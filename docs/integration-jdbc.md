@@ -449,7 +449,7 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | Self-signed server cert | `sslrootcert=/path/to/ca.crt`                                                |
 | Client certificate (mTLS) | `sslcert`, `ssl_key`, `ssl_authentication=true`                              |
 | Trust store | `trust_store`, `key_store_password`, `key_store_type`                        |
-| HTTP proxy | `proxy_type=http`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` |
+| HTTP proxy | `proxy_type=HTTP`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` |
 
 See [examples/jdbc SSLExamples](../examples/jdbc/src/main/java/com/clickhouse/examples/jdbc/SSLExamples.java) and [authentication.md](authentication.md). See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 
@@ -551,7 +551,7 @@ public void readJsonEachRowResultSet(Connection conn) throws Exception {
 3. **Check the number classes of the parser:**
    - `JacksonJsonParserFactory` reads a `Decimal` value with a fraction as `Double`, and the value can lose precision with no error. For exact values, set `clickhouse_setting_output_format_json_quote_decimals=1` and do not set `json_disable_number_quoting` (it sets that setting back to `0`), or use `GsonJsonParserFactory`.
    - `ResultSet.getObject(...)` converts each value to the class of the type taken from the first row, so read numbers with `getBigDecimal` or `getString` (`getLong` and `getInt` do not check the range).
-   - With the `clickhouse-jdbc` `all` jar, use `JacksonJsonParserFactory`: the jar relocates `com.google` and has no Gson classes, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`.
+   - With the `clickhouse-jdbc` `all` jar of version `0.11.3` and earlier, use `JacksonJsonParserFactory`: those jars relocate the Gson references, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`.
 
 See also example [application in repo](../examples/jdbc-v2-json-processors), and the [JSONEachRow Result Sets](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#jsoneachrow) section of the JDBC docs.
 
@@ -695,6 +695,10 @@ public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold
 | Fetch size | `Statement.setFetchSize(n)` | Streaming batch-size hint          |
 
 **Tip:** enforce row limits in SQL (`LIMIT n`). With `jdbc_use_max_result_rows` disabled, the driver stops reading at the limit but the server may still send remaining data.
+
+### Closing a result set before the end
+
+If the application closes a `ResultSet` before it reads all rows, the driver reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `Statement#close()`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, use `Statement#setMaxRows` with `jdbc_use_max_result_rows=true` or `Statement#setQueryTimeout` (with `async=false`, the default), or call `Statement#cancel()` from another thread while `ResultSet#close()` runs. After `Statement#close()` starts, `cancel()` does nothing. See [Closing a `ResultSet` Before the End](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#closing-a-resultset-before-the-end) in the official documentation.
 
 ### Read Specific Features 
 

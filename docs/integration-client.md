@@ -134,7 +134,7 @@ The [com.clickhouse.client.api.Client](/client-v2/src/main/java/com/clickhouse/c
 - Read, write, and command operations
 - Getting a table schema (`getTableSchema`) and creating binary format readers (`newBinaryFormatReader`)
 - Registering POJOs (`register`) for read and insert operations
-- Manipulating active sessions and cancelling in-flight requests (`cancelTransportRequest`)
+- Manipulating active sessions, cancelling in-flight requests (`cancelTransportRequest`), and stopping queries on the server (`killQuery`)
 - Updating user credentials, roles, client name, and timeouts at runtime
 
 Each `Client` instance is thread-safe and manages the state required to execute requests:
@@ -504,10 +504,10 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | Scenario                    | Property(ies)                                         | Builder methods                                      |
 |-----------------------------|------------------------------------------------------|------------------------------------------------------|
 | HTTPS with public CA        | -                                                    | `addEndpoint("https://host:8443")`                   |
-| Self-signed server cert     | `root_certificate`                                   | `setRootCertificate("/path/to/ca.crt")`              |
-| mTLS (client certificate)   | `ssl_auth`, `client_certificate`, `client_key`       | `useSSLAuthentication(true)`, `setClientCertificate(...)`, `setClientKey(...)` |
-| Trust store (JKS/PKCS12)    | `ssl_trust_store`, `ssl_trust_store_password`        | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
-| HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `setProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
+| Self-signed server cert     | `sslrootcert`                                        | `setRootCertificate("/path/to/ca.crt")`              |
+| mTLS (client certificate)   | `ssl_authentication`, `sslcert`, `ssl_key`           | `useSSLAuthentication(true)`, `setClientCertificate(...)`, `setClientKey(...)` |
+| Trust store (JKS/PKCS12)    | `trust_store`, `key_store_password`                  | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
+| HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `addProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
 
 See [SSLExamples](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/SSLExamples.java) for a runnable walkthrough and [authentication.md](authentication.md) for full details. See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 
@@ -944,6 +944,10 @@ public void streamEvents(Client client) throws Exception {
 
 > **Reader schema source.** The one-argument `client.newBinaryFormatReader(response)` only works when the format carries its own schema (e.g. `RowBinaryWithNamesAndTypes`, `Native`). For a plain `RowBinary` stream, which has no embedded column names/types, use the two-argument overload `client.newBinaryFormatReader(response, schema)` and pass a `TableSchema`, or the reader cannot decode the rows.
 
+### Closing a response before the end
+
+If the application closes a `QueryResponse` before it reads all rows, the client reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `close()` of the reader, of the `InputStream` of the response, and of `Records`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, set a limit on the server (`max_result_rows` with `result_overflow_mode = 'break'`, or `QuerySettings#setMaxExecutionTime`), or call `Client#killQuery` from another thread while `close()` of the response or reader runs (not with `wait_end_of_query`, which `queryRecords` uses). See [Closing a Response Before the End](https://clickhouse.com/docs/integrations/language-clients/java/client#closing-a-response-before-the-end) in the official documentation.
+
 ### Direct InputStream access
 
 Sometimes it is more efficient to read data without materializing to any of the structures. For example, backend may request data in `JSONEachRow` format and stream it back to backend client (query should be well-designed to avoid
@@ -1001,8 +1005,8 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 |---------|-------------|----------|
 | Bad SQL, unknown column, placeholder type mismatch, missing table | `ServerException` (e.g. code `60` table-not-found) | **Not retryable** — a retry produces the same error. Inspect `getCode()` and fix the query. |
 | Server aborted an excessively heavy query | `ServerException` code `159` (`TIMEOUT_EXCEEDED`) | The query exceeded `max_execution_time`. Raise the limit or optimize the query; do not retry unconditionally. The client does not retry it by default; add the `ServerTimeoutExceeded` fault cause to `client_retry_on_failures` to retry it. |
-| Transport connect/read timeout | `DataTransferException` / timeout | Often transient. A read is idempotent, so re-running the whole query is safe. |
-| Connection dropped **mid-stream** (after you began iterating) | `DataTransferException` while reading | You cannot resume from the middle — some rows were already consumed. Close the `QueryResponse` and re-run the entire query. Make consumers tolerant of re-reading from the start. |
+| Transport connect/read timeout before response headers | `ConnectionInitiationException` / `DataTransferException` | Often transient. A read is idempotent, so re-running the whole query is safe. |
+| Connection dropped or timed out **mid-stream** (after you began iterating) | `ClientException` (or `IOException` on `QueryResponse#getInputStream()`) | You cannot resume from the middle — some rows were already consumed. Close the `QueryResponse` and re-run the entire query. Make consumers tolerant of re-reading from the start. |
 
 See [integration-testing.md — Fetching Data](integration-testing.md#fetching-data) for read-path test scenarios to cover (data types, formats, failure handling).
 
@@ -1485,6 +1489,8 @@ A [`Session`](../client-v2/src/main/java/com/clickhouse/client/api/Session.java)
 
 > **Note on sessions behind a load balancer:** Using sessions behind a load balancer requires **server affinity** (sticky sessions). A session is pinned to a specific ClickHouse node; if a session-bound request is routed to a different node, it will fail. See the [Sessions example](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/Sessions.java).
 
+> **Note on timeouts and cancels:** a socket timeout and `cancelTransportRequest` do not stop the query on the server, and the session stays locked (`SESSION_IS_LOCKED`) until the query ends. See [Sessions](https://clickhouse.com/docs/integrations/language-clients/java/client#sessions) for how to free the session.
+
 ---
 
 ## Observability & Monitoring
@@ -1522,10 +1528,11 @@ This is the shared exception reference used by the read ([Step 6](#step-6--read-
 | Exception | Meaning | Typical cause |
 |-----------|---------|---------------|
 | [`ServerException`](../client-v2/src/main/java/com/clickhouse/client/api/ServerException.java) | ClickHouse rejected the request | Bad SQL, type mismatch, missing table; inspect `getCode()` for the CH error code, `isRetryable()`, and `getQueryId()` |
-| [`ClientException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientException.java) | Client-side failure | Serialization, reader/writer, or usage error |
+| [`ClientException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientException.java) | Client-side or response-reading failure | Serialization, format reader/writer, mid-stream response read failure, or usage error |
 | [`ClientMisconfigurationException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientMisconfigurationException.java) | Invalid configuration | Mixed auth mechanisms; runtime mechanism switch |
-| [`ConnectionInitiationException`](../client-v2/src/main/java/com/clickhouse/client/api/ConnectionInitiationException.java) | Could not establish a connection | Wrong endpoint, TLS handshake, proxy failure |
-| [`DataTransferException`](../client-v2/src/main/java/com/clickhouse/client/api/DataTransferException.java) | Failure while streaming the request/response body | Dropped connection mid-transfer |
+| [`ConnectionInitiationException`](../client-v2/src/main/java/com/clickhouse/client/api/ConnectionInitiationException.java) | Could not establish a connection | Wrong endpoint, connect/pool timeout, stale connection |
+| [`DataTransferException`](../client-v2/src/main/java/com/clickhouse/client/api/DataTransferException.java) | I/O failure while sending the request or awaiting response headers | Socket timeout or broken pipe during request execution |
+| [`TransportException`](../client-v2/src/main/java/com/clickhouse/client/api/TransportException.java) | Transport-protocol failure | TLS/SSL handshake or framing failure (`SSLException`) |
 
 ```java
 import com.clickhouse.client.api.Client;

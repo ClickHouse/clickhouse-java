@@ -18,7 +18,7 @@ import WideTableWrapper from "/snippets/components/WideTableWrapper/WideTableWra
 
 <View title="v0.8+">
 
-Java client library to communicate with a DB server through its protocols. The current implementation only supports the [HTTP interface](/concepts/features/interfaces/http).
+Java client library to communicate with a DB server through its protocols. The current implementation only supports the [HTTP interface](/concepts/features/connect-to-clickhouse/protocols/http).
 The library provides its own API to send requests to a server. The library also provides tools to work with different binary data formats (RowBinary* & Native*).
 
 ## Setup {#setup}
@@ -193,6 +193,7 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 | `useHttpCompression(boolean enabled)` | `enabled` - flag to enable/disable | Sets if HTTP compression should be used for client/server communications if corresponding options are enabled | - | - |
 | `appCompressedData(boolean enabled)` | `enabled` - flag to enable/disable | Tell client that compression will be handled by application. | `false` | `app_compressed_data` |
 | `setLZ4UncompressedBufferSize(int size)` | `size` - size in bytes | Sets size of a buffer that will receive uncompressed portion of a data stream. | `65536` | `compression.lz4.uncompressed_buffer_size` |
+| `setMaxCompressionBlockSize(int size)` | `size` - size in bytes (`1048576` to `1073741824`, i.e. 1 MiB to 1 GiB) | Sets the maximum uncompressed block size accepted when reading native compressed response blocks. | `67108864` | `compression.max_block_size` |
 | `disableNativeCompression` | `disable` - flag to disable | Disable native compression. If set to true then native compression will be disabled. | `false` | `disable_native_compression` |
 
 </Tab>
@@ -237,7 +238,7 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 | Method | Arguments | Description | Default | Key |
 |--------|-----------|-------------|---------|-----|
 | `serverSetting(String name, String value)` | `name` - setting name<br/>`value` - setting value | Sets what settings to pass to server along with each query. Individual operation settings may override it. [List of settings](/concepts/features/configuration/settings/settings-query-level) | `none` | `none` |
-| `serverSetting(String name, Collection values)` | `name` - setting name<br/>`values` - setting values | Sets what settings to pass to server with multiple values, for example [roles](/concepts/features/interfaces/http#setting-role-with-query-parameters) | `none` | `none` |
+| `serverSetting(String name, Collection values)` | `name` - setting name<br/>`values` - setting values | Sets what settings to pass to server with multiple values, for example [roles](/concepts/features/connect-to-clickhouse/protocols/http#setting-role-with-query-parameters) | `none` | `none` |
 | `setOption("custom_settings_prefix", value)` | `value` - prefix string | Sets the prefix for custom settings passed to the server. Should be aligned with the server configuration. See [ClickHouse Docs](/concepts/features/configuration/settings/settings-query-level#custom_settings). | `custom_` | `custom_settings_prefix` |
 
 </Tab>
@@ -322,6 +323,32 @@ querySettings.setQueryId("some-query-id");
 QuerySettings querySettings = new QuerySettings();
 querySettings.logComment("some-comment");
 ```
+
+### Sessions {#sessions}
+
+A ClickHouse [HTTP session](/concepts/features/connect-to-clickhouse/protocols/http) keeps the `SET` settings and the temporary tables of its queries. `Client.Builder#setSessionId` sets the session ID for all operations of the client. `QuerySettings#setSessionId` sets it for one operation. The server runs only one query at a time in a session. A query that starts while another query of the session runs fails with `ServerException` code `373` (`SESSION_IS_LOCKED`).
+
+A socket timeout (`Client.Builder#setSocketTimeout`, `Client#setNetworkTimeout`, `QuerySettings#setNetworkTimeout`) and `Client#cancelTransportRequest` stop the request on the client only. The server continues the query until it ends, or until it fails to send data to the closed connection. Thus, a query that sends no data before it ends (for example, an aggregation) runs to its end. Until then, each query of the session fails with `SESSION_IS_LOCKED`.
+
+With `Client.Builder#useAsyncRequests(true)`, a timeout on the returned `CompletableFuture` does not stop the request: the request and the query continue, and the session stays locked until the query ends. The timeout of `Client.Builder#setExecutionTimeout` (for example, in `queryAll`) is such a timeout.
+
+The server applies the setting `cancel_http_readonly_queries_on_client_close` only to queries with `readonly` > 0. The client sends the queries with `POST`, so with the default `readonly=0`, the setting has no effect.
+
+To free the session, stop the query on the server with `KILL QUERY ... SYNC`. Send it in an operation without the session (`QuerySettings#clearSession`): a `KILL QUERY` in the session fails with `SESSION_IS_LOCKED` too. The query must have a query ID that the application knows (`QuerySettings#setQueryId`):
+
+```java showLineNumbers
+QuerySettings noSession = new QuerySettings().clearSession();
+try (QueryResponse response = client.query("KILL QUERY WHERE query_id = {id:String} SYNC",
+        Collections.singletonMap("id", queryId), noSession).get()) {
+    // the server stopped the query: the session is free
+}
+```
+
+- `SYNC` makes `KILL QUERY` wait until the query stops. Without it, the next query of the session can still fail.
+- When the query already ended, servers 26.11 and later return `NOTHING_TO_KILL` (code `785`). See the setting `kill_throw_if_noop` in [KILL](/reference/statements/kill).
+- `KILL QUERY` stops only the queries of the server that gets it. Behind a load balancer, use `KILL QUERY ON CLUSTER <cluster>` with a cluster that has the server of the session. `ON CLUSTER` needs distributed DDL, and it does not return `NOTHING_TO_KILL`.
+
+You can also set a server limit that is shorter than the socket timeout: `QuerySettings#setMaxExecutionTime` (in seconds). The server stops the query at the limit with `TIMEOUT_EXCEEDED` (code `159`), and the session is free.
 
 ### Server Settings {#server-settings}
 
@@ -608,6 +635,10 @@ Writer Interface: `com.clickhouse.client.api.data_formats.ClickHouseBinaryFormat
 - **Containers (`Array`, `Tuple`, `Map`, `Nested`):** `getList(...)` reads any `Array` as `List<T>`, primitive array getters (`getIntArray`, `getDoubleArray`, etc.) read 1D primitive arrays, and `getObjectArray(...)` reads any 1D or multidimensional array as `Object[]`. `Tuple` is read via `getTuple(...)` as `Object[]` (and accepts `Object[]` or `List<?>` on write and in POJO mapping).
 - **Enums:** `Enum8` and `Enum16` can be read/written by label (`String`) or numeric value (`getEnum8`/`getEnum16`/`getInteger`).
 - **Decimals:** `Decimal` and `Decimal32`/`64`/`128`/`256` map to `BigDecimal` to preserve scale and precision.
+- **`JSON`** (in the `RowBinary` formats; for `Native`, see [#3526](https://github.com/ClickHouse/clickhouse-java/issues/3526)): By default, the reader returns a `JSON` value as a `Map<String, Object>`. To get the JSON text as a `String`, set the server setting `output_format_binary_write_json_as_string=1` on the client (`Client.Builder#serverSetting`) or on the operation (`QuerySettings#serverSetting`).
+  - The reader takes the layout of `JSON` values (also in `Array(JSON)`) only from this setting of the client or of the operation. The server can get another value from a `SETTINGS` clause, from a `SET` statement in a session, or from the settings of the user, of its roles or of its settings profile. Then the server writes a layout that the reader does not expect: the result can have no rows or wrong values with no error, or the read fails, for example with `Failed to read value for column <name>` ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)).
+  - When the settings of the user, of its roles or of its profile set this setting, set the same value on the client or on the operation. Do not change the setting in a `SETTINGS` clause or with `SET`.
+  - A user with `readonly=1` can send only the value that its settings give. Another value fails with `Cannot modify 'output_format_binary_write_json_as_string' setting in readonly mode`. To read the other layout, change the value in the settings of the user, of its roles or of its profile, and set the same value on the client. Or let the user change only this setting with a `changeable_in_readonly` constraint, for example `SETTINGS readonly = 1, output_format_binary_write_json_as_string CHANGEABLE_IN_READONLY` in `CREATE USER` or `CREATE SETTINGS PROFILE`. This constraint needs `access_control_improvements.settings_constraints_replace_previous` in the server configuration, which the default configuration enables (see [Constraints on Settings](/concepts/features/configuration/settings/constraints-on-settings)). Do not give the user `readonly=2`: such a user can change every setting except `readonly`, also the limits that its profile sets, for example `max_execution_time` and `max_memory_usage`.
 
 When reading or writing data programmatically, favor the canonical Java type above for portability.
 
@@ -892,6 +923,27 @@ try {
 }
 ```
 
+### killQuery(String queryId) {#killquerystring-queryid}
+
+Stops a query on the server: sends [`KILL QUERY`](/reference/statements/kill#kill-query) `WHERE query_id = '<queryId>'`. The client sends it without the session ID (see [Sessions](#sessions)): in the session of the query, the server rejects it with `SESSION_IS_LOCKED`. The `KILL QUERY` has a random query ID, and it runs in the calling thread (also with async operations) on a connection of the pool. The method returns when the `KILL QUERY` ended. It does not wait until the query stops (no `SYNC`), and it does not tell if a query was found. When the query does not run (it ended or did not start), the method does not throw an error: it ignores the `NOTHING_TO_KILL` error that ClickHouse 26.11 and later return (setting [`kill_throw_if_noop`](/reference/settings/session-settings/other#kill_throw_if_noop)).
+
+**Signatures**
+
+```java
+void killQuery(String queryId)
+void killQuery(String queryId, String clusterName)
+```
+
+**Parameters**
+
+`queryId` - ID of the query to stop, for example `QueryResponse#getQueryId()`.
+
+`clusterName` - name of the cluster, or `null`. With a cluster name, the client sends `KILL QUERY ON CLUSTER <clusterName>`: each server of the cluster gets the `KILL QUERY`, and the server that runs the query stops it. Use it when the connections of the client can go to different servers of the cluster, for example through a load balancer or on ClickHouse Cloud (cluster `default`): a `KILL QUERY` stops a query only on the server that gets it. The server runs `ON CLUSTER` as a distributed DDL query: it needs Keeper and the grants `CLUSTER` and `KILL QUERY`, and the method returns when the servers of the cluster ran the `KILL QUERY`. When they did not run it in [`distributed_ddl_task_timeout`](/reference/settings/session-settings/distributed-ddl#distributed_ddl_task_timeout), the server returns an error (with the default `distributed_ddl_output_mode`: code `159`, `TIMEOUT_EXCEEDED`), and the servers run the `KILL QUERY` later.
+
+**Examples**
+
+See [Closing a Response Before the End](#closing-a-response-before-the-end).
+
 ### QuerySettings {#querysettings}
 
 Configuration options for query operations.
@@ -929,6 +981,41 @@ This object should be closed as soon as possible to release a connection because
 | `OperationMetrics getMetrics()`     | Returns object with operation metrics.                                                              |
 | `String getQueryId()`               | Returns query ID assigned for the operation by the application (through operation settings or by server). |
 | `TimeZone getTimeZone()`            | Returns timezone that should be used for handling Date/DateTime types in the response.               |
+
+#### Closing a Response Before the End {#closing-a-response-before-the-end}
+
+If the application closes a `QueryResponse` before it reads all rows, the client reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `close()` of the reader or of the `InputStream` of the response, and to `close()` of `Records`. The server does not stop the query: it sends the full result. Thus, for a large result, `close()` can take as long as the full query.
+
+To make this time short:
+- Add `LIMIT` to the query when the application needs only some rows.
+- Set a limit on the server: [`max_result_rows`](/reference/settings/session-settings/max-result#max_result_rows) with [`result_overflow_mode`](/reference/settings/session-settings/other#result_overflow_mode) `'break'` (with the default `'throw'`, the query fails when the result gets to the limit), or `QuerySettings#setMaxExecutionTime(seconds)`.
+- To stop a query that runs, call [`killQuery`](#killquerystring-queryid) with its query ID while the response closes. The server stops the query, and `close()` reads only the data that the server sent before it stopped:
+
+```java
+try (QueryResponse response = client.query(sql).get()) {
+    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+    while (reader.hasNext()) {
+        reader.next();
+        // process row data
+        if (noMoreRowsNeeded()) {
+            CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(response.getQueryId()));
+            response.close(); // reads the rest of the response until the server stops the query
+            kill.join();
+            break;
+        }
+    }
+}
+```
+
+Call `killQuery` at the same time as `close()`, not before it. While the application does not read, the server waits until it can write the next data, and it can stop the query only after this write. A `killQuery` before `close()` then waits up to `http_send_timeout` (default 30 seconds), and `close()` then fails. `killQuery` uses a second connection of the pool: when all connections of the pool can be in use, call `killQuery` on a second `Client`.
+
+A `KILL QUERY` stops a query only on the server that gets it. When the connections of the client can go to different servers of a cluster (for example, through a load balancer, or on ClickHouse Cloud with the cluster `default`), give the name of the cluster. The client then sends `KILL QUERY ON CLUSTER`, and the server of the cluster that runs the query stops it:
+
+```java
+CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(response.getQueryId(), "my_cluster"));
+```
+
+With `wait_end_of_query` (`QuerySettings#waitEndOfQuery`, and always for `queryRecords`), the server makes the full result before it sends the first row. A `KILL QUERY` then does not stop the transfer of the result, and `killQuery` does not make `close()` shorter: use `LIMIT` or a limit on the server.
 
 ### Examples {#examples}
 
@@ -1300,7 +1387,7 @@ The client supports two wire-level compression mechanisms and an application pas
 
 | Mode | How it works on the wire | Supported algorithms | Read (Server → Client) | Write (Client → Server) |
 |------|--------------------------|----------------------|------------------------|-------------------------|
-| **ClickHouse Native Block Compression** *(default when `useHttpCompression` is `false`)* | Uses ClickHouse's native 25-byte framed block format with `CityHash128` checksums via query parameters `compress=1` (read) and `decompress=1` (write). | `LZ4`, `ZSTD` ([`CompressionMethod`](../client-v2/src/main/java/com/clickhouse/client/api/CompressionMethod.java)) | **Enabled by default** (`compress=true`). Automatically decompresses both `LZ4` (`0x82`) and `ZSTD` (`0x90`) blocks returned by the server. | **Disabled by default** (`decompress=false`). When enabled, compresses blocks using `ZSTD` by default (configurable to `LZ4` via `compressionMethod(...)`). |
+| **ClickHouse Native Block Compression** *(default when `useHttpCompression` is `false`)* | Uses ClickHouse's native 25-byte framed block format with `CityHash128` checksums via query parameters `compress=1` (read) and `decompress=1` (write). | `LZ4`, `ZSTD` ([`CompressionMethod`](https://github.com/ClickHouse/clickhouse-java/blob/main/client-v2/src/main/java/com/clickhouse/client/api/CompressionMethod.java)) | **Enabled by default** (`compress=true`). Automatically decompresses both `LZ4` (`0x82`) and `ZSTD` (`0x90`) blocks returned by the server. | **Disabled by default** (`decompress=false`). When enabled, compresses blocks using `ZSTD` by default (configurable to `LZ4` via `compressionMethod(...)`). |
 | **HTTP Compression** *(`useHttpCompression(true)`)* | Uses standard HTTP headers (`Accept-Encoding` for reads, `Content-Encoding` for writes) with query parameter `enable_http_compression=1`. | `lz4` *(default)*, `zstd`, `gzip`, `deflate` | Sends `Accept-Encoding: lz4` by default; override per-client or per-query with `httpHeader("Accept-Encoding", "<algo>")`. | Sends `Content-Encoding: lz4` by default; override per-client or per-insert with `httpHeader("Content-Encoding", "<algo>")`. |
 | **Application-Compressed Data** *(`appCompressedData`)* | Streams pre-compressed payloads directly to the server with `enable_http_compression=1` and `Content-Encoding: <algo>` without re-compressing on the client. | `gzip`, `lz4`, `zstd`, `deflate`, `br`, `xz`, `bz2`, `snappy` *(any format supported by the ClickHouse server)* | N/A | Enabled via `InsertSettings.appCompressedData(true, "<algo>")`. |
 
@@ -1316,6 +1403,7 @@ Compression settings can be configured globally on `Client.Builder` or overridde
 | `client.use_http_compression` (`USE_HTTP_COMPRESSION`) | `useHttpCompression(boolean)` | `InsertSettings.useHttpCompression(boolean)` / `QuerySettings.setOption("client.use_http_compression", boolean)` | `false` | Read & Write | Switches from ClickHouse native block compression to standard HTTP header-based compression (`enable_http_compression=1`). |
 | `app_compressed_data` (`APP_COMPRESSED_DATA`) | `appCompressedData(boolean)` | `InsertSettings.appCompressedData(boolean, String)` | `false` | Write | Indicates the insert stream is already compressed by the application; sets `useHttpCompression(true)` and `Content-Encoding`. |
 | `compression.lz4.uncompressed_buffer_size` (`COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE`) | `setLZ4UncompressedBufferSize(int)` | `setOption("compression.lz4.uncompressed_buffer_size", int)` | `65536` (64 KB) | Read & Write | Uncompressed block buffer size (in bytes) for native block compression and decompression. |
+| `compression.max_block_size` (`COMPRESSION_MAX_BLOCK_SIZE`) | `setMaxCompressionBlockSize(int)` | `QuerySettings.setOption("compression.max_block_size", int)` | `67108864` (64 MiB) | Read (Native) | Maximum uncompressed block size in bytes (1 MiB to 1 GiB) accepted when reading native compressed response blocks. |
 | `disable_native_compression` (`DISABLE_NATIVE_COMPRESSION`) | `disableNativeCompression(boolean)` | Client-level only | `false` | Read & Write | Disables JNI/native `lz4-java` bindings (`LZ4Factory.fastestInstance()`) and falls back to the pure Java implementation (`LZ4Factory.fastestJavaInstance()`). |
 
 
@@ -1752,7 +1840,7 @@ for (GenericRecord record : records) {
 
 <View title="v0.7.x">
 
-Java client library to communicate with a DB server through its protocols. Current implementation supports only [HTTP interface](/concepts/features/interfaces/http). The library provides own API to send requests to a server.
+Java client library to communicate with a DB server through its protocols. Current implementation supports only [HTTP interface](/concepts/features/connect-to-clickhouse/protocols/http). The library provides own API to send requests to a server.
 
 <Warning>
 **Deprecation**
@@ -2071,7 +2159,7 @@ Java client provides configuration options to set up failover and retry behavior
 |-------------------------|---------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | failover                | `0`     | Maximum number of times a failover can happen for a request. Zero or a negative value means no failover. Failover sends the failed request to a different node (according to the load-balancing policy) in order to recover from failover. |
 | retry                   | `0`     | Maximum number of times retry can happen for a request. Zero or a negative value means no retry. Retry sends a request to the same node and only if the ClickHouse server returns the `NETWORK_ERROR` error code                               |
-| repeat_on_session_lock  | `true`  | Whether to repeat execution when the session is locked until timed out(according to `session_timeout` or `connect_timeout`). The failed request is repeated if the ClickHouse server returns the `SESSION_IS_LOCKED` error code               |
+| repeat_on_session_lock  | `true`  | Whether to repeat execution when the session is locked until timed out(according to `session_timeout` or `connect_timeout`). The failed request is repeated if the ClickHouse server returns the `SESSION_IS_LOCKED` error code. After a `socket_timeout`, the server continues the query, and the session stays locked until the query ends. When `session_timeout` is `0` (the default) or less, the client repeats for at most `connect_timeout` (default `5000` ms). If the query runs longer, the next query fails with `SESSION_IS_LOCKED`. To free the session, send `KILL QUERY ... SYNC` for the query ID in a request that has no `session_id` |
 
 ### Adding custom HTTP headers {#v1-adding-custom-http-headers}
 

@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Properties;
@@ -126,6 +127,29 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
                 new Object[] { "UInt128", "0" },
                 new Object[] { "Int256", "0" },
                 new Object[] { "UInt256", "0" },
+        };
+    }
+
+    @DataProvider(name = "fixedStringValues")
+    private Object[][] getFixedStringValues() {
+        byte[] exact = "abcd".getBytes(StandardCharsets.UTF_8);
+        byte[] tooLong = "abcde".getBytes(StandardCharsets.UTF_8);
+        byte[] shorter = "ab".getBytes(StandardCharsets.UTF_8);
+        return new Object[][] {
+                new Object[] { "fixed", false, "FixedString(4)", "abcd", "abcde", "ab", "hex(x)" },
+                new Object[] { "fixed_bytes", false, "FixedString(4)", exact, tooLong, shorter, "hex(x)" },
+                new Object[] { "binary_string", true, "FixedString(4)", exact, tooLong, shorter, "hex(x)" },
+                new Object[] { "nullable", false, "Nullable(FixedString(4))", "abcd", "\u00e4\u00f6\u00fc", "ab",
+                        "hex(x)" },
+                new Object[] { "low_cardinality", false, "LowCardinality(FixedString(4))", "abcd", "abcde", "ab",
+                        "hex(x)" },
+                new Object[] { "array", false, "Array(FixedString(4))", new String[] { "abcd" },
+                        new String[] { "ab", "abcde" }, new String[] { "ab" },
+                        "arrayStringConcat(arrayMap(v -> hex(v), x), ',')" },
+                new Object[] { "tuple", false, "Tuple(String, FixedString(4))", Arrays.asList("t", "abcd"),
+                        Arrays.asList("t", "abcde"), Arrays.asList("t", "ab"), "hex(tupleElement(x, 2))" },
+                new Object[] { "map", false, "Map(String, FixedString(4))", Collections.singletonMap("k", "abcd"),
+                        Collections.singletonMap("k", "abcde"), Collections.singletonMap("k", "ab"), "hex(x['k'])" },
         };
     }
 
@@ -331,6 +355,210 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
             }
             Assert.assertFalse(rs.next(), "Should not have more than two rows");
         }
+    }
+
+    @Test(dataProvider = "fixedStringValues", groups = "integration")
+    public void testInsertFixedStringLongerThanLength(String suffix, boolean binaryString, String columnType,
+            Object exact, Object tooLong, Object shorter, String hexExpr) throws SQLException {
+        String tableName = "test_insert_fixed_string_too_long_" + suffix;
+        Properties props = new Properties();
+        props.setProperty("use_binary_string", Boolean.toString(binaryString));
+        try (Connection conn = newConnection(props); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x %2$s, n Int32) ORDER BY id", tableName, columnType));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                setFixedStringRow(ps, 1, exact, 10);
+                ps.addBatch();
+                setFixedStringRow(ps, 2, tooLong, 20);
+                SQLException e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                Assert.assertEquals(e.getSQLState(), "HY000");
+                Assert.assertEquals(e.getCause().getClass(), IllegalArgumentException.class);
+                setFixedStringRow(ps, 3, shorter, 30);
+                ps.addBatch();
+                Assert.assertEquals(ps.executeBatch(), new int[] { 1, 1 });
+
+                setFixedStringRow(ps, 4, tooLong, 40);
+                e = Assert.expectThrows(SQLException.class, ps::executeUpdate);
+                Assert.assertEquals(e.getSQLState(), "HY000");
+                Assert.assertEquals(e.getCause().getClass(), IllegalArgumentException.class);
+                setFixedStringRow(ps, 5, exact, 50);
+                Assert.assertEquals(ps.executeUpdate(), 1);
+            }
+
+            checkFixedStringRows(s, tableName, hexExpr,
+                    new Object[][] { { 1, "61626364", 10 }, { 3, "61620000", 30 }, { 5, "61626364", 50 } });
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringInTextFormat() throws SQLException {
+        String tableName = "test_insert_fixed_string_text_format";
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x FixedString(4), n Int32) ORDER BY id", tableName));
+            try (PreparedStatement ps = conn.prepareStatement(String.format("insert into %s select * from "
+                    + "input('id UInt8, x FixedString(4), n Int32') format TabSeparated", tableName))) {
+                setFixedStringRow(ps, 1, "\\x41\\x42\\x43\\x44", 10);
+                ps.addBatch();
+                setFixedStringRow(ps, 2, "ab", 20);
+                ps.addBatch();
+                Assert.assertEquals(ps.executeBatch(), new int[] { 1, 1 });
+            }
+            checkFixedStringRows(s, tableName, "hex(x)", new Object[][] { { 1, "41424344", 10 }, { 2, "61620000", 20 } });
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringFromEnumeration() throws SQLException {
+        String tableName = "test_insert_fixed_string_enumeration";
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x Tuple(Array(FixedString(4)), UInt8), n Int32) ORDER BY id",
+                    tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                setFixedStringRow(ps, 1, Arrays.asList(Collections.enumeration(Arrays.asList("ab", "wxyz")), 17), 10);
+                Assert.assertEquals(ps.executeUpdate(), 1);
+            }
+            checkFixedStringRows(s, tableName,
+                    "concat(arrayStringConcat(arrayMap(v -> hex(v), tupleElement(x, 1)), ','), ';', "
+                            + "toString(tupleElement(x, 2)))",
+                    new Object[][] { { 1, "61620000,7778797A;17", 10 } });
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringRetryAfterRejection() throws SQLException {
+        String tableName = "test_insert_fixed_string_retry";
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(t Tuple(Array(String), UInt8), x FixedString(2), n Int32) ORDER BY n",
+                    tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                ps.setObject(1, Arrays.asList(Collections.enumeration(Arrays.asList("a", "b")), 7));
+                ps.setString(2, "abc");
+                ps.setInt(3, 15);
+                Assert.assertThrows(SQLException.class, ps::addBatch);
+                ps.setString(2, "xy");
+                SQLException e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                Assert.assertTrue(e.getMessage().startsWith("Missing value for parameter #1"), e.getMessage());
+                ps.setObject(1, Arrays.asList(Collections.enumeration(Arrays.asList("a", "b")), 7));
+                e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                Assert.assertTrue(e.getMessage().startsWith("Missing value for parameter #3"), e.getMessage());
+                ps.setInt(3, 15);
+                ps.addBatch();
+                Assert.assertEquals(ps.executeBatch(), new int[] { 1 });
+            }
+            try (ResultSet rs = s.executeQuery(String.format("select toString(t), x, n from %s%s", tableName,
+                    isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "(['a','b'],7)");
+                Assert.assertEquals(rs.getString(2), "xy");
+                Assert.assertEquals(rs.getInt(3), 15);
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringLargeRows() throws SQLException {
+        String tableName = "test_insert_fixed_string_large_rows";
+        int[] lengths = new int[] { 1, 20000, 1, 30000, 20000, 1, 9000 };
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x FixedString(4), p String) ORDER BY id", tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                for (int i = 0; i < lengths.length; i++) {
+                    char[] p = new char[lengths[i]];
+                    Arrays.fill(p, (char) ('a' + i));
+                    ps.setInt(1, i);
+                    ps.setString(2, "abcd");
+                    ps.setString(3, new String(p));
+                    ps.addBatch();
+                }
+                Assert.assertEquals(ps.executeBatch().length, lengths.length);
+            }
+            try (ResultSet rs = s.executeQuery(String.format("select id, x, length(p), "
+                    + "countSubstrings(p, substring(p, 1, 1)) from %s order by id%s", tableName,
+                    isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                for (int i = 0; i < lengths.length; i++) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), i);
+                    Assert.assertEquals(rs.getString(2), "abcd");
+                    Assert.assertEquals(rs.getInt(3), lengths[i]);
+                    Assert.assertEquals(rs.getInt(4), lengths[i]);
+                }
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = "integration")
+    public void testInsertFixedStringBatchClearedAfterCopyFailure() throws SQLException {
+        String tableName = "test_insert_fixed_string_copy_failure";
+        char[] payload = new char[1024 * 1024];
+        Arrays.fill(payload, 'p');
+        try (Connection conn = newConnection(new Properties()); Statement s = conn.createStatement()) {
+            s.execute(String.format("drop table if exists %1$s; "
+                    + "create table %1$s(id UInt8, x FixedString(4), p String) ORDER BY id", tableName));
+            try (PreparedStatement ps = conn
+                    .prepareStatement(String.format("insert into %s values(?, ?, ?)", tableName))) {
+                ps.setInt(1, 1);
+                ps.setString(2, "abcd");
+                ps.setString(3, "p");
+                ps.addBatch();
+                ps.setInt(1, 2);
+                ps.setString(2, "abcd");
+                ps.setString(3, new String(payload));
+                SQLException e;
+                // the copy of the row to the batch stream fails when the thread is interrupted
+                Thread.currentThread().interrupt();
+                try {
+                    e = Assert.expectThrows(SQLException.class, ps::addBatch);
+                } finally {
+                    Thread.interrupted();
+                }
+                Assert.assertEquals(e.getMessage(), "Failed to add the row to the batch, so the batch is cleared");
+                Assert.assertEquals(ps.executeBatch(), new int[0]);
+                ps.setInt(1, 3);
+                ps.setString(2, "abcd");
+                ps.setString(3, "p");
+                Assert.assertEquals(ps.executeUpdate(), 1);
+            }
+            try (ResultSet rs = s.executeQuery(String.format("select id from %s%s", tableName,
+                    isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), 3);
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    private void checkFixedStringRows(Statement s, String tableName, String hexExpr, Object[][] rows)
+            throws SQLException {
+        try (ResultSet rs = s.executeQuery(String.format("select id, %s, n from %s order by id%s", hexExpr, tableName,
+                isCloud() ? " SETTINGS select_sequential_consistency=1" : ""))) {
+            for (Object[] row : rows) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), row[0]);
+                Assert.assertEquals(rs.getString(2), row[1]);
+                Assert.assertEquals(rs.getInt(3), row[2]);
+            }
+            Assert.assertFalse(rs.next());
+        }
+    }
+
+    private void setFixedStringRow(PreparedStatement ps, int id, Object value, int n) throws SQLException {
+        ps.setInt(1, id);
+        if (value instanceof byte[]) {
+            ps.setBytes(2, (byte[]) value);
+        } else {
+            ps.setObject(2, value);
+        }
+        ps.setInt(3, n);
     }
 
     @Test(groups = "integration")

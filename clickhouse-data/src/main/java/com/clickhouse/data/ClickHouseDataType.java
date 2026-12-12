@@ -279,6 +279,8 @@ public enum ClickHouseDataType implements SQLType {
 
     public static final byte TUPLE_WITH_NAMES_BIN_TAG = 0x20;
 
+    public static final byte QBIT_WITH_STRIDE_BIN_TAG = 0x37;
+
     @Override
     public String getName() {
         return name();

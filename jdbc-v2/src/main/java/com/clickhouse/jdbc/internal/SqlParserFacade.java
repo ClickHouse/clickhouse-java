@@ -96,6 +96,7 @@ public abstract class SqlParserFacade {
                 tableName = String.format("%s.%s", parsedStmt.getDatabase(), parsedStmt.getTable());
             }
             stmt.setTable(tableName);
+            stmt.setTableIdentifier(parsedStmt.getTableIdentifier());
             stmt.setInsertWithSelect(parsedStmt.containsKeyword("SELECT") && (parsedStmt.getStatementType() == StatementType.INSERT));
             stmt.setAssignValuesGroups(parsedStmt.getValueGroups());
 
@@ -497,6 +498,8 @@ public abstract class SqlParserFacade {
                     return;
                 }
                 
+                parsedStatement.setTableIdentifier(tableId.getText());
+
                 // Table is always the standalone identifier (last part)
                 if (tableId.identifier() != null) {
                     parsedStatement.setTable(ClickHouseSqlUtils.unescape(tableId.identifier().getText()));

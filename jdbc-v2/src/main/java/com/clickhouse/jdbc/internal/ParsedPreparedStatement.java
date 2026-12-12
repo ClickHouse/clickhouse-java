@@ -12,6 +12,8 @@ public final class ParsedPreparedStatement {
     
     private String database;
 
+    private String tableIdentifier;
+
     private String useDatabase;
 
     private String[] insertColumns;
@@ -94,6 +96,18 @@ public final class ParsedPreparedStatement {
 
     public String getDatabase() {
         return database;
+    }
+
+    /**
+     * Returns the table identifier as the statement writes it, with the database and the quotes. Unlike
+     * {@link #getTable()}, it names the same table in SQL that the driver builds.
+     */
+    public String getTableIdentifier() {
+        return tableIdentifier;
+    }
+
+    public void setTableIdentifier(String tableIdentifier) {
+        this.tableIdentifier = tableIdentifier;
     }
 
     public void setDatabase(String database) {
