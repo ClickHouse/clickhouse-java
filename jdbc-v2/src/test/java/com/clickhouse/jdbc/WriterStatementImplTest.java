@@ -25,10 +25,14 @@ import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.sql.Blob;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.JDBCType;
+import java.sql.NClob;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLXML;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Time;
@@ -221,6 +225,62 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             Assert.assertEquals(rs.getInt("alen"), 2);
             Assert.assertEquals(rs.getString("acat"), "1,2");
             Assert.assertEquals(rs.getInt("tail"), 7);
+        }
+    }
+
+    @FunctionalInterface
+    private interface NullSetter {
+        void set(PreparedStatement stmt, int index) throws SQLException;
+    }
+
+    @DataProvider(name = "nullValueSetters")
+    public static Object[][] nullValueSetters() {
+        return new Object[][] {
+                {"setArray", "v Array(Int32) DEFAULT [1, 2]",
+                        (NullSetter) (stmt, index) -> stmt.setArray(index, null), "[1,2]"},
+                {"setClob", "v Nullable(String)",
+                        (NullSetter) (stmt, index) -> stmt.setClob(index, (Clob) null), null},
+                {"setNClob", "v Nullable(String)",
+                        (NullSetter) (stmt, index) -> stmt.setNClob(index, (NClob) null), null},
+                {"setBlob", "v Nullable(String)",
+                        (NullSetter) (stmt, index) -> stmt.setBlob(index, (Blob) null), null},
+                {"setSQLXML", "v Nullable(String)",
+                        (NullSetter) (stmt, index) -> stmt.setSQLXML(index, (SQLXML) null), null},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "nullValueSetters")
+    public void testWriterNullValueSettersStoreNull(String setterName, String column, NullSetter setter,
+                                                    String expected) throws Exception {
+        String table = "writer_stmt_null_setter_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("DROP TABLE IF EXISTS " + table);
+        runQuery("CREATE TABLE " + table + " (id Int32, " + column + ", tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
+            Assert.assertTrue(stmt instanceof WriterStatementImpl, setterName);
+            stmt.setInt(1, 1);
+            setter.set(stmt, 2);
+            stmt.setInt(3, 7);
+            Assert.assertEquals(stmt.executeUpdate(), 1, setterName);
+        }
+
+        try (Connection connection = getJdbcConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT id, toString(v) AS v, isNull(v) AS v_is_null, tail FROM "
+                     + table)) {
+            Assert.assertTrue(rs.next(), setterName);
+            Assert.assertEquals(rs.getInt("id"), 1, setterName);
+            if (expected == null) {
+                Assert.assertEquals(rs.getInt("v_is_null"), 1, setterName);
+            } else {
+                Assert.assertEquals(rs.getString("v"), expected, setterName);
+            }
+            Assert.assertEquals(rs.getInt("tail"), 7, setterName);
+            Assert.assertFalse(rs.next(), setterName);
         }
     }
 
