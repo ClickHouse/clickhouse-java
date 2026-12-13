@@ -2,6 +2,7 @@ package com.clickhouse.jdbc.metadata;
 
 import com.clickhouse.client.ClickHouseServerForTest;
 import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseVersion;
 import com.clickhouse.jdbc.ClientInfoProperties;
@@ -633,7 +634,7 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "metadataPatternArguments")
     public static Object[][] metadataPatternArguments() {
-        final String schemaWithQuote = QUOTED_NAME_SCHEMA;
+        final String schemaWithQuote = quotedNameSchema();
         final String tableWithQuote = QUOTED_NAME_TABLE;
         final String injection = "nomatch' OR '1'='1";
 
@@ -668,8 +669,8 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
         }
 
         try (Connection conn = getJdbcConnection()) {
-            createQuotedNameFixture(conn);
             try {
+                createQuotedNameFixture(conn);
                 DatabaseMetaData dbmd = conn.getMetaData();
                 int rows = 0;
                 try (ResultSet rs = call.apply(dbmd, schemaPattern, namePattern)) {
@@ -685,24 +686,36 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
         }
     }
 
-    /** Deliberately contains a single quote, and no {@code _} so that LIKE matches it exactly. */
-    private static final String QUOTED_NAME_SCHEMA = "mdquotea'b";
+    /**
+     * Deliberately contains a single quote. Starts with the name of the test database, so that each test run has its
+     * own fixture (the runs on ClickHouse Cloud share one service) and {@code cloud-cleanup.yml} drops a leftover.
+     * The {@code _} of that name are LIKE wildcards, but no other database has the same characters at the other
+     * positions, so LIKE matches it exactly.
+     */
+    private static String quotedNameSchema() {
+        return getDatabase() + "_mdquotea'b";
+    }
 
     private static final String QUOTED_NAME_TABLE = "t'1";
 
     private static void createQuotedNameFixture(Connection conn) throws SQLException {
+        String schema = quotedNameSchema();
+        String schemaCondition = "name = " + SQLUtils.enquoteLiteral(schema);
         try (Statement stmt = conn.createStatement()) {
-            stmt.executeUpdate("DROP DATABASE IF EXISTS `mdquotea'b`" + onCluster());
-            waitForAllCloudReplicas("databases", "name = 'mdquotea\\'b'", 0);
-            stmt.executeUpdate("CREATE DATABASE IF NOT EXISTS `mdquotea'b`" + onCluster());
-            stmt.executeUpdate("CREATE TABLE IF NOT EXISTS `mdquotea'b`.`t'1`" + onCluster() + " (id Int32, v String) ORDER BY id");
-            waitForAllCloudReplicas("tables", "database = 'mdquotea\\'b' AND name = 't\\'1'", 1);
+            stmt.executeUpdate("DROP DATABASE IF EXISTS `" + schema + "`" + onCluster());
+            waitForAllCloudReplicas("databases", schemaCondition, 0);
+            stmt.executeUpdate("CREATE DATABASE IF NOT EXISTS `" + schema + "`" + onCluster());
+            waitForAllCloudReplicas("databases", schemaCondition, 1);
+            stmt.executeUpdate("CREATE TABLE IF NOT EXISTS `" + schema + "`.`" + QUOTED_NAME_TABLE + "`" + onCluster()
+                    + " (id Int32, v String) ORDER BY id");
+            waitForAllCloudReplicas("tables", "database = " + SQLUtils.enquoteLiteral(schema)
+                    + " AND name = " + SQLUtils.enquoteLiteral(QUOTED_NAME_TABLE), 1);
         }
     }
 
     private static void dropQuotedNameFixture(Connection conn) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
-            stmt.executeUpdate("DROP DATABASE IF EXISTS `mdquotea'b`" + onCluster());
+            stmt.executeUpdate("DROP DATABASE IF EXISTS `" + quotedNameSchema() + "`" + onCluster());
         }
     }
 

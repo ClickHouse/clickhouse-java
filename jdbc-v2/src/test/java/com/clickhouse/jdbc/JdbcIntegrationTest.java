@@ -135,17 +135,15 @@ public abstract class JdbcIntegrationTest extends BaseIntegrationTest {
      * from a system table. Does nothing outside ClickHouse Cloud: in cluster mode, {@code ON CLUSTER} DDL waits for
      * the replicas. Every replica must answer the check. The test fails after 100 attempts (at least 10 s) if a
      * replica does not match.
+     *
+     * @param condition SQL condition on the columns of the system table; a name in it is an SQL string literal
      */
     protected static void waitForAllCloudReplicas(String table, String condition, int expectedRows) {
         if (!ClickHouseServerForTest.isCloud()) {
             return;
         }
         try (Client client = newReplicaCheckClient()) {
-            int replicaCount = client.queryAll(
-                    "SELECT toInt32(count()) AS replicas FROM system.clusters WHERE cluster = 'default'")
-                    .get(0).getInteger("replicas");
-            ClickHouseServerForTest.waitForAllReplicas("default", replicaCount, table, condition, expectedRows,
-                    replicaQuery(client));
+            ClickHouseServerForTest.waitForAllCloudReplicas(table, condition, expectedRows, replicaQuery(client));
         }
     }
 
