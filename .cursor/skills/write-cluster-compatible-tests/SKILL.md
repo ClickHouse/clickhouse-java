@@ -55,6 +55,20 @@ stmt.execute("INSERT INTO " + table + " VALUES (1, 'a')");
 
 The table must be in the client's default database (for `jdbc-v2`: `getDatabase()`), with a replicated engine (the default engine, or an explicit `Replicated*MergeTree`), and not `ON CLUSTER`. Pass the bare table name, without the database and without double quotes (one pair of backquotes is accepted). Otherwise the wait fails the test after about 10 s.
 
+### Reading Metadata Right After DDL on ClickHouse Cloud
+
+On ClickHouse Cloud (`TEST_CLICKHOUSE_SECURE=true`), each request can also go to another replica, and a replica shows a database or table that another replica created or dropped some time later. `select_sequential_consistency=1` (`readYourWritesSettings()`) does not cover this. In `jdbc-v2`, after DDL whose result the next request reads from a system table (for example `DatabaseMetaData`), call `JdbcIntegrationTest.waitForAllCloudReplicas` (it does nothing outside Cloud):
+
+```java
+stmt.executeUpdate("DROP DATABASE IF EXISTS db");
+waitForAllCloudReplicas("databases", "name = 'db'", 0);
+stmt.executeUpdate("CREATE DATABASE db");
+stmt.executeUpdate("CREATE TABLE db.t (id Int32) ORDER BY id");
+waitForAllCloudReplicas("tables", "database = 'db' AND name = 't'", 1);
+```
+
+When a test drops and creates the same name again, also wait after the `DROP`: else a replica that has not yet applied the earlier `DROP` still shows the old table and the wait after `CREATE TABLE` passes too early.
+
 ## Users, Roles, Profiles, and Grants
 
 The cluster uses a Keeper-backed `<replicated>` user directory that propagates asynchronously across replicas.

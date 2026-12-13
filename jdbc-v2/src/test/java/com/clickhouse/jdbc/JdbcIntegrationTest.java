@@ -122,17 +122,45 @@ public abstract class JdbcIntegrationTest extends BaseIntegrationTest {
         if (!isCluster()) {
             return;
         }
+        try (Client client = newReplicaCheckClient()) {
+            BaseIntegrationTest.waitForAllReplicas(table, condition, expectedRows, replicaQuery(client));
+        }
+    }
+
+    /**
+     * Waits until each replica of the ClickHouse Cloud service returns {@code expectedRows} rows of
+     * {@code system.<table>} that match {@code condition}. On Cloud, each request can go to another replica, and a
+     * replica shows a database or table that another replica created or dropped some time later;
+     * {@link #readYourWritesSettings()} does not cover this. Call it after DDL whose result a later request reads
+     * from a system table. Does nothing outside ClickHouse Cloud: in cluster mode, {@code ON CLUSTER} DDL waits for
+     * the replicas. The test fails after about 10 s if a replica does not match.
+     */
+    protected static void waitForAllCloudReplicas(String table, String condition, int expectedRows) {
+        if (!ClickHouseServerForTest.isCloud()) {
+            return;
+        }
+        try (Client client = newReplicaCheckClient()) {
+            int replicaCount = client.queryAll(
+                    "SELECT toInt32(count()) AS replicas FROM system.clusters WHERE cluster = 'default'")
+                    .get(0).getInteger("replicas");
+            ClickHouseServerForTest.waitForAllReplicas("default", replicaCount, table, condition, expectedRows,
+                    replicaQuery(client));
+        }
+    }
+
+    private static Client newReplicaCheckClient() {
         ClickHouseNode node = ClickHouseServerForTest.getClickHouseNode(ClickHouseProtocol.HTTP,
                 ClickHouseServerForTest.isCloud(), ClickHouseNode.builder().build());
-        try (Client client = new Client.Builder()
+        return new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), ClickHouseServerForTest.isCloud())
                 .setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
-                .build()) {
-            BaseIntegrationTest.waitForAllReplicas(table, condition, expectedRows,
-                    sql -> client.queryAll(sql).stream().mapToLong(row -> row.getLong("matching_rows")).toArray());
-        }
+                .build();
+    }
+
+    private static ClickHouseServerForTest.ReplicaQuery replicaQuery(Client client) {
+        return sql -> client.queryAll(sql).stream().mapToLong(row -> row.getLong("matching_rows")).toArray();
     }
 
     /**

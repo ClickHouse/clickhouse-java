@@ -693,8 +693,10 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
     private static void createQuotedNameFixture(Connection conn) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("DROP DATABASE IF EXISTS `mdquotea'b`" + onCluster());
+            waitForAllCloudReplicas("databases", "name = 'mdquotea\\'b'", 0);
             stmt.executeUpdate("CREATE DATABASE IF NOT EXISTS `mdquotea'b`" + onCluster());
             stmt.executeUpdate("CREATE TABLE IF NOT EXISTS `mdquotea'b`.`t'1`" + onCluster() + " (id Int32, v String) ORDER BY id");
+            waitForAllCloudReplicas("tables", "database = 'mdquotea\\'b' AND name = 't\\'1'", 1);
         }
     }
 

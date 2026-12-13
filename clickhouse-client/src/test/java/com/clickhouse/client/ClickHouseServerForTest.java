@@ -309,15 +309,24 @@ public class ClickHouseServerForTest {
         if (!isCluster()) {
             return;
         }
+        waitForAllReplicas(ClusterClickHouseContainerStarter.CLUSTER_NAME, ClusterClickHouseContainerStarter.NODE_COUNT,
+                table, condition, expectedRows, query);
+    }
+
+    /**
+     * Same check as {@link #waitForAllReplicas(String, String, int, ReplicaQuery)} on the {@code replicaCount}
+     * replicas of {@code cluster}, in every test mode.
+     */
+    public static void waitForAllReplicas(String cluster, int replicaCount, String table, String condition,
+            int expectedRows, ReplicaQuery query) {
         String sql = "SELECT hostName() AS host, toInt64(countIf(" + condition + ")) AS matching_rows"
-                + " FROM clusterAllReplicas('" + ClusterClickHouseContainerStarter.CLUSTER_NAME + "', system." + table
-                + ") GROUP BY host";
+                + " FROM clusterAllReplicas('" + cluster + "', system." + table + ") GROUP BY host";
         String state = "";
         for (int attempt = 1; attempt <= REPLICA_CHECK_ATTEMPTS; attempt++) {
             try {
                 long[] counts = query.matchingRowCounts(sql);
                 state = Arrays.toString(counts);
-                if (hasRowsOnAllReplicas(counts, expectedRows)) {
+                if (hasRowsOnAllReplicas(counts, replicaCount, expectedRows)) {
                     return;
                 }
             } catch (Exception e) {
@@ -331,7 +340,7 @@ public class ClickHouseServerForTest {
             }
         }
         Assert.fail("Expected " + expectedRows + " rows matching [" + condition + "] in system." + table + " on all "
-                + ClusterClickHouseContainerStarter.NODE_COUNT + " replicas, but got " + state);
+                + replicaCount + " replicas, but got " + state);
     }
 
     private static long[] matchingRowCounts(ClickHouseClient client, ClickHouseNode server, String sql)
@@ -349,8 +358,8 @@ public class ClickHouseServerForTest {
         }
     }
 
-    private static boolean hasRowsOnAllReplicas(long[] counts, int expectedRows) {
-        if (counts.length != ClusterClickHouseContainerStarter.NODE_COUNT) {
+    private static boolean hasRowsOnAllReplicas(long[] counts, int replicaCount, int expectedRows) {
+        if (counts.length != replicaCount) {
             return false;
         }
         for (long count : counts) {
