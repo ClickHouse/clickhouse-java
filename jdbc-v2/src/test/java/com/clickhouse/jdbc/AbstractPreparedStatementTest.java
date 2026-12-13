@@ -111,11 +111,20 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     private final Set<String> matchedCatalogKnownIssues = ConcurrentHashMap.newKeySet();
 
     /**
-     * ClickHouse versions before 26.7 parse decimal float literals in {@code VALUES} inexactly
-     * (subnormal values can underflow to zero and some values shift by 1 ULP).
+     * The server parses decimal float literals in {@code VALUES} inexactly (subnormal values can underflow to zero and
+     * some values shift by 1 ULP) before 26.7, and from 26.7 when {@code precise_float_parsing} is off. The setting is
+     * on by default from 26.7, but a server can turn it off (the ClickHouse Cloud service of cloud.yml has it off).
      */
-    private boolean hasLegacyFloatLiteralParsing() {
-        return ClickHouseVersion.of(getServerVersion()).check("(,26.7)");
+    private boolean hasLegacyFloatLiteralParsing() throws SQLException {
+        if (ClickHouseVersion.of(getServerVersion()).check("(,26.7)")) {
+            return true;
+        }
+        try (Connection conn = getJdbcConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT toUInt8(getSetting('precise_float_parsing'))")) {
+            assertTrue(rs.next());
+            return rs.getInt(1) == 0;
+        }
     }
 
     protected void configureConnectionProperties(Properties properties) {
@@ -493,7 +502,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     }
 
     private void assertCatalogTsvRowsEqual(String typeName, List<Object[]> rows,
-                                           String expectedTsv, String actualTsv) {
+                                           String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
@@ -518,7 +527,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     }
 
     private void assertTsvRowsEqual(String suiteName, List<String> columnTypes,
-                                    String expectedTsv, String actualTsv) {
+                                    String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
