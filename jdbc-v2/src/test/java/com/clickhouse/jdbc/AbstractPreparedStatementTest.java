@@ -112,15 +112,15 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     /**
      * The server parses decimal float literals in {@code VALUES} inexactly (subnormal values can underflow to zero and
-     * some values shift by 1 ULP) before 26.7, and from 26.7 when {@code precise_float_parsing} is off. The setting is
-     * on by default from 26.7, but a server can turn it off (the ClickHouse Cloud service of cloud.yml has it off).
+     * some values shift by 1 ULP) before 26.7, and from 26.7 when {@code precise_float_parsing} is off for the
+     * connection that inserts the rows. The setting is on by default from 26.7, but a server can turn it off (the
+     * ClickHouse Cloud service of cloud.yml has it off).
      */
-    private boolean hasLegacyFloatLiteralParsing() throws SQLException {
+    private boolean hasLegacyFloatLiteralParsing(Connection conn) throws SQLException {
         if (ClickHouseVersion.of(getServerVersion()).check("(,26.7)")) {
             return true;
         }
-        try (Connection conn = getJdbcConnection();
-             Statement st = conn.createStatement();
+        try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery("SELECT toUInt8(getSetting('precise_float_parsing'))")) {
             assertTrue(rs.next());
             return rs.getInt(1) == 0;
@@ -219,7 +219,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
                 Client client = conn.unwrap(ConnectionImpl.class).getClient();
                 String actualTsv = readTableAsTsv(client, table, dataSet.getRequiredSettings());
-                assertCatalogTsvRowsEqual(entry.getType(), dataSet.getRows(), expectedTsv, actualTsv);
+                assertCatalogTsvRowsEqual(conn, entry.getType(), dataSet.getRows(), expectedTsv, actualTsv);
                 testedCatalogTypes.add(entry.getType());
             } finally {
                 st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
@@ -335,7 +335,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 for (DataTypeGenerator col : dataSet.getColumns().values()) {
                     columnTypes.add(col.getType());
                 }
-                assertTsvRowsEqual("multi-column dataset", columnTypes, dataSet.getTsv(), actualTsv);
+                assertTsvRowsEqual(conn, "multi-column dataset", columnTypes, dataSet.getTsv(), actualTsv);
             } finally {
                 st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             }
@@ -501,12 +501,12 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
-    private void assertCatalogTsvRowsEqual(String typeName, List<Object[]> rows,
+    private void assertCatalogTsvRowsEqual(Connection conn, String typeName, List<Object[]> rows,
                                            String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
-        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing();
+        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing(conn);
         List<String> columnTypes = Arrays.asList("Int32", typeName);
         String[] expectedLines = expectedTsv.split("\n", -1);
         String[] actualLines = actualTsv.split("\n", -1);
@@ -526,12 +526,12 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
-    private void assertTsvRowsEqual(String suiteName, List<String> columnTypes,
+    private void assertTsvRowsEqual(Connection conn, String suiteName, List<String> columnTypes,
                                     String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
-        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing();
+        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing(conn);
         String[] expectedLines = expectedTsv.split("\n", -1);
         String[] actualLines = actualTsv.split("\n", -1);
         assertEquals(actualLines.length, expectedLines.length, suiteName + ": row count mismatch");
