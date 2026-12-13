@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc;
 
 import com.clickhouse.client.api.DataTypeUtils;
+import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.data.ClickHouseColumn;
@@ -803,6 +804,14 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     private static final char O_BRACKET = '[';
     private static final char C_BRACKET = ']';
 
+    /**
+     * Renders a parameter value as an SQL expression. A value of a class with no conversion of its own, for example a
+     * {@link CharSequence} that is not a {@link String}, is sent as the quoted string literal of its
+     * {@code toString()}; only a {@link Number} is sent without quotes.
+     *
+     * @throws SQLFeatureNotSupportedException for a {@link Blob}, {@link Clob} or {@link SQLXML} object, whose
+     *         content the driver does not read
+     */
     protected String encodeObject(Object x, Long length) throws SQLException {
         try {
             if (x == null) {
@@ -903,7 +912,17 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
                 return QUOTE + ((UUID) x).toString() + QUOTE;
             }
 
-            return SQLUtils.escapeSingleQuotes(x.toString()); //Escape single quotes
+            if (x instanceof Blob || x instanceof Clob || x instanceof SQLXML) {
+                throw new SQLFeatureNotSupportedException("Parameter of type " + x.getClass().getName()
+                        + " is not supported. Pass its content with setBinaryStream, setCharacterStream or setString.",
+                        ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+            }
+            String text = SQLUtils.escapeSingleQuotes(x.toString());
+            // EnumValue is a Number whose toString() is the name of the value
+            boolean number = x instanceof Number && !(x instanceof BinaryStreamReader.EnumValue);
+            return number ? text : QUOTE + text + QUOTE;
+        } catch (SQLFeatureNotSupportedException e) {
+            throw e;
         } catch (Exception e) {
             throw new SQLException("Error encoding object", ExceptionUtils.SQL_STATE_SQL_ERROR, e);
         }
