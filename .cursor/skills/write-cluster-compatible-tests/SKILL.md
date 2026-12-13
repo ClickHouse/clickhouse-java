@@ -1,6 +1,6 @@
 ---
 name: write-cluster-compatible-tests
-description: Write and fix ClickHouse integration tests in clickhouse-java so they pass under TEST_CLICKHOUSE_CONTAINER=cluster (3-replica cluster behind nginx with Keeper and a Replicated test database). Use when adding or fixing integration tests in client-v2, jdbc-v2, or clickhouse-client, or when a cluster run fails with ON CLUSTER errors, missing tables, missing rows, missing users/roles, or missing query_log entries.
+description: Write and fix ClickHouse integration tests in clickhouse-java so they pass under TEST_CLICKHOUSE_CONTAINER=cluster (3-replica cluster behind nginx with Keeper and a Replicated test database). Use when adding or fixing integration tests in client-v2, jdbc-v2, or clickhouse-client, or when a cluster run fails with ON CLUSTER errors, missing tables, missing rows, missing users/roles, or missing query_log entries, or a ClickHouse Cloud run finds no metadata for a database or table that the test just created.
 ---
 
 # Write Cluster-Compatible Integration Tests
@@ -60,14 +60,14 @@ The table must be in the client's default database (for `jdbc-v2`: `getDatabase(
 On ClickHouse Cloud (`TEST_CLICKHOUSE_SECURE=true`), each request can also go to another replica, and a replica shows a database or table that another replica created or dropped some time later. `select_sequential_consistency=1` (`readYourWritesSettings()`) does not cover this. In `jdbc-v2`, after DDL whose result the next request reads from a system table (for example `DatabaseMetaData`), call `JdbcIntegrationTest.waitForAllCloudReplicas` (it does nothing outside Cloud):
 
 ```java
-stmt.executeUpdate("DROP DATABASE IF EXISTS db");
+stmt.executeUpdate("DROP DATABASE IF EXISTS db" + onCluster());
 waitForAllCloudReplicas("databases", "name = 'db'", 0);
-stmt.executeUpdate("CREATE DATABASE db");
-stmt.executeUpdate("CREATE TABLE db.t (id Int32) ORDER BY id");
+stmt.executeUpdate("CREATE DATABASE db" + onCluster());
+stmt.executeUpdate("CREATE TABLE db.t" + onCluster() + " (id Int32) ORDER BY id");
 waitForAllCloudReplicas("tables", "database = 'db' AND name = 't'", 1);
 ```
 
-When a test drops and creates the same name again, also wait after the `DROP`: else a replica that has not yet applied the earlier `DROP` still shows the old table and the wait after `CREATE TABLE` passes too early.
+The condition is SQL: write a name with a quote as an escaped string literal (`"name = 'a\\'b'"` in Java). When a test drops and creates the same name again, also wait after the `DROP`: else a replica that has not yet applied the earlier `DROP` still shows the old table and the wait after `CREATE TABLE` passes too early. Every replica of the service must answer the check; the wait fails the test after 100 attempts (at least 10 s) if a replica does not match.
 
 ## Users, Roles, Profiles, and Grants
 

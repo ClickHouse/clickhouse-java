@@ -133,7 +133,8 @@ public abstract class JdbcIntegrationTest extends BaseIntegrationTest {
      * replica shows a database or table that another replica created or dropped some time later;
      * {@link #readYourWritesSettings()} does not cover this. Call it after DDL whose result a later request reads
      * from a system table. Does nothing outside ClickHouse Cloud: in cluster mode, {@code ON CLUSTER} DDL waits for
-     * the replicas. The test fails after about 10 s if a replica does not match.
+     * the replicas. Every replica must answer the check. The test fails after 100 attempts (at least 10 s) if a
+     * replica does not match.
      */
     protected static void waitForAllCloudReplicas(String table, String condition, int expectedRows) {
         if (!ClickHouseServerForTest.isCloud()) {
