@@ -581,7 +581,10 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
 
         // KILL QUERY must not run inside the same session as the query being canceled otherwise it will
         // cause "Session is locked by a concurrent client" (SESSION_IS_LOCKED) error.
-        QuerySettings cancelSettings = QuerySettings.merge(getLocalSettings(), new QuerySettings()).clearSession();
+        // KILL QUERY must have its own query ID: the query ID of the statement settings is the ID of the query to stop,
+        // and the server rejects a second query with the same ID (QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING).
+        QuerySettings cancelSettings = QuerySettings.merge(getLocalSettings(), new QuerySettings()).clearSession()
+                .setQueryId(UUID.randomUUID().toString());
         final String queryId = lastQueryId;
         try (QueryResponse response = connection.getClient().query(String.format("KILL QUERY%sWHERE query_id = '%s'",
                 connection.onCluster ? " ON CLUSTER " + SQLUtils.enquoteIdentifier(connection.cluster, true) + ' ' : ' ',

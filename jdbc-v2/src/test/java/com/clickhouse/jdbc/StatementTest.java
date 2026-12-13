@@ -777,6 +777,39 @@ public class StatementTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = {"integration"})
+    public void testCancelWithQueryIdInStatementSettings() throws Exception {
+        if (isCloud() || ClickHouseServerForTest.isCluster()) {
+            throw new SkipException("Cloud + HTTP doesn't work well. Enough to test locally");
+        }
+        String queryId = "test-cancel-" + UUID.randomUUID();
+        try (Connection conn = getJdbcConnection();
+             StatementImpl stmt = (StatementImpl) conn.createStatement()) {
+            stmt.getLocalSettings().setQueryId(queryId);
+            stmt.setQueryTimeout(10); // safety net so a failed cancel cannot hang the test
+
+            final AtomicReference<Throwable> threadError = new AtomicReference<>();
+            Thread worker = new Thread(() -> {
+                try (ResultSet rs = stmt.executeQuery("SELECT count() FROM system.numbers")) {
+                    rs.next();
+                } catch (Throwable t) {
+                    threadError.set(t);
+                }
+            });
+            worker.start();
+            assertTrue(waitForQueryToStart(queryId, 15), "Query did not start on the server in time");
+
+            stmt.cancel();
+
+            worker.join(TimeUnit.SECONDS.toMillis(20));
+            assertFalse(worker.isAlive(), "Query is still running");
+            Throwable error = threadError.get();
+            assertTrue(error instanceof SQLException, "Expected SQLException but got " + error);
+            assertEquals(((SQLException) error).getErrorCode(), 394, "Query must be cancelled: " + error);
+            assertEquals(stmt.getLocalSettings().getQueryId(), queryId, "cancel() must not change the statement settings");
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testConcurrentCancel() throws Exception {
         int maxNumConnections = 3;
         Properties p = new Properties();
