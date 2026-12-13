@@ -57,6 +57,10 @@ public class ArrayResultSet implements ResultSet {
     private final ClickHouseColumn column;
     private final int columnCount;
     private final boolean multiDimensionalElementType;
+    // 1-based array index of the first element in this result set. For a slice taken
+    // with Array.getResultSet(index, count) this is index, so the INDEX column holds
+    // the index of each element in the original array, as JDBC requires.
+    private final long firstIndex;
 
     public ArrayResultSet(Object array, ClickHouseColumn column) {
         this(array, column, true);
@@ -68,6 +72,11 @@ public class ArrayResultSet implements ResultSet {
      *                                    {@link com.clickhouse.jdbc.types.Array#Array(ClickHouseColumn, Object[], boolean)}
      */
     public ArrayResultSet(Object array, ClickHouseColumn column, boolean multiDimensionalElementType) {
+        this(array, column, multiDimensionalElementType, 1);
+    }
+
+    public ArrayResultSet(Object array, ClickHouseColumn column, boolean multiDimensionalElementType, long firstIndex) {
+        this.firstIndex = firstIndex;
         this.array = array;
         this.multiDimensionalElementType = multiDimensionalElementType;
         this.length = java.lang.reflect.Array.getLength(array);
@@ -129,6 +138,12 @@ public class ArrayResultSet implements ResultSet {
         }
     }
 
+    // Value of the INDEX column for the current row: the element's index in the
+    // original array (first element at index 1), not the row number in this slice.
+    private long indexValue() {
+        return firstIndex + pos;
+    }
+
     private Map<Class<?>, Function<Object, Object>> initValueConverterMapIfNeeded(Object nonNullValue) {
         if (converterMap == null) {
             if (array.getClass().getComponentType() == Object.class) {
@@ -163,7 +178,7 @@ public class ArrayResultSet implements ResultSet {
         checkRowPosition();
 
         if (columnIndex == 1) {
-            Integer value = pos + 1;
+            Integer value = (int) indexValue();
             return convertValue(value, type, indexConverterMap);
         } else {
             Object value = java.lang.reflect.Array.get(array, pos);
@@ -217,8 +232,9 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public byte getByte(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            if (pos + 1 < Byte.MAX_VALUE) {
-                return (byte) getRow();
+            checkRowPosition();
+            if (indexValue() < Byte.MAX_VALUE) {
+                return (byte) indexValue();
             } else {
                 throw new SQLException("INDEX column value too big and cannot be retrieved as byte");
             }
@@ -229,8 +245,9 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public short getShort(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            if (pos + 1 < Short.MAX_VALUE) {
-                return (short) getRow();
+            checkRowPosition();
+            if (indexValue() < Short.MAX_VALUE) {
+                return (short) indexValue();
             } else {
                 throw new SQLException("INDEX column value too big and cannot be retrieved as short");
             }
@@ -241,7 +258,8 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public int getInt(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return getRow();
+            checkRowPosition();
+            return (int) indexValue();
         }
         return ((Number) getValueAsObject(columnIndex, Integer.class, 0)).intValue();
     }
@@ -249,7 +267,8 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public long getLong(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return getRow();
+            checkRowPosition();
+            return indexValue();
         }
         return ((Number) getValueAsObject(columnIndex, Long.class, 0L)).longValue();
     }
@@ -257,7 +276,8 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public float getFloat(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return (float) getRow();
+            checkRowPosition();
+            return (float) indexValue();
         }
         return ((Number) getValueAsObject(columnIndex, Float.class, 0.0f)).floatValue();
     }
@@ -265,7 +285,8 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public double getDouble(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return getRow();
+            checkRowPosition();
+            return indexValue();
         }
         return ((Number) getValueAsObject(columnIndex, Double.class, 0.0d)).doubleValue();
     }
@@ -273,7 +294,8 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public BigDecimal getBigDecimal(int columnIndex, int scale) throws SQLException {
         if (columnIndex == 1) {
-            return BigDecimal.valueOf(getRow());
+            checkRowPosition();
+            return BigDecimal.valueOf(indexValue());
         }
         return (BigDecimal) getValueAsObject(columnIndex, BigDecimal.class, null);
     }
