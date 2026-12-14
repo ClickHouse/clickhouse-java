@@ -35,7 +35,7 @@ jobs:
       TEST_CLICKHOUSE_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
       TEST_CLICKHOUSE_USER: default
       TEST_CLICKHOUSE_PASSWORD: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD }}
-      # 1 = TlsHandshakeTests fails unless the TLS key exchange is hybrid post-quantum (empty = off)
+      # 1 = the TLS handshake tests fail unless the key exchange is hybrid post-quantum (empty = off)
       CH_EXPECT_HYBRID_KEX: ${{ vars.CH_EXPECT_HYBRID_KEX }}
     steps:
       - name: Check out repository
@@ -112,6 +112,7 @@ jobs:
             "https://$TEST_CLICKHOUSE_HOST:8443/?database=$TEST_DB_NAME&wait_end_of_query=1" \
             --data-binary "SELECT 1"
       - name: Test ${{ matrix.project }}
+        id: test
         # TestNG verbosity 5 prints each test as it starts and finishes, and the test output goes to the
         # console instead of target/*-reports, so a slow or hanging run shows where it is.
         run: |
@@ -120,14 +121,13 @@ jobs:
             verify
       - name: Test the TLS handshake on JDK 27
         # JDK 27 offers the hybrid post-quantum key exchange X25519MLKEM768 by default (JEP 527).
-        # Only the test JVM is JDK 27 (-Djvm). TlsHandshakeTests has its own report file, so this run
-        # replaces only its own report of the step above.
-        if: ${{ !cancelled() && matrix.project == 'client-v2' }}
+        # Only the test JVM is JDK 27 (-Djvm). The report name suffix keeps the reports of the step above.
+        if: ${{ !cancelled() && matrix.project == 'client-v2' && steps.test.outcome != 'skipped' }}
         run: |
           "$JAVA_HOME_27_X64/bin/java" -version
           mvn --batch-mode --no-transfer-progress --projects client-v2 -Dprotocol=http -Dmaven.javadoc.skip=true \
-            -DskipUTs=true -Dit.test=TlsHandshakeTests -Djvm="$JAVA_HOME_27_X64/bin/java" \
-            -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
+            -DskipUTs=true '-Dit.test=HttpTransportTests#testTlsHandshakeWithCloud*' -Dsurefire.reportNameSuffix=jdk27 \
+            -Djvm="$JAVA_HOME_27_X64/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify
       - name: Publish test report
         if: ${{ !cancelled() }}
