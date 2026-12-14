@@ -15,6 +15,7 @@ import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
+import com.clickhouse.data.ClickHouseFormat;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
@@ -123,6 +124,36 @@ public class HttpAPIClientHelperTest {
             assertSame(readFailure, socketClosed);
             IOException skipFailure = Assert.expectThrows(IOException.class, () -> input.skip(1));
             assertSame(skipFailure, socketClosed);
+        }
+    }
+
+    @DataProvider(name = "responseFormatHeaders")
+    public static Object[][] responseFormatHeaders() {
+        return new Object[][] {
+                {"RowBinaryWithNamesAndTypes", ClickHouseFormat.RowBinaryWithNamesAndTypes},
+                {"Hash", ClickHouseFormat.Hash},
+                {"SomeFutureFormat", ClickHouseFormat.Unknown},
+                {"", null},
+                {null, null},
+        };
+    }
+
+    @Test(dataProvider = "responseFormatHeaders")
+    public void testGetDataFormatFromResponseHeader(String headerValue, ClickHouseFormat expected) throws Exception {
+        ClassicHttpResponse response = mock(ClassicHttpResponse.class);
+        when(response.getCode()).thenReturn(200);
+        when(response.getEntity()).thenReturn(new ByteArrayEntity(new byte[0], ContentType.APPLICATION_OCTET_STREAM));
+        when(response.getFirstHeader(ClickHouseHttpProto.HEADER_FORMAT)).thenReturn(
+                headerValue == null ? null : new BasicHeader(ClickHouseHttpProto.HEADER_FORMAT, headerValue));
+        HttpAPIClientHelper helper = newHelper();
+        injectMockHttpClient(helper, response);
+        Map<String, Object> requestConfig = new HashMap<>();
+        requestConfig.put(ClientConfigProperties.COMPRESS_SERVER_RESPONSE.getKey(), false);
+        TransportRequest request = helper.createRequest(
+                new HttpEndpoint("localhost", 8123, false, "/"), requestConfig, "SELECT 1");
+
+        try (TransportResponse transportResponse = helper.executeRequest(request)) {
+            assertEquals(transportResponse.getDataFormat(), expected);
         }
     }
 

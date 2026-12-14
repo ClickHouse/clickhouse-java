@@ -35,6 +35,7 @@ public enum ClickHouseFormat {
     CustomSeparatedIgnoreSpacesWithNames(true, false, false, true, true, CustomSeparatedIgnoreSpaces),
     CustomSeparatedIgnoreSpacesWithNamesAndTypes(true, false, false, true, true, CustomSeparatedIgnoreSpaces),
     HiveText(true, false, false, false, true),
+    Hash(false, true, false, false, false), // https://clickhouse.com/docs/en/interfaces/formats/Hash
     JSONCompactEachRow(true, true, false, false, true), // https://clickhouse.com/docs/en/interfaces/formats/#jsoncompacteachrow
     JSONCompactEachRowWithNames(true, true, false, true, true), // https://clickhouse.com/docs/en/interfaces/formats/#jsoncompacteachrowwithnames
     JSONCompactEachRowWithNamesAndTypes(true, true, false, true, true), // https://clickhouse.com/docs/en/interfaces/formats/#jsoncompacteachrowwithnamesandtypes
@@ -101,7 +102,12 @@ public enum ClickHouseFormat {
     TemplateIgnoreSpaces(true, false, false, true, true), // https://clickhouse.com/docs/en/interfaces/formats/#templateignorespaces
     Values(true, true, false, false, true), // https://clickhouse.com/docs/en/interfaces/formats/#values
     Vertical(false, true, false, false, false), // https://clickhouse.com/docs/en/interfaces/formats/#vertical
-    XML(false, true, false, false, false); // https://clickhouse.com/docs/en/interfaces/formats/#xml
+    XML(false, true, false, false, false), // https://clickhouse.com/docs/en/interfaces/formats/#xml
+    /**
+     * Placeholder for a format name reported by the server that this enum does not know. It is never a valid
+     * request format.
+     */
+    Unknown(false, false, false, false, false);
 
     /**
      * Finds ClickHouseFormat matching the given format name (case-insensitive).

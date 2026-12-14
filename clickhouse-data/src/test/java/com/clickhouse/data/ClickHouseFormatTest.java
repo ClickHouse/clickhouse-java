@@ -25,4 +25,14 @@ public class ClickHouseFormatTest {
     public void testFromStringInvalid() {
         Assert.expectThrows(IllegalArgumentException.class, () -> ClickHouseFormat.fromString("invalid_format_name_123"));
     }
+
+    @Test(groups = { "unit" })
+    public void testHashIsTextOutputOnly() {
+        ClickHouseFormat hash = ClickHouseFormat.fromString("hash");
+        Assert.assertSame(hash, ClickHouseFormat.Hash);
+        Assert.assertTrue(hash.supportsOutput());
+        Assert.assertFalse(hash.supportsInput());
+        Assert.assertTrue(hash.isText());
+        Assert.assertFalse(hash.hasHeader());
+    }
 }
