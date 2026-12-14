@@ -29,29 +29,9 @@ public final class ClickHouseColumn implements Serializable {
 
     private static final long serialVersionUID = 8228660689532259640L;
 
-    private static final String ERROR_MISSING_NESTED_TYPE = "Missing nested data type";
-    private static final String KEYWORD_NULLABLE = "Nullable";
-    private static final String KEYWORD_LOW_CARDINALITY = "LowCardinality";
-    private static final String KEYWORD_AGGREGATE_FUNCTION = ClickHouseDataType.AggregateFunction.name();
-    private static final String KEYWORD_SIMPLE_AGGREGATE_FUNCTION = ClickHouseDataType.SimpleAggregateFunction.name();
-    private static final String KEYWORD_ARRAY = ClickHouseDataType.Array.name();
-    private static final String KEYWORD_TUPLE = ClickHouseDataType.Tuple.name();
-    private static final String KEYWORD_OBJECT = ClickHouseDataType.Object.name();
-    private static final String KEYWORD_MAP = ClickHouseDataType.Map.name();
-    private static final String KEYWORD_NESTED = ClickHouseDataType.Nested.name();
-    private static final String KEYWORD_VARIANT = ClickHouseDataType.Variant.name();
-    private static final String KEYWORD_JSON = ClickHouseDataType.JSON.name();
-    private static final String KEYWORD_QBIT = ClickHouseDataType.QBit.name();
 
     private static final Logger log = LoggerFactory.getLogger(ClickHouseColumn.class);
 
-    // Element types documented for QBit(element_type, dimension[, stride]).
-    // See https://clickhouse.com/docs/sql-reference/data-types/qbit . This is a soft (warning-only)
-    // allow-list: a newer server may add element types, and parsing such a type is not a client
-    // error, so an unlisted element type is warned about rather than rejected.
-    private static final Set<ClickHouseDataType> QBIT_ELEMENT_TYPES = Collections.unmodifiableSet(
-            EnumSet.of(ClickHouseDataType.Int8, ClickHouseDataType.BFloat16,
-                    ClickHouseDataType.Float32, ClickHouseDataType.Float64));
 
     private int columnCount;
     private int columnIndex;
@@ -63,6 +43,8 @@ public final class ClickHouseColumn implements Serializable {
     private ClickHouseDataType valueDataType; // in case of Simple Aggregate function it is first argument datatype
     private boolean nullable;
     private boolean hasDefault;
+    private DefaultValue defaultValue;
+    private String defaultExpression;
     private boolean lowCardinality;
     private boolean lowCardinalityDisabled;
     private TimeZone timeZone;
@@ -103,8 +85,6 @@ public final class ClickHouseColumn implements Serializable {
         }
     }
 
-    private DefaultValue defaultValue;
-    private String defaultExpression;
 
     private static ClickHouseColumn update(ClickHouseColumn column) {
         column.enumConstants = ClickHouseEnum.EMPTY;
@@ -291,6 +271,33 @@ public final class ClickHouseColumn implements Serializable {
         throw new IllegalArgumentException("Missing nested geometry type: " + dataType);
     }
 
+    public static final class OldColumnParser {
+
+        private static final String ERROR_MISSING_NESTED_TYPE = "Missing nested data type";
+        private static final String KEYWORD_NULLABLE = "Nullable";
+        private static final String KEYWORD_LOW_CARDINALITY = "LowCardinality";
+        private static final String KEYWORD_AGGREGATE_FUNCTION = ClickHouseDataType.AggregateFunction.name();
+        private static final String KEYWORD_SIMPLE_AGGREGATE_FUNCTION = ClickHouseDataType.SimpleAggregateFunction.name();
+        private static final String KEYWORD_ARRAY = ClickHouseDataType.Array.name();
+        private static final String KEYWORD_TUPLE = ClickHouseDataType.Tuple.name();
+        private static final String KEYWORD_OBJECT = ClickHouseDataType.Object.name();
+        private static final String KEYWORD_MAP = ClickHouseDataType.Map.name();
+        private static final String KEYWORD_NESTED = ClickHouseDataType.Nested.name();
+        private static final String KEYWORD_VARIANT = ClickHouseDataType.Variant.name();
+        private static final String KEYWORD_JSON = ClickHouseDataType.JSON.name();
+        private static final String KEYWORD_QBIT = ClickHouseDataType.QBit.name();
+
+        // Element types documented for QBit(element_type, dimension[, stride]).
+        // See https://clickhouse.com/docs/sql-reference/data-types/qbit . This is a soft (warning-only)
+        // allow-list: a newer server may add element types, and parsing such a type is not a client
+        // error, so an unlisted element type is warned about rather than rejected.
+        private static final Set<ClickHouseDataType> QBIT_ELEMENT_TYPES = Collections.unmodifiableSet(
+                EnumSet.of(ClickHouseDataType.Int8, ClickHouseDataType.BFloat16,
+                        ClickHouseDataType.Float32, ClickHouseDataType.Float64));
+
+        public static final String JSON_MAX_PATHS_PARAM = "max_dynamic_paths";
+        public static final String JSON_MAX_DYN_TYPES_PARAM = "max_dynamic_types";
+        public static final String JSON_SKIP_MARKER = "SKIP";
     protected static int readColumn(String args, int startIndex, int len, String name, List<ClickHouseColumn> list) {
         ClickHouseColumn column = null;
 
@@ -619,74 +626,6 @@ public final class ClickHouseColumn implements Serializable {
         return i;
     }
 
-    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable, int precision,
-            int scale) {
-        ClickHouseColumn column = new ClickHouseColumn(dataType, columnName, null, nullable, false, null, null);
-        column.precision = precision;
-        column.scale = scale;
-        return column;
-    }
-
-    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
-            boolean lowCardinality, String... parameters) {
-        return update(new ClickHouseColumn(dataType, columnName, null, nullable, lowCardinality,
-                Arrays.asList(parameters), null));
-    }
-
-    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
-            ClickHouseColumn... nestedColumns) {
-        return update(
-                new ClickHouseColumn(dataType, columnName, null, nullable, false, null, Arrays.asList(nestedColumns)));
-    }
-
-    public static ClickHouseColumn of(String columnName, String columnType) {
-        if (columnName == null || columnType == null) {
-            throw new IllegalArgumentException("Non-null columnName and columnType are required");
-        }
-
-        List<ClickHouseColumn> list = new ArrayList<>(1);
-        readColumn(columnType, 0, columnType.length(), columnName, list);
-        if (list.size() != 1) { // should not happen
-            throw new IllegalArgumentException("Failed to parse given column");
-        }
-        return list.get(0);
-    }
-
-    public static ClickHouseColumn of(ClickHouseDataType dataType) {
-        return ClickHouseColumn.of(dataType, false);
-    }
-
-    public static ClickHouseColumn of(ClickHouseDataType dataType, boolean nullable) {
-        return ClickHouseColumn.of("", dataType, nullable);
-    }
-
-    public static ClickHouseColumn nullable(ClickHouseDataType dataType) {
-        return ClickHouseColumn.of(dataType, true);
-    }
-
-    public static ClickHouseColumn string(boolean nullable) {
-        return ClickHouseColumn.of(ClickHouseDataType.String, nullable);
-    }
-
-    public static ClickHouseColumn string() {
-        return ClickHouseColumn.of(ClickHouseDataType.String, false);
-    }
-
-    public static ClickHouseColumn array(String columnName, boolean nullable, ClickHouseColumn innerColumn) {
-        return ClickHouseColumn.of(columnName, ClickHouseDataType.Array, nullable, innerColumn);
-    }
-
-    public static ClickHouseColumn map(String columnName, boolean nullable, ClickHouseDataType keyColumn, ClickHouseColumn valueColumn) {
-        return ClickHouseColumn.of(columnName, ClickHouseDataType.Map, nullable,
-                ClickHouseColumn.of(keyColumn),
-                valueColumn);
-    }
-
-    public static ClickHouseColumn tuple(String columnName, boolean nullable, ClickHouseColumn... innerColumn) {
-        return ClickHouseColumn.of(columnName, ClickHouseDataType.Tuple, nullable, innerColumn);
-    }
-
-
     public static List<ClickHouseColumn> parse(String args) {
         if (args == null || args.isEmpty()) {
             return Collections.emptyList();
@@ -724,9 +663,6 @@ public final class ClickHouseColumn implements Serializable {
         return Collections.unmodifiableList(c);
     }
 
-    public static final String JSON_MAX_PATHS_PARAM = "max_dynamic_paths";
-    public static final String JSON_MAX_DYN_TYPES_PARAM = "max_dynamic_types";
-    public static final String JSON_SKIP_MARKER = "SKIP";
 
     public static void parseJSONColumn(String args, List<ClickHouseColumn> nestedColumns, List<String> parameters) {
         if (args == null || args.isEmpty()) {
@@ -770,6 +706,87 @@ public final class ClickHouseColumn implements Serializable {
 
             i++;
         }
+    }
+    }
+
+    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable, int precision,
+            int scale) {
+        ClickHouseColumn column = new ClickHouseColumn(dataType, columnName, null, nullable, false, null, null);
+        column.precision = precision;
+        column.scale = scale;
+        return column;
+    }
+
+    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
+            boolean lowCardinality, String... parameters) {
+        return update(new ClickHouseColumn(dataType, columnName, null, nullable, lowCardinality,
+                Arrays.asList(parameters), null));
+    }
+
+    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
+            ClickHouseColumn... nestedColumns) {
+        return update(
+                new ClickHouseColumn(dataType, columnName, null, nullable, false, null, Arrays.asList(nestedColumns)));
+    }
+
+    public static ClickHouseColumn of(String columnName, String columnType) {
+        if (columnName == null || columnType == null) {
+            throw new IllegalArgumentException("Non-null columnName and columnType are required");
+        }
+
+        try {
+            return parseSingleColumn(columnName, columnType);
+        } catch (Exception e) {
+            List<ClickHouseColumn> list = new ArrayList<>(1);
+            OldColumnParser.readColumn(columnType, 0, columnType.length(), columnName, list);
+            if (list.size() != 1) { // should not happen
+                throw new IllegalArgumentException("Failed to parse given column", e);
+            }
+            return list.get(0);
+        }
+    }
+
+    private static ClickHouseColumn parseSingleColumn(String columnName, String columnType) {
+        throw new UnsupportedOperationException("New parsing logic goes here");
+    }
+
+    public static ClickHouseColumn of(ClickHouseDataType dataType) {
+        return ClickHouseColumn.of(dataType, false);
+    }
+
+    public static ClickHouseColumn of(ClickHouseDataType dataType, boolean nullable) {
+        return ClickHouseColumn.of("", dataType, nullable);
+    }
+
+    public static ClickHouseColumn nullable(ClickHouseDataType dataType) {
+        return ClickHouseColumn.of(dataType, true);
+    }
+
+    public static ClickHouseColumn string(boolean nullable) {
+        return ClickHouseColumn.of(ClickHouseDataType.String, nullable);
+    }
+
+    public static ClickHouseColumn string() {
+        return ClickHouseColumn.of(ClickHouseDataType.String, false);
+    }
+
+    public static ClickHouseColumn array(String columnName, boolean nullable, ClickHouseColumn innerColumn) {
+        return ClickHouseColumn.of(columnName, ClickHouseDataType.Array, nullable, innerColumn);
+    }
+
+    public static ClickHouseColumn map(String columnName, boolean nullable, ClickHouseDataType keyColumn, ClickHouseColumn valueColumn) {
+        return ClickHouseColumn.of(columnName, ClickHouseDataType.Map, nullable,
+                ClickHouseColumn.of(keyColumn),
+                valueColumn);
+    }
+
+    public static ClickHouseColumn tuple(String columnName, boolean nullable, ClickHouseColumn... innerColumn) {
+        return ClickHouseColumn.of(columnName, ClickHouseDataType.Tuple, nullable, innerColumn);
+    }
+
+
+    public static List<ClickHouseColumn> parse(String args) {
+        return OldColumnParser.parse(args);
     }
 
     public ClickHouseColumn(ClickHouseDataType dataType, String columnName, String originalTypeName, boolean nullable,

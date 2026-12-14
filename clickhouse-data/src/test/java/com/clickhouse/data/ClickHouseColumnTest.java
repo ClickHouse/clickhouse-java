@@ -1082,15 +1082,15 @@ public class ClickHouseColumnTest {
     public void testReadColumn() {
         String args = "AggregateFunction(max, UInt64), cc LowCardinality(Nullable(String)), a UInt8  null";
         List<ClickHouseColumn> list = new LinkedList<>();
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.indexOf("cc") - 2);
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.indexOf("cc") - 2);
         Assert.assertEquals(list.size(), 1);
         Assert.assertFalse(list.get(0).isFixedLength(), "Should not have fixed length in byte");
         Assert.assertEquals(list.get(0).getEstimatedLength(), 1);
         list.clear();
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, args.indexOf("cc") + 3, args.length(), null, list),
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, args.indexOf("cc") + 3, args.length(), null, list),
                 args.lastIndexOf(','));
         list.clear();
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, args.lastIndexOf('U'), args.length(), null, list),
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, args.lastIndexOf('U'), args.length(), null, list),
                 args.length() - 1);
         Assert.assertEquals(list.size(), 1);
         ClickHouseColumn column = list.get(0);
@@ -1103,7 +1103,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "INT1 unsigned not null, b DateTime64(3) NULL";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.indexOf(','));
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.indexOf(','));
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertFalse(column.isNullable());
@@ -1112,7 +1112,7 @@ public class ClickHouseColumnTest {
         Assert.assertEquals(column.getEstimatedLength(), 1);
         list.clear();
 
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, args.indexOf('D'), args.length(), null, list),
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, args.indexOf('D'), args.length(), null, list),
                 args.length() - 1);
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
@@ -1126,7 +1126,7 @@ public class ClickHouseColumnTest {
     public void testReadNestedColumn() {
         String args = "Array(Array(Nullable(UInt8)))";
         List<ClickHouseColumn> list = new LinkedList<>();
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         ClickHouseColumn column = list.get(0);
         Assert.assertEquals(column.getNestedColumns().size(), 1);
@@ -1136,7 +1136,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "Array(FixedString(2))";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getNestedColumns().size(), 1);
@@ -1151,7 +1151,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "Array(String)";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getNestedColumns().size(), 1);
@@ -1166,7 +1166,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = " Tuple(Nullable(FixedString(3)), Array(UInt8),String not null) ";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 1, args.length(), null, list), args.length() - 2);
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 1, args.length(), null, list), args.length() - 2);
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getOriginalTypeName(), args.trim());
@@ -1175,7 +1175,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "Map(UInt8 , UInt8)";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getOriginalTypeName(), args);
@@ -1184,7 +1184,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "Map(String, FixedString(233))";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getOriginalTypeName(), args);
@@ -1193,7 +1193,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "Map(String, Tuple(UInt8, Nullable(String), UInt16 null))";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getOriginalTypeName(), args);
@@ -1206,7 +1206,7 @@ public class ClickHouseColumnTest {
         list.clear();
 
         args = "Nested(\na Array(Nullable(UInt8)), `b b` LowCardinality(Nullable(DateTime64(3))))";
-        Assert.assertEquals(ClickHouseColumn.readColumn(args, 0, args.length(), null, list), args.length());
+        Assert.assertEquals(ClickHouseColumn.OldColumnParser.readColumn(args, 0, args.length(), null, list), args.length());
         Assert.assertEquals(list.size(), 1);
         column = list.get(0);
         Assert.assertEquals(column.getOriginalTypeName(), args);
