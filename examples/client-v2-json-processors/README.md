@@ -74,14 +74,20 @@ in the client docs.
 
 - JDK 17 or newer
 - A running ClickHouse server reachable from the machine running the example
-- A locally installed `client-v2` snapshot from this repository
+- The `client-v2` snapshot built from this repository and installed locally (see below)
 
 ## How to Run
 
-From this directory:
+Install the library from the repository root. A local build is versioned `0.0.0-SNAPSHOT`:
 
 ```shell
-mvn compile exec:java
+mvn install -DskipTests
+```
+
+Then, from this directory:
+
+```shell
+mvn compile exec:java -Dclickhouse-java.version=0.0.0-SNAPSHOT
 ```
 
 Connection properties can be supplied as system properties:
@@ -95,6 +101,7 @@ Example with custom connection properties:
 
 ```shell
 mvn compile exec:java \
+  -Dclickhouse-java.version=0.0.0-SNAPSHOT \
   -DchEndpoint=http://localhost:8123 \
   -DchUser=default \
   -DchPassword=secret \
