@@ -928,20 +928,25 @@ public class StatementTest extends JdbcIntegrationTest {
         session.setSessionId(sessionId);
         session.applyTo(properties);
         try (Connection conn = getJdbcConnection(properties)) {
-            testCancelQueryWithSessionValidation(conn, sessionId);
+            // The statement settings also have a query ID: KILL QUERY must not reuse it.
+            testCancelQueryWithSessionValidation(conn, sessionId, "test-cancel-" + UUID.randomUUID());
         }
 
         // Test case when session id is in custom_http_header
         properties = new Properties();
         properties.put(DriverProperties.CUSTOM_HTTP_PARAMS.getKey(), "session_id=" + sessionId);
         try (Connection conn = getJdbcConnection(properties)) {
-            testCancelQueryWithSessionValidation(conn, sessionId);
+            testCancelQueryWithSessionValidation(conn, sessionId, null);
         }
     }
 
-    private void testCancelQueryWithSessionValidation(Connection conn, String sessionId) throws Exception {
+    private void testCancelQueryWithSessionValidation(Connection conn, String sessionId, String localQueryId)
+            throws Exception {
         try (StatementImpl stmt = (StatementImpl) conn.createStatement()) {
             stmt.getLocalSettings().setSessionId(sessionId);
+            if (localQueryId != null) {
+                stmt.getLocalSettings().setQueryId(localQueryId);
+            }
             stmt.setQueryTimeout(30); // safety net so a failed cancel cannot hang the test
 
             final AtomicReference<Throwable> threadError = new AtomicReference<>();
@@ -968,6 +973,14 @@ public class StatementTest extends JdbcIntegrationTest {
 
             worker.join(TimeUnit.SECONDS.toMillis(20));
             assertFalse(worker.isAlive(), "Query was not cancelled and is still running");
+            Throwable error = threadError.get();
+            assertTrue(error instanceof SQLException, "Expected SQLException but got " + error);
+            assertEquals(((SQLException) error).getErrorCode(), 394, "Query must be cancelled: " + error);
+            if (localQueryId != null) {
+                assertEquals(queryId, localQueryId, "The query must run with the query ID of the statement settings");
+                assertEquals(stmt.getLocalSettings().getQueryId(), localQueryId,
+                        "cancel() must not change the statement settings");
+            }
         }
     }
 
