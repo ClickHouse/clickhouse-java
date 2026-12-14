@@ -68,13 +68,16 @@ jobs:
           find . -type f -name "simplelogger.*" -exec rm -fv '{}' \;
       - name: Record published snapshot version
         id: publish-version
-        # The highest vX.Y.Z[-pre] tag (not -SNAPSHOT) gives the line: X.Y.Z-SNAPSHOT while it is a pre-release,
-        # X.(Y+1).0-SNAPSHOT once vX.Y.Z is released.
+        # The line of the highest vX.Y.Z[-pre] tag (not -SNAPSHOT), but never below X.(Y+1).0 after the highest
+        # release vX.Y.Z, so a patch rc (v0.13.1-rc1 after v0.13.0) does not move the snapshot back from 0.14.0.
         run: |
           latest=""
+          release=""
           while IFS= read -r tag; do
-            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ && "$tag" != *-SNAPSHOT ]]; then
-              latest="$tag"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ && "$tag" != *-SNAPSHOT ]] || continue
+            [[ -n "$latest" ]] || latest="$tag"
+            if [[ "$tag" != *-* ]]; then
+              release="$tag"
               break
             fi
           done <<< "$(git -c versionsort.suffix=- tag -l 'v*' --sort=-v:refname)"
@@ -83,12 +86,12 @@ jobs:
             exit 1
           fi
           core="${latest#v}"
-          if [[ "$core" == *-* ]]; then
-            VERSION="${core%%-*}-SNAPSHOT"
-          else
-            IFS=. read -r major minor _ <<< "$core"
-            VERSION="$major.$((minor + 1)).0-SNAPSHOT"
+          candidates="${core%%-*}"
+          if [[ -n "$release" ]]; then
+            IFS=. read -r major minor _ <<< "${release#v}"
+            candidates+=$'\n'"$major.$((minor + 1)).0"
           fi
+          VERSION="$(sort -V <<< "$candidates" | tail -1)-SNAPSHOT"
           echo "Published snapshot version: $VERSION"
           echo "jdbc_version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Release Snapshot
