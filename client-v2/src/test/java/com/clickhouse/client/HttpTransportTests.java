@@ -1850,11 +1850,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
             Pattern.compile("^[^.]+\\.([^.]+)\\.([^.]+)\\.clickhouse\\.cloud$", Pattern.CASE_INSENSITIVE);
 
     /**
-     * Connects to ClickHouse Cloud with the default TLS settings of the client and requires TLS 1.3. The key
-     * exchange group comes from the JDK (JSSE offers the hybrid post-quantum group X25519MLKEM768 by default from
-     * JDK 27, and only classical groups before that), and the server selects it, so the test passes with
-     * X25519MLKEM768 and with X25519. JSSE has no public API that gives the negotiated group: the log line shows
-     * {@code group=unknown}. The Cloud job also runs the TLS handshake tests on JDK 27.
+     * Connects to ClickHouse Cloud with the default TLS settings of the client and requires TLS 1.3. The JDK
+     * offers the key exchange groups and the server selects one, so the test passes with the hybrid post-quantum
+     * group X25519MLKEM768 and with X25519. JSSE has no public API that gives the negotiated group: the log line
+     * shows {@code group=unknown}.
      * <p>
      * To see the TLS session, the test gives the client a wrapper of the SSL context that the client builds when
      * no trust or key material is set. The connection then takes the same socket factory path as with no
@@ -1877,7 +1876,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * Strict mode of {@link #testTlsHandshakeWithCloud()} ({@code CH_EXPECT_HYBRID_KEX=1}, for a service that is
      * known to be hybrid): a connection that offers only X25519MLKEM768, so that its handshake completes only with
-     * that group. Skipped when strict mode is off, and on a JDK that does not offer the group by default.
+     * that group. Each TLS handshake must complete, with no retry. Skipped when strict mode is off, and on a JDK
+     * that does not offer the group by default.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloudHybridOnly() {
@@ -1941,24 +1941,38 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * Runs a query through the client's HTTP transport with {@code context}, and returns the TLS version of each
-     * connection that it opened. A failure gives only the exception types, because their messages can contain the
-     * host name, and the log line fields.
+     * completed handshake. With {@code onlyGroup}, the client does not retry and each handshake must complete. A
+     * failure gives only the exception types, because their messages can contain the host name, and the log line
+     * fields.
      */
     private List<String> tlsHandshake(SSLContext context, String onlyGroup, String logFields) {
         ObservingSocketFactory observer = new ObservingSocketFactory(context, onlyGroup);
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         String connection = onlyGroup == null ? "the default TLS settings" : "only " + onlyGroup + " offered";
-        try (Client client = new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true)
                 .setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setSSLContext(observer.context())
-                .build()) {
+                .setSSLContext(observer.context());
+        if (onlyGroup != null) {
+            builder.setMaxRetries(0);
+        }
+        try (Client client = builder.build()) {
             assertEquals(client.queryAll("SELECT 1").size(), 1);
-            Assert.assertFalse(observer.sockets.isEmpty(), "No TLS connection with " + connection);
             List<String> versions = new ArrayList<>();
+            int failed = 0;
             for (SSLSocket socket : observer.sockets) {
-                versions.add(socket.getSession().getProtocol());
+                // A socket whose handshake did not complete has the null session of JSSE (protocol NONE).
+                String protocol = socket.getSession().getProtocol();
+                if ("NONE".equals(protocol)) {
+                    failed++;
+                } else {
+                    versions.add(protocol);
+                }
+            }
+            Assert.assertFalse(versions.isEmpty(), "No completed TLS handshake with " + connection);
+            if (onlyGroup != null) {
+                assertEquals(failed, 0, "TLS handshakes that failed with " + connection);
             }
             return versions;
         } catch (Exception e) {
