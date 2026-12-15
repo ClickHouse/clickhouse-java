@@ -1894,8 +1894,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * endpoint given as options ({@code addEndpoint(Protocol.HTTP, host, port, true)}), as an {@code https} URL, and
      * as options with no connection pool ({@code unpooled}: the client then has another connection manager). The
      * test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly one TLS
-     * connection with a completed handshake for the query. The client's socket must enable the TLS versions 1.2 and
-     * 1.3 that a socket of the JDK enables, and the client must not change the JVM-wide TLS settings.
+     * connection with a completed handshake for the query. The client's socket must keep TLS 1.2 where a socket of
+     * the JDK enables it (the version and one of its cipher suites), and the client must not change the JVM-wide TLS
+     * settings: the TLS security and system properties, the order of the security providers, and the default SSL
+     * context.
      * <p>
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
      * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
@@ -1990,20 +1992,53 @@ public class HttpTransportTests extends BaseIntegrationTest {
         return (SSLSocket) context.getSocketFactory().createSocket();
     }
 
-    /** The values of {@link #JVM_TLS_SECURITY_PROPERTIES} and {@link #JVM_TLS_SYSTEM_PROPERTIES}. */
-    private static Map<String, String> jvmTlsSettings() {
+    /**
+     * The values of {@link #JVM_TLS_SECURITY_PROPERTIES} and {@link #JVM_TLS_SYSTEM_PROPERTIES}, the order of the
+     * security providers, and the identity of the default SSL context.
+     */
+    private static Map<String, String> jvmTlsSettings() throws NoSuchAlgorithmException {
         Map<String, String> settings = new TreeMap<>();
         for (String name : JVM_TLS_SECURITY_PROPERTIES) {
-            settings.put("security " + name, Security.getProperty(name));
+            settings.put("security property " + name, Security.getProperty(name));
         }
         for (String name : JVM_TLS_SYSTEM_PROPERTIES) {
-            settings.put("system " + name, System.getProperty(name));
+            settings.put("system property " + name, System.getProperty(name));
         }
+        StringBuilder providers = new StringBuilder();
+        for (Provider provider : Security.getProviders()) {
+            providers.append(provider.getName()).append(' ');
+        }
+        settings.put("security providers", providers.toString());
+        settings.put("default SSL context", String.valueOf(System.identityHashCode(SSLContext.getDefault())));
         return settings;
+    }
+
+    /** The names of the settings that differ between {@code before} and {@code after}. */
+    private static List<String> changedSettings(Map<String, String> before, Map<String, String> after) {
+        List<String> changed = new ArrayList<>();
+        for (Map.Entry<String, String> setting : before.entrySet()) {
+            String value = after.get(setting.getKey());
+            if (setting.getValue() == null ? value != null : !setting.getValue().equals(value)) {
+                changed.add(setting.getKey());
+            }
+        }
+        return changed;
     }
 
     private static boolean containsProtocol(String[] protocols, String protocol) {
         return Arrays.asList(protocols).contains(protocol);
+    }
+
+    /** Cipher suites of {@code suites} that TLS 1.2 can use: every suite that is not a TLS 1.3 suite. */
+    private static Set<String> tls12CipherSuites(String[] suites) {
+        Set<String> tls12 = new LinkedHashSet<>();
+        for (String suite : suites) {
+            if (!suite.startsWith("TLS_AES_") && !suite.startsWith("TLS_CHACHA20_")
+                    && !suite.equals("TLS_EMPTY_RENEGOTIATION_INFO_SCSV")) {
+                tls12.add(suite);
+            }
+        }
+        return tls12;
     }
 
     private static String constraintsClass(SSLSocket socket) {
@@ -2112,7 +2147,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
                 : userContext ? "the SSL context of the test" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
-        Map<String, String> jvmTlsSettings = jvmTlsSettings();
         Client.Builder builder = tlsClientBuilder(endpointForm);
         String queryFailure = null;
         List<SSLSocket> sockets = new ArrayList<>();
@@ -2126,6 +2160,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 context.init(null, null, null);
                 builder.setSSLContext(context);
             }
+            Map<String, String> settingsBefore = jvmTlsSettings();
+            Map<String, String> settingsAfter;
             try (Client client = builder.build()) {
                 try {
                     assertEquals(client.queryAll("SELECT 1").size(), 1);
@@ -2136,6 +2172,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                     queryFailure = causes.toString();
                 }
+                settingsAfter = jvmTlsSettings();
                 List<ObservingContextSpi> contexts = new ArrayList<>(observer.contexts);
                 contexts.add(observer.defaultContext);
                 if (userSpi != null) {
@@ -2173,27 +2210,34 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 ObservingContextSpi expected = userContext ? userSpi : observer.contexts.get(0);
                 assertEquals(expected.sockets.size(), 1, "TLS connections through the SSL context of the client with "
                         + connection);
+                List<String> changed = changedSettings(settingsBefore, settingsAfter);
+                Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed while the client ran with "
+                        + connection + ": " + changed);
             }
         }
-        assertEquals(jvmTlsSettings(), jvmTlsSettings,
-                "JVM-wide TLS settings after the client ran with " + connection);
         SSLSocket socket = sockets.get(0);
         assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
         // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
         String jdkConstraints;
         String[] jdkProtocols;
+        Set<String> jdkTls12Suites;
         try (SSLSocket jdk = jdkSocket()) {
             jdkConstraints = constraintsClass(jdk);
             jdkProtocols = jdk.getEnabledProtocols();
+            jdkTls12Suites = tls12CipherSuites(jdk.getEnabledCipherSuites());
         }
         assertEquals(constraintsClass(socket), jdkConstraints,
                 "Algorithm constraints of the client's socket with " + connection);
-        for (String protocol : new String[]{"TLSv1.2", "TLSv1.3"}) {
-            if (containsProtocol(jdkProtocols, protocol)) {
-                Assert.assertTrue(containsProtocol(socket.getEnabledProtocols(), protocol),
-                        "The client's socket does not enable " + protocol + " with " + connection);
-            }
+        // TLS 1.3 is the negotiated version above. A client that keeps TLS 1.2 enabled but no cipher suite for it
+        // cannot use it either.
+        if (containsProtocol(jdkProtocols, "TLSv1.2") && !jdkTls12Suites.isEmpty()) {
+            Assert.assertTrue(containsProtocol(socket.getEnabledProtocols(), "TLSv1.2"),
+                    "The client's socket does not enable TLSv1.2 with " + connection);
+            Set<String> clientTls12Suites = tls12CipherSuites(socket.getEnabledCipherSuites());
+            clientTls12Suites.retainAll(jdkTls12Suites);
+            Assert.assertFalse(clientTls12Suites.isEmpty(),
+                    "The client's socket enables no TLS 1.2 cipher suite of the JDK with " + connection);
         }
         String[] offered = namedGroups(socket);
         if (offered == null) {
