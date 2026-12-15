@@ -1916,17 +1916,18 @@ public class HttpTransportTests extends BaseIntegrationTest {
     private static final long TLS_SOCKET_TIMEOUT_MS = 30_000L;
 
     /**
-     * The time limit of the TLS handshake tests for each query and each handshake of a socket of the JDK. The connect
-     * and socket timeouts are limits for each read, so a server that sends a byte now and then keeps a query alive.
-     * At this limit the test closes the client or the socket, and the failure says that the limit ended it. The limit
-     * is longer than the socket timeout, so that the client ends a query to a server that stops sending with its own
-     * error.
+     * The time limit of each case of the TLS handshake tests, for all its queries and the handshakes of sockets of the
+     * JDK that read the certificate chain: each of them gets the time that is left. The connect and socket timeouts
+     * are limits for each read, so a server that sends a byte now and then keeps a query alive. At the limit the test
+     * closes the client or the socket, and the failure says that the limit ended it. The limit is longer than the
+     * connect timeout for 3 addresses and longer than the socket timeout, so that the client ends a query to a server
+     * that does not answer with its own error.
      */
-    private static final long TLS_TIME_LIMIT_MS = 35_000L;
+    private static final long TLS_TIME_LIMIT_MS = 40_000L;
 
     /** The start of the failure of a query or a handshake that {@link #TLS_TIME_LIMIT_MS} ended. */
     private static final String TLS_TIME_LIMIT_ENDED = "the time limit of the test (" + TLS_TIME_LIMIT_MS / 1000
-            + " s) ended it";
+            + " s for each case) ended it";
 
     /** Security properties that change the TLS handshakes of the whole JVM. The client must not change them. */
     private static final String[] JVM_TLS_SECURITY_PROPERTIES = {"jdk.tls.disabledAlgorithms",
@@ -2035,7 +2036,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * factory, so these cases check its TLS settings. For a Cloud host the JDK sends the same name by default, so
      * {@code sni} does not show whether the client uses the option. {@code ca-certificate}: the CA certificate option
      * ({@code setRootCertificate}) with the CAs of the JDK trust store except one that the endpoint does not use, and a
-     * CA made for this run ({@link #caOptionCertificates()}); the SSL context that the client builds must trust exactly
+     * CA made for this run ({@link #caOptionCertificates}); the SSL context that the client builds must trust exactly
      * these CAs, and its trust manager must check the server certificate of each connection. Then the trust manager of
      * a client with only the CA made for this run must reject the server certificate, and no handshake may complete.
      */
@@ -2125,7 +2126,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * another CA, and a client that ignores the option, or adds the JDK default trust store to it, trusts another
      * set. With a trust store that has only the CAs of the chain, no CA is left out.
      */
-    private List<X509Certificate> caOptionCertificates() throws Exception {
+    private List<X509Certificate> caOptionCertificates(long deadline) throws Exception {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(null, null, null);
@@ -2140,7 +2141,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         for (InetAddress address : addresses) {
             try (Socket plain = new Socket()) {
-                String handshake = withTimeLimit(plain, () -> {
+                String handshake = withTimeLimit(deadline, IOException.class, plain, () -> {
                     plain.connect(new InetSocketAddress(address, node.getPort()), (int) TLS_CONNECT_TIMEOUT_MS);
                     plain.setSoTimeout((int) TLS_CONNECT_TIMEOUT_MS);
                     // Layered with the host name, so that the socket sends it as the server name.
@@ -2192,7 +2193,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * that ends before the certificate. The client tries each address of the host and reports only the error of the
      * last one, so the test does not read the result from the exception.
      */
-    private void checkCaOptionRejects(X509Certificate runCa, String connection) throws Exception {
+    private void checkCaOptionRejects(X509Certificate runCa, String connection, long deadline) throws Exception {
         String causes;
         int trustManagers = 0;
         int checks = 0;
@@ -2203,7 +2204,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         Map<String, Object> settingsBefore = jvmTlsSettings();
         try (TlsObserver observer = new TlsObserver(null)) {
             try (Client client = tlsClientBuilder("ca-certificate", null).setRootCertificate(toPem(runCa)).build()) {
-                causes = withTimeLimit(client, () -> {
+                causes = withTimeLimit(deadline, Exception.class, () -> observer.closeClient(client, null), () -> {
                     client.queryAll("SELECT 1");
                     return null;
                 });
@@ -2461,6 +2462,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * contain the host name.
      */
     private void tlsHandshake(String endpointForm, String onlyGroup) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TLS_TIME_LIMIT_MS);
         String[] jdkGroups = jdkNamedGroups();
         // HttpClient enables the cipher suites of the JDK without the weak ones, in the order of the JDK. The
         // cipher-suite option selects another socket factory of the client.
@@ -2529,7 +2531,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         if ("ca-certificate".equals(endpointForm)) {
             StringBuilder pem = new StringBuilder();
             caOption = new HashSet<>();
-            for (X509Certificate certificate : caOptionCertificates()) {
+            for (X509Certificate certificate : caOptionCertificates(deadline)) {
                 pem.append(toPem(certificate));
                 caOption.add(Base64.getEncoder().encodeToString(certificate.getEncoded()));
                 runCa = certificate;
@@ -2592,7 +2594,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     if (query < TLS_HANDSHAKE_QUERIES) {
                         settings.httpHeader(HttpHeaders.CONNECTION, "close");
                     }
-                    String failure = withTimeLimit(client, () -> {
+                    ObservingContextSpi spi = userSpi;
+                    AutoCloseable closer = () -> observer.closeClient(client, spi);
+                    String failure = withTimeLimit(deadline, Exception.class, closer, () -> {
                         int rows = client.queryAll("SELECT 1", settings).size();
                         return rows == 1 ? null : rows + " rows in place of 1";
                     });
@@ -2689,7 +2693,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     + " changed after it closed with " + connection + ": " + changed);
         }
         if (runCa != null) {
-            checkCaOptionRejects(runCa, connection);
+            checkCaOptionRejects(runCa, connection, deadline);
         }
         // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
@@ -2731,27 +2735,39 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
-     * Runs {@code step} with the time limit {@link #TLS_TIME_LIMIT_MS}: at the limit it closes {@code resource}, which
-     * ends its connections. Returns {@code null} when the step worked, else its failure: the exception types (their
-     * messages can contain the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the limit ended the step.
+     * Runs {@code step} until {@code deadline} ({@code System.nanoTime()}): then it closes {@code resource} (a socket,
+     * or the client with {@link TlsObserver#closeClient}), which ends its connections. Returns {@code null} when the
+     * step worked, else its failure: the types of an exception of class {@code failures} (their messages can contain
+     * the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the limit came before the step ended. Another exception
+     * fails the test.
      */
-    private static String withTimeLimit(AutoCloseable resource, TlsStep step) throws InterruptedException {
+    private static String withTimeLimit(long deadline, Class<? extends Exception> failures, AutoCloseable resource,
+            TlsStep step) throws Exception {
+        AtomicLong limitReached = new AtomicLong();
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
         ScheduledFuture<?> limit = timer.schedule(() -> {
+            limitReached.set(System.nanoTime());
             resource.close();
             return null;
-        }, TLS_TIME_LIMIT_MS, TimeUnit.MILLISECONDS);
-        String failure;
+        }, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        String failure = null;
+        long ended;
         try {
             failure = step.run();
         } catch (Exception e) {
+            if (!failures.isInstance(e)) {
+                throw e;
+            }
             failure = causeClasses(e);
+        } finally {
+            ended = System.nanoTime();
+            limit.cancel(false);
+            timer.shutdown();
+            timer.awaitTermination(TLS_TIME_LIMIT_MS, TimeUnit.MILLISECONDS);
         }
-        // A limit that started before this point ended the step: another error keeps its own text.
-        boolean ended = !limit.cancel(false);
-        timer.shutdown();
-        timer.awaitTermination(TLS_TIME_LIMIT_MS, TimeUnit.MILLISECONDS);
-        return ended ? TLS_TIME_LIMIT_ENDED + (failure != null ? " (" + failure + ")" : "") : failure;
+        // Another error that came before the limit keeps its own text.
+        boolean limitFirst = limitReached.get() != 0 && limitReached.get() - ended <= 0;
+        return limitFirst ? TLS_TIME_LIMIT_ENDED + (failure != null ? " (" + failure + ")" : "") : failure;
     }
 
     private static String causeClasses(Throwable throwable) {
@@ -3033,6 +3049,20 @@ public class HttpTransportTests extends BaseIntegrationTest {
             return all;
         }
 
+        /**
+         * Closes the client and, first, the TCP sockets under the TLS sockets of {@link #allContexts}: that ends a
+         * read that waits for the server at once. {@code Client.close()} alone waits while the client without a
+         * connection pool makes its connection.
+         */
+        void closeClient(Client client, ObservingContextSpi userSpi) throws IOException {
+            for (ObservingContextSpi context : allContexts(userSpi)) {
+                for (Socket socket : context.tcpSockets) {
+                    socket.close();
+                }
+            }
+            client.close();
+        }
+
         @Override
         public void close() {
             Security.removeProvider(NAME);
@@ -3059,6 +3089,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         private final String[] groups;
         private final String[] protocols;
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
+        /** The TCP sockets under the sockets of {@link #sockets} that the factory layered TLS on. */
+        private final List<Socket> tcpSockets = new CopyOnWriteArrayList<>();
         private final AtomicInteger engines = new AtomicInteger();
         private final AtomicInteger inits = new AtomicInteger();
         /**
@@ -3185,11 +3217,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         @Override
         public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+            context.tcpSockets.add(s);
             return context.observe(factory.createSocket(s, host, port, autoClose));
         }
 
         @Override
         public Socket createSocket(Socket s, InputStream consumed, boolean autoClose) throws IOException {
+            context.tcpSockets.add(s);
             return context.observe(factory.createSocket(s, consumed, autoClose));
         }
 

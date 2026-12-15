@@ -133,8 +133,8 @@ jobs:
         if: ${{ !cancelled() && steps.jdk27.outcome == 'success' }}
         # A case whose endpoint does not answer the handshake fails after the 10-second connect timeout of the test's
         # client for each address of the host: the 11 cases take about 6 minutes then, for a host with 3 addresses. A
-        # server that sends a byte now and then makes each query, and each handshake that reads the certificate chain
-        # for the ca-certificate case, end at the 35-second time limit of the test: about 10 minutes then.
+        # server that sends a byte now and then, or answers slowly, makes each case end at the time limit of the test,
+        # 40 seconds for each case: about 9 minutes then.
         timeout-minutes: 12
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
