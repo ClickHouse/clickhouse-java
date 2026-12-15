@@ -69,6 +69,7 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -444,10 +445,10 @@ public class HttpAPIClientHelperTest {
      * pool. A socket of the JDK gives the expected result of each case. A case with a JVM option runs in a new JVM.
      * When the option does not enable the TLS version of the server, the client must fail the handshake and send no
      * query, and then complete it with a server of the other TLS version. In the {@link LocalTlsServer#CLIENT_FIRST}
-     * case, the client makes the first SSL context of a new JVM. When the handshake completes, a client with no TLS
-     * option, and a client that trusts only another CA with the name of the test CA, must refuse the certificate
-     * after the key exchange: no CA that the client trusts signed it. Before each client and after its query, the TLS
-     * settings of the JVM must be the ones that the JVM had at its start.
+     * case, the client makes the first SSL context of a new JVM. Each case also runs a client with no TLS option, and
+     * a client that trusts only another CA with the name of the test CA. When the handshake must fail, they must fail
+     * it too. Else they must refuse the certificate of the server: no CA that they trust signed it. Before each client
+     * and after its query, the TLS settings of the JVM must be the ones that the JVM had at its start.
      */
     @Test(dataProvider = "testTlsHandshakeWithLocalServerProvider")
     public void testTlsHandshakeWithLocalServer(String protocol, String group, boolean ecCertificate,
@@ -1451,7 +1452,6 @@ public class HttpAPIClientHelperTest {
                 "jdk.tls.server.cipherSuites", "https.cipherSuites", "jdk.tls.client.SignatureSchemes",
                 "jdk.tls.server.SignatureSchemes"};
 
-        /** The expected result of the query of a client. */
         private enum Expect { COMPLETE, TLS_FAILURE, UNTRUSTED }
 
         private static Map<String, String> jvmStartSettings;
@@ -1561,14 +1561,18 @@ public class HttpAPIClientHelperTest {
             checkSettingsAtStart(startSettings, server);
             SSLContext defaultContext = SSLContext.getDefault();
             boolean jdkCompletes = jdkCompletes(protocol, group, ecCertificate, jdkMustFail, server);
+            Expect refusal = jdkCompletes ? Expect.UNTRUSTED : Expect.TLS_FAILURE;
             checkQuery(protocol, group, ecCertificate, connectionPool, caPem(false), false,
                     jdkCompletes ? Expect.COMPLETE : Expect.TLS_FAILURE, startSettings, defaultContext, server);
-            if (jdkCompletes) {
-                checkQuery(protocol, group, ecCertificate, connectionPool, null, false, Expect.UNTRUSTED,
-                        startSettings, defaultContext, server + ", a client with no TLS option");
-                checkQuery(protocol, group, ecCertificate, connectionPool, caPem(true), false, Expect.UNTRUSTED,
-                        startSettings, defaultContext, server + ", a client that trusts only another CA");
+            TrustManagerFactory jdkTrust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            jdkTrust.init((KeyStore) null);
+            // With no CA in the default trust store of the JVM, a client with no TLS option can trust no server.
+            if (((X509TrustManager) jdkTrust.getTrustManagers()[0]).getAcceptedIssuers().length > 0) {
+                checkQuery(protocol, group, ecCertificate, connectionPool, null, false, refusal, startSettings,
+                        defaultContext, server + ", a client with no TLS option");
             }
+            checkQuery(protocol, group, ecCertificate, connectionPool, caPem(true), false, refusal, startSettings,
+                    defaultContext, server + ", a client that trusts only another CA");
         }
 
         /**
@@ -1685,13 +1689,10 @@ public class HttpAPIClientHelperTest {
         private static Client newClient(String host, int port, boolean connectionPool, String rootCertificate) {
             Client.Builder builder = new Client.Builder()
                     .addEndpoint("https://" + host + ":" + port)
-                    .setUsername("default")
-                    .setPassword("")
+                    .setUsername("default").setPassword("")
                     .enableConnectionPool(connectionPool)
-                    .compressClientRequest(false)
-                    .compressServerResponse(false)
-                    .setConnectTimeout(LOCAL_TLS_TIMEOUT_MS)
-                    .setSocketTimeout(LOCAL_TLS_TIMEOUT_MS);
+                    .compressClientRequest(false).compressServerResponse(false)
+                    .setConnectTimeout(LOCAL_TLS_TIMEOUT_MS).setSocketTimeout(LOCAL_TLS_TIMEOUT_MS);
             return (rootCertificate == null ? builder : builder.setRootCertificate(rootCertificate)).build();
         }
 
