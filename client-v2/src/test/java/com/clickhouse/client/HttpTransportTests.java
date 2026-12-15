@@ -1896,9 +1896,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * as options with no connection pool ({@code unpooled}: the client then has another connection manager). The
      * test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly one TLS
      * connection with a completed handshake for the query. The client's socket must keep TLS 1.2 where a socket of
-     * the JDK enables it (the version and one of its cipher suites), and the client must not change the JVM-wide TLS
-     * settings: the TLS security and system properties, the order of the security providers, and the default SSL
-     * context.
+     * the JDK enables it, and every cipher suite that a socket of the JDK enables, and the client must not change the
+     * JVM-wide TLS settings: the TLS security and system properties, the order of the security providers, and the
+     * default SSL context.
      * <p>
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
      * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
@@ -2027,18 +2027,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     private static boolean containsProtocol(String[] protocols, String protocol) {
         return Arrays.asList(protocols).contains(protocol);
-    }
-
-    /** Cipher suites of {@code suites} that TLS 1.2 can use: every suite that is not a TLS 1.3 suite. */
-    private static Set<String> tls12CipherSuites(String[] suites) {
-        Set<String> tls12 = new LinkedHashSet<>();
-        for (String suite : suites) {
-            if (!suite.startsWith("TLS_AES_") && !suite.startsWith("TLS_CHACHA20_")
-                    && !suite.equals("TLS_EMPTY_RENEGOTIATION_INFO_SCSV")) {
-                tls12.add(suite);
-            }
-        }
-        return tls12;
     }
 
     private static String constraintsClass(SSLSocket socket) {
@@ -2229,24 +2217,24 @@ public class HttpTransportTests extends BaseIntegrationTest {
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
         String jdkConstraints;
         String[] jdkProtocols;
-        Set<String> jdkTls12Suites;
+        String[] jdkSuites;
         try (SSLSocket jdk = jdkSocket()) {
             jdkConstraints = constraintsClass(jdk);
             jdkProtocols = jdk.getEnabledProtocols();
-            jdkTls12Suites = tls12CipherSuites(jdk.getEnabledCipherSuites());
+            jdkSuites = jdk.getEnabledCipherSuites();
         }
         assertEquals(constraintsClass(socket), jdkConstraints,
                 "Algorithm constraints of the client's socket with " + connection);
-        // TLS 1.3 is the negotiated version above. TLS 1.2 needs its cipher suites too: a server can accept only some
-        // of them (for example only ECDSA suites).
+        // TLS 1.3 is the negotiated version above.
         if (containsProtocol(jdkProtocols, "TLSv1.2")) {
             Assert.assertTrue(containsProtocol(socket.getEnabledProtocols(), "TLSv1.2"),
                     "The client's socket does not enable TLSv1.2 with " + connection);
-            Set<String> missingTls12Suites = new LinkedHashSet<>(jdkTls12Suites);
-            missingTls12Suites.removeAll(tls12CipherSuites(socket.getEnabledCipherSuites()));
-            Assert.assertTrue(missingTls12Suites.isEmpty(), "TLS 1.2 cipher suites of the JDK that the client's socket"
-                    + " does not enable with " + connection + ": " + missingTls12Suites);
         }
+        // A server can accept only some cipher suites (for example only ECDSA suites, or one TLS 1.3 suite).
+        Set<String> missingSuites = new LinkedHashSet<>(Arrays.asList(jdkSuites));
+        missingSuites.removeAll(Arrays.asList(socket.getEnabledCipherSuites()));
+        Assert.assertTrue(missingSuites.isEmpty(), "Cipher suites of the JDK that the client's socket does not enable"
+                + " with " + connection + ": " + missingSuites);
         String[] offered = namedGroups(socket);
         if (offered == null) {
             return;
@@ -2268,10 +2256,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
-     * A security provider that is first in the provider list while the test builds a client and runs its query, so
-     * that each {@code SSLContext.getInstance} of the client (for every SSL context name and alias of the JDK
-     * provider) gives an {@link ObservingContextSpi}: the client's own SSL context, built from the client's
-     * configuration, that keeps the client sockets. For the same time, the default SSL context of the JVM
+     * A security provider that is first in the provider list while the test builds a client, runs its query and
+     * closes the client, so that each {@code SSLContext.getInstance} of the client (for every SSL context name and
+     * alias of the JDK provider) gives an {@link ObservingContextSpi}: the client's own SSL context, built from the
+     * client's configuration, that keeps the client sockets. For the same time, the default SSL context of the JVM
      * ({@code SSLContext.getDefault()}) is a wrapper that keeps its sockets too. The contexts delegate to the
      * provider that the JVM uses without this one.
      */
