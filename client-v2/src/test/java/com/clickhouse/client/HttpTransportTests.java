@@ -48,6 +48,7 @@ import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.ssl.TLS;
 import org.apache.hc.core5.http.ssl.TlsCiphers;
 import org.apache.hc.core5.net.URIBuilder;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -73,12 +74,14 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import javax.net.ssl.KeyManager;
+import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLContextSpi;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLServerSocketFactory;
+import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSessionContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -1878,6 +1881,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /** The classical group that a Cloud endpoint selects when it is not hybrid. */
     private static final String CLASSICAL_KEX_GROUP = "x25519";
 
+    /** Queries, and so TLS connections, of each client of the TLS handshake tests. */
+    private static final int TLS_HANDSHAKE_QUERIES = 2;
+
     /** Connect and socket timeout of the clients of the TLS handshake tests: a stalled handshake fails the test. */
     private static final long TLS_HANDSHAKE_TIMEOUT_MS = 30_000L;
 
@@ -1887,7 +1893,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /** System properties that change the TLS handshakes of the whole JVM. The client must not change them. */
     private static final String[] JVM_TLS_SYSTEM_PROPERTIES = {"jdk.tls.namedGroups", "jdk.tls.client.protocols",
-            "https.protocols", "jdk.tls.client.cipherSuites", "jdk.tls.client.SignatureSchemes"};
+            "https.protocols", "https.cipherSuites", "jdk.tls.client.cipherSuites", "jdk.tls.client.SignatureSchemes"};
 
     /** {@code <id>.<region>.<provider>.clickhouse.cloud} */
     private static final Pattern CLOUD_HOST =
@@ -1896,18 +1902,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "tlsEndpointForms")
     public static Object[][] tlsEndpointForms() {
         return new Object[][]{{"options"}, {"url"}, {"unpooled"}, {"user-context"}, {"user-context-hybrid"},
-                {"cipher-suites"}};
+                {"user-context-cipher-suites"}, {"cipher-suites"}, {"sni"}};
     }
 
     /**
      * Connects to ClickHouse Cloud with the default TLS settings of the client and requires TLS 1.3, with the
      * endpoint given as options ({@code addEndpoint(Protocol.HTTP, host, port, true)}), as an {@code https} URL, and
      * as options with no connection pool ({@code unpooled}: the client then has another connection manager). The
-     * test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly one TLS
-     * connection with a completed handshake for the query. The client's socket must keep TLS 1.2 where a socket of
-     * the JDK enables it, and it must have the cipher suites of a socket of the JDK without the weak ones, in the same
-     * order, the ALPN protocols and the signature schemes of a socket of the JDK, and the server name (SNI) that the
-     * JDK sends for the host of the endpoint. The client must not change the JVM-wide TLS settings: the TLS security
+     * test sees the SSL context that the client builds itself (see {@link TlsObserver}). It runs two queries, the
+     * first with {@code Connection: close}, and requires exactly two TLS connections, each with a completed handshake:
+     * the second one shows that the client keeps its TLS settings for a new connection after a handshake, as a pool
+     * makes them. Each socket of the client must enable the TLS versions and the cipher suites of a socket of the
+     * JDK without the weak ones, in the same order, and have the ALPN protocols and the signature schemes of a socket
+     * of the JDK, and the server name (SNI) that the JDK sends for the host of the endpoint. The client must not change the JVM-wide TLS settings: the TLS security
      * and system properties, the order of the security providers, and the default SSL context.
      * <p>
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
@@ -1917,13 +1924,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * and on another JDK no hybrid group, so that it negotiates a classical group. The log and the messages never
      * contain the host name or the credentials.
      * <p>
-     * {@code user-context} and {@code user-context-hybrid}: the test gives the client its own SSL context
-     * ({@code setSSLContext}), whose sockets offer a group list that is not the JDK default: secp384r1, x25519 and
-     * secp256r1, or secp256r1, X25519MLKEM768 and x25519. A Cloud endpoint accepts both. The client must use that
-     * context, its trust manager and that list (Java 20 and later). {@code cipher-suites}: the cipher-suite option
+     * {@code user-context}, {@code user-context-hybrid} and {@code user-context-cipher-suites}: the test gives the
+     * client its own SSL context ({@code setSSLContext}), whose sockets offer a group list that is not the JDK
+     * default: secp384r1, x25519 and secp256r1, or (hybrid) secp256r1, X25519MLKEM768 and x25519. A Cloud endpoint
+     * accepts both. The client must use that context, its trust manager and that list (Java 20 and later).
+     * {@code cipher-suites} and {@code user-context-cipher-suites}: the cipher-suite option
      * ({@code setSSLCipherSuites}) with the list that the client enables by default, in the reverse order and without
-     * one TLS 1.2 suite (without its last suite when it has no TLS 1.2 suite); the client's socket must enable exactly
-     * that list. The option makes the client use its other socket factory.
+     * one TLS 1.2 suite and one TLS 1.3 suite (when the list has another one); the client's socket must enable exactly
+     * that list. {@code sni}: the server name option ({@code sslSocketSNI}) with the host of the endpoint; the socket
+     * must send exactly that name. The cipher-suite and the server name options make the client use its other socket
+     * factory, so these cases check its TLS settings. For a Cloud host the JDK sends the same name by default, so
+     * {@code sni} does not show whether the client uses the option.
      */
     @Test(groups = {"integration"}, dataProvider = "tlsEndpointForms")
     public void testTlsHandshakeWithCloud(String endpointForm) throws Exception {
@@ -1987,8 +1998,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
         if ("unpooled".equals(endpointForm)) {
             builder.enableConnectionPool(false);
         }
-        if ("cipher-suites".equals(endpointForm)) {
+        if (endpointForm.endsWith("cipher-suites")) {
             builder.setSSLCipherSuites(cipherSuites);
+        }
+        if ("sni".equals(endpointForm)) {
+            builder.sslSocketSNI(node.getHost());
         }
         // A retry opens another TLS connection, which fails the test anyway: no retries, so that a failure takes
         // one timeout, not one for each retry.
@@ -2047,10 +2061,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
         }
         return changed;
-    }
-
-    private static boolean containsProtocol(String[] protocols, String protocol) {
-        return Arrays.asList(protocols).contains(protocol);
     }
 
     private static String constraintsClass(SSLSocket socket) {
@@ -2147,14 +2157,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
-     * Builds a client and runs one query with {@link TlsObserver} installed, logs one PQ-TLS line for each TLS
-     * connection ({@code tls=none} when its handshake did not complete), and then checks: the query worked; the client
-     * created one SSL context (none for the {@code user-context} cases) and no SSL engine, and used the trust manager
-     * of the test's context for them; the JVM-wide TLS settings did not change (before the builder, after the query and
-     * after close); the JDK has default named groups (Java 20 and later) with x25519, and the hybrid support table
-     * matches them; exactly one TLS connection, through the client's context, and its handshake completed; TLS 1.3;
-     * the algorithm constraints, TLS 1.2, the cipher suites in their order, the server name, the ALPN protocols and the
-     * signature schemes of the client's socket; the offered named groups (Java 20 and later): without
+     * Builds a client and runs two queries with {@link TlsObserver} installed: the first with {@code Connection: close},
+     * after which the test invalidates the TLS session, so that the second query makes a new connection with a full
+     * handshake. Logs one PQ-TLS line for each TLS connection ({@code tls=none} when its handshake did not complete),
+     * and then checks: the queries worked; the client created one SSL context (none for the {@code user-context}
+     * cases) and no SSL engine; in the {@code user-context} cases, the trust manager of the test's context checked the
+     * server certificate of each connection; the JVM-wide TLS settings did not change (before the builder, after the
+     * queries and after close); the JDK has default named groups (Java 20 and later) with x25519, and the hybrid
+     * support table matches them; exactly two TLS connections (a socket that never connected does not count), through
+     * the client's context, and their handshakes completed; for each of them: TLS 1.3; the algorithm constraints, the
+     * enabled TLS versions, the cipher suites in their order, the server name, the ALPN protocols and the signature
+     * schemes of the socket; the offered named groups (Java 20 and later): without
      * {@code onlyGroup}, the JDK default, X25519, and X25519MLKEM768 on a JDK with hybrid support or no hybrid group
      * on another JDK; with it, only that group; for the {@code user-context} cases, the list of the test's context.
      * So a client that changes a list fails. A failure gives only the exception types, because their messages can
@@ -2168,9 +2181,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
         try (SSLSocket jdk = jdkSocket()) {
             expectedSuites = TlsCiphers.excludeWeak(jdk.getEnabledCipherSuites());
         }
-        if ("cipher-suites".equals(endpointForm)) {
-            // The option gets that list in the reverse order and without one suite (its first TLS 1.2 suite, else its
-            // last suite), so that a client that ignores the option, adds suites to it or removes suites from it fails.
+        if (endpointForm.endsWith("cipher-suites")) {
+            // The option gets that list in the reverse order and without one suite of each TLS version (its first
+            // TLS 1.2 suite, else its last suite; its first TLS 1.3 suite when it has another one), so that a client
+            // that ignores the option, adds suites to it or removes suites from it fails.
             List<String> option = new ArrayList<>(Arrays.asList(expectedSuites));
             Collections.reverse(option);
             int left = option.size() - 1;
@@ -2181,6 +2195,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
             option.remove(left);
+            List<String> tls13 = new ArrayList<>();
+            for (String suite : option) {
+                if (!suite.contains("_WITH_") && !suite.endsWith("_SCSV")) {
+                    tls13.add(suite);
+                }
+            }
+            if (tls13.size() > 1) {
+                option.remove(tls13.get(0));
+            }
             expectedSuites = option.toArray(new String[0]);
         }
         String[] expectedGroups = onlyGroup == null ? null : new String[]{onlyGroup};
@@ -2190,15 +2213,18 @@ public class HttpTransportTests extends BaseIntegrationTest {
             // fails. user-context is classical (a client that adds the hybrid group fails), user-context-hybrid has
             // the hybrid group (a client that removes it fails; a JDK without hybrid support does not offer it).
             // Before Java 20 the test cannot set a list: the cases then check the rest.
-            expectedGroups = "user-context".equals(endpointForm)
-                    ? new String[]{"secp384r1", CLASSICAL_KEX_GROUP, "secp256r1"}
-                    : new String[]{"secp256r1", HYBRID_KEX_GROUP, CLASSICAL_KEX_GROUP};
+            expectedGroups = "user-context-hybrid".equals(endpointForm)
+                    ? new String[]{"secp256r1", HYBRID_KEX_GROUP, CLASSICAL_KEX_GROUP}
+                    : new String[]{"secp384r1", CLASSICAL_KEX_GROUP, "secp256r1"};
         }
         String hybridSupport = hybridKexSupport(jdkGroups);
         String logFields = tlsLogFields(hybridSupport, onlyGroup != null ? HYBRID_ONLY_CASE : endpointForm);
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
+                : "user-context-cipher-suites".equals(endpointForm)
+                        ? "the SSL context of the test and the cipher-suite option"
                 : userContext ? "the SSL context of the test"
-                : "cipher-suites".equals(endpointForm) ? "the cipher-suite option" : "the default TLS settings")
+                : "cipher-suites".equals(endpointForm) ? "the cipher-suite option"
+                : "sni".equals(endpointForm) ? "the server name option" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
         String queryFailure = null;
         List<SSLSocket> sockets = new ArrayList<>();
@@ -2218,25 +2244,43 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 builder.setSSLContext(context);
             }
             try (Client client = builder.build()) {
-                try {
-                    assertEquals(client.queryAll("SELECT 1").size(), 1);
-                } catch (Exception e) {
-                    StringBuilder causes = new StringBuilder();
-                    for (Throwable t = e; t != null; t = t.getCause()) {
-                        causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
+                // The first query closes its connection, and after each query the test invalidates the TLS sessions,
+                // so that the second query makes a new connection with a full handshake, through the same context and
+                // socket factory: a client that changes its TLS settings or the test's context after a handshake fails.
+                for (int query = 1; query <= TLS_HANDSHAKE_QUERIES && queryFailure == null; query++) {
+                    QuerySettings settings = new QuerySettings();
+                    if (query < TLS_HANDSHAKE_QUERIES) {
+                        settings.httpHeader(HttpHeaders.CONNECTION, "close");
                     }
-                    queryFailure = causes.toString();
+                    try {
+                        assertEquals(client.queryAll("SELECT 1", settings).size(), 1);
+                    } catch (Exception e) {
+                        StringBuilder causes = new StringBuilder();
+                        for (Throwable t = e; t != null; t = t.getCause()) {
+                            causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
+                        }
+                        queryFailure = causes.toString() + " (query " + query + " of " + TLS_HANDSHAKE_QUERIES + ")";
+                    }
+                    for (ObservingContextSpi context : observer.allContexts(userSpi)) {
+                        for (SSLSocket socket : context.sockets) {
+                            // NONE: no completed handshake, so nothing to resume.
+                            SSLSession session = socket.isConnected() ? socket.getSession() : null;
+                            if (session != null && !"NONE".equals(session.getProtocol())) {
+                                session.invalidate();
+                            }
+                        }
+                    }
                 }
                 Map<String, Object> settingsAfterQuery = jvmTlsSettings();
-                List<ObservingContextSpi> contexts = new ArrayList<>(observer.contexts);
-                contexts.add(observer.defaultContext);
-                if (userSpi != null) {
-                    contexts.add(userSpi);
-                }
                 int failed = 0;
                 int engines = 0;
-                for (ObservingContextSpi context : contexts) {
+                for (ObservingContextSpi context : observer.allContexts(userSpi)) {
                     for (SSLSocket socket : context.sockets) {
+                        // A socket that never connected (for example one that the client only reads settings from)
+                        // made no connection.
+                        if (!socket.isConnected()) {
+                            continue;
+                        }
                         sockets.add(socket);
                         // A socket whose handshake did not complete has the null session of JSSE (protocol NONE).
                         String protocol = socket.getSession().getProtocol();
@@ -2262,23 +2306,26 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 assertEquals(observer.contexts.size(), userContext ? 0 : 1,
                         "SSL contexts that the client created with " + connection);
                 assertEquals(engines, 0, "SSL engines that the client created with " + connection);
-                assertEquals(sockets.size(), 1, "TLS connections for one query with " + connection
-                        + ", " + failed + " with a handshake that did not complete");
+                assertEquals(sockets.size(), TLS_HANDSHAKE_QUERIES, "TLS connections for " + TLS_HANDSHAKE_QUERIES
+                        + " queries with " + connection + ", " + failed + " with a handshake that did not complete");
                 assertEquals(failed, 0, "TLS handshakes that did not complete with " + connection);
                 if (userTrust != null) {
-                    Assert.assertTrue(userTrust.serverChecks.get() > 0, "The client did not check the server"
-                            + " certificate with the trust manager of the SSL context of the test with " + connection);
+                    assertEquals(userTrust.serverChecks.get(), TLS_HANDSHAKE_QUERIES, "Server certificate checks of"
+                            + " the trust manager of the SSL context of the test, one for each TLS connection, with "
+                            + connection);
                 }
                 ObservingContextSpi expected = userContext ? userSpi : observer.contexts.get(0);
-                assertEquals(expected.sockets.size(), 1, "TLS connections through the SSL context of the client with "
-                        + connection);
+                int throughExpected = 0;
+                for (SSLSocket socket : expected.sockets) {
+                    throughExpected += socket.isConnected() ? 1 : 0;
+                }
+                assertEquals(throughExpected, TLS_HANDSHAKE_QUERIES, "TLS connections through the SSL context of the"
+                        + " client with " + connection);
             }
             List<String> changed = changedSettings(settingsBefore, jvmTlsSettings());
             Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed after the client closed with "
                     + connection + ": " + changed);
         }
-        SSLSocket socket = sockets.get(0);
-        assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
         // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
         String jdkConstraints;
@@ -2291,28 +2338,47 @@ public class HttpTransportTests extends BaseIntegrationTest {
             jdkApplicationProtocols = sslParameter(jdk, "getApplicationProtocols");
             jdkSignatureSchemes = sslParameter(jdk, "getSignatureSchemes");
         }
+        // The server name is the one of an SSL engine of the JDK for the host of the endpoint (none for an IP address),
+        // or the name of the server name option.
+        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
+        List<SNIServerName> expectedServerNames;
+        if ("sni".equals(endpointForm)) {
+            expectedServerNames = Collections.<SNIServerName>singletonList(new SNIHostName(node.getHost()));
+        } else {
+            SSLContext jdkContext = SSLContext.getInstance("TLS");
+            jdkContext.init(null, null, null);
+            expectedServerNames = serverNames(
+                    jdkContext.createSSLEngine(node.getHost(), node.getPort()).getSSLParameters());
+        }
+        for (int k = 0; k < sockets.size(); k++) {
+            checkTlsSocket(sockets.get(k), connection + ", TLS connection " + (k + 1) + " of " + sockets.size(),
+                    jdkConstraints, jdkProtocols, jdkApplicationProtocols, jdkSignatureSchemes, expectedSuites,
+                    expectedServerNames, expectedGroups, jdkGroups, hybridSupport);
+        }
+    }
+
+    /** The checks of {@link #tlsHandshake} for one socket of the client. */
+    private void checkTlsSocket(SSLSocket socket, String connection, String jdkConstraints, String[] jdkProtocols,
+            String[] jdkApplicationProtocols, String[] jdkSignatureSchemes, String[] expectedSuites,
+            List<SNIServerName> expectedServerNames, String[] expectedGroups, String[] jdkGroups, String hybridSupport) {
+        assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
         assertEquals(constraintsClass(socket), jdkConstraints,
                 "Algorithm constraints of the client's socket with " + connection);
-        // TLS 1.3 is the negotiated version above.
-        if (containsProtocol(jdkProtocols, "TLSv1.2")) {
-            Assert.assertTrue(containsProtocol(socket.getEnabledProtocols(), "TLSv1.2"),
-                    "The client's socket does not enable TLSv1.2 with " + connection);
-        }
+        // HttpClient enables the TLS versions of the JDK socket without the weak ones (SSL, TLS 1.0 and 1.1), so a JVM
+        // limited to TLS 1.3 gives no TLS 1.2 either.
+        assertEquals(socket.getEnabledProtocols(), TLS.excludeWeak(jdkProtocols), "Enabled TLS versions of the"
+                + " client's socket, compared with those of a socket of the JDK without the weak ones, with "
+                + connection);
         // A server can accept only some cipher suites (for example only ECDSA suites, or one TLS 1.3 suite), and a
         // server that follows the order of the client selects by that order.
         assertEquals(socket.getEnabledCipherSuites(), expectedSuites, "Cipher suites of the client's socket, compared"
                 + " with those of a socket of the JDK without the weak ones, in the same order (for the cipher-suite"
                 + " option: the list of the option), with " + connection);
-        // The server name, the ALPN protocols and the signature schemes change what a server selects too. The server
-        // name is the one of an SSL engine of the JDK for the host of the endpoint (none for an IP address). The
-        // message does not name the host.
-        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        SSLContext jdkContext = SSLContext.getInstance("TLS");
-        jdkContext.init(null, null, null);
-        Assert.assertTrue(serverNames(socket.getSSLParameters()).equals(serverNames(
-                        jdkContext.createSSLEngine(node.getHost(), node.getPort()).getSSLParameters())),
+        // The server name, the ALPN protocols and the signature schemes change what a server selects too. The message
+        // does not name the host.
+        Assert.assertTrue(serverNames(socket.getSSLParameters()).equals(expectedServerNames),
                 "The server name of the client's socket is not the one that a socket of the JDK sends for the host"
-                        + " of the endpoint with " + connection);
+                        + " of the endpoint (for the server name option: that name) with " + connection);
         assertEquals(sslParameter(socket, "getApplicationProtocols"), jdkApplicationProtocols,
                 "ALPN protocols of the client's socket, compared with a socket of the JDK, with " + connection);
         assertEquals(sslParameter(socket, "getSignatureSchemes"), jdkSignatureSchemes,
@@ -2462,6 +2528,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 SSLContext.setDefault(previousDefault);
                 throw new IllegalStateException("The provider " + NAME + " is installed already");
             }
+        }
+
+        /** The SSL contexts that the client created, the default SSL context, and {@code userSpi} when not null. */
+        List<ObservingContextSpi> allContexts(ObservingContextSpi userSpi) {
+            List<ObservingContextSpi> all = new ArrayList<>(contexts);
+            all.add(defaultContext);
+            if (userSpi != null) {
+                all.add(userSpi);
+            }
+            return all;
         }
 
         @Override
