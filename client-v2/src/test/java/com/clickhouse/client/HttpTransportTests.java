@@ -1851,6 +1851,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /** The {@code case} of the PQ-TLS log line of {@link #testTlsHandshakeWithCloudHybridOnly()}. */
     private static final String HYBRID_ONLY_CASE = "hybrid-only";
 
+    /**
+     * The expected hybrid support of each JDK: the first JDK whose default named groups contain X25519MLKEM768
+     * (JEP 527). The tests compare it with the default named groups of the running JDK and fail when they differ, so
+     * that a JDK that gets a hybrid group later (a backport) or that loses it needs a change here.
+     */
+    private static final int HYBRID_KEX_DEFAULT_SINCE_JDK = 27;
+
     /** The classical group that a Cloud endpoint selects when it is not hybrid. */
     private static final String CLASSICAL_KEX_GROUP = "x25519";
 
@@ -1875,8 +1882,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
      * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
      * This test checks the offer: on Java 20 and later, the client's socket must offer the default named groups of
-     * the JDK and X25519, and from JDK 27 also X25519MLKEM768. The log and the messages never contain the host name
-     * or the credentials.
+     * the JDK and X25519; on a JDK with hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE_JDK}) also X25519MLKEM768,
+     * and on another JDK no hybrid group, so that it negotiates a classical group. The log and the messages never
+     * contain the host name or the credentials.
      * <p>
      * {@code user-context}: the test gives the client its own SSL context ({@code setSSLContext}), whose sockets
      * offer the default named groups of the JDK with the first two in the other order, a list that every endpoint
@@ -1894,24 +1902,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * The hybrid check of the Cloud TLS tests: the client's sockets offer only X25519MLKEM768, so that the handshake
      * completes only when the Cloud endpoint selects that group, and the test fails against a classical endpoint.
      * JSSE has no public API that gives the negotiated group, so this connection is the check in place of the group
-     * of the default connection. On a JDK before 27 that does not offer the group by default, the test logs the
-     * reason and skips. JSSE offers the group by default from JDK 27, so there a JDK without it fails the test.
+     * of the default connection. On a JDK without hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE_JDK}), the test
+     * checks that the JDK has no hybrid group by default (Java 20 and later), logs the reason, and makes no
+     * connection.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloudHybridOnly() throws Exception {
         if (!isCloud()) {
             throw new SkipException("Needs the HTTPS endpoint of ClickHouse Cloud (TEST_CLICKHOUSE_SECURE=true)");
         }
-        String[] jdkGroups = jdkNamedGroups();
-        String hybridSupport = hybridKexSupport(jdkGroups);
+        String hybridSupport = hybridKexSupport(jdkNamedGroups());
         if (!"yes".equals(hybridSupport)) {
-            String message = "The JDK does not offer " + HYBRID_KEX_GROUP + " by default, hybrid_support="
-                    + hybridSupport;
-            if (javaFeatureVersion() >= 27) {
-                fail(message);
-            }
-            LOGGER.info("PQ-TLS hybrid check skipped:{}", tlsLogFields(jdkGroups, HYBRID_ONLY_CASE));
-            throw new SkipException(message);
+            LOGGER.info("PQ-TLS hybrid check not run:{}", tlsLogFields(hybridSupport, HYBRID_ONLY_CASE));
+            return;
         }
         tlsHandshake("options", HYBRID_KEX_GROUP);
     }
@@ -1980,22 +1983,44 @@ public class HttpTransportTests extends BaseIntegrationTest {
         return false;
     }
 
-    /** {@code yes} when the JDK's default named groups contain X25519MLKEM768, else {@code no:<reason>}. */
-    private static String hybridKexSupport(String[] jdkGroups) {
-        if (jdkGroups == null) {
-            return "no:no-named-groups-api";
+    /** The first hybrid (ML-KEM) group of {@code groups}, or {@code null}. */
+    private static String hybridGroup(String[] groups) {
+        for (String g : groups) {
+            if (g.toUpperCase(Locale.ROOT).contains("MLKEM")) {
+                return g;
+            }
         }
-        return containsGroup(jdkGroups, HYBRID_KEX_GROUP) ? "yes" : "no:not-a-default-named-group";
+        return null;
+    }
+
+    /**
+     * The hybrid support of this JDK from {@link #HYBRID_KEX_DEFAULT_SINCE_JDK}: {@code yes}, or {@code no:jdk<27}.
+     * Fails when the default named groups of the JDK ({@code jdkGroups}, Java 20 and later) do not match it: no
+     * X25519MLKEM768 on a JDK with hybrid support, or a hybrid group on a JDK without it.
+     */
+    private static String hybridKexSupport(String[] jdkGroups) {
+        int jdk = javaFeatureVersion();
+        boolean expected = jdk >= HYBRID_KEX_DEFAULT_SINCE_JDK;
+        if (jdkGroups != null) {
+            String hybrid = hybridGroup(jdkGroups);
+            if (expected && !containsGroup(jdkGroups, HYBRID_KEX_GROUP) || !expected && hybrid != null) {
+                fail("The default named groups of JDK " + jdk
+                        + (expected ? " do not contain " + HYBRID_KEX_GROUP : " contain " + hybrid)
+                        + ", but HYBRID_KEX_DEFAULT_SINCE_JDK is " + HYBRID_KEX_DEFAULT_SINCE_JDK
+                        + ": update it for this JDK, or remove the JVM setting that changes the default named groups");
+            }
+        }
+        return expected ? "yes" : "no:jdk<" + HYBRID_KEX_DEFAULT_SINCE_JDK;
     }
 
     /**
      * The fields of the PQ-TLS log line after {@code group}. {@code strict=1}: the hybrid check is always on.
      * {@code case}: the endpoint form, or {@code hybrid-only}, so that the Cloud job can count the lines of each case.
      */
-    private String tlsLogFields(String[] jdkGroups, String testCase) throws Exception {
+    private String tlsLogFields(String hybridSupport, String testCase) throws Exception {
         Matcher host = CLOUD_HOST.matcher(getServer(ClickHouseProtocol.HTTP).getHost());
         String cloud = host.matches() ? (host.group(2) + "/" + host.group(1)).toLowerCase(Locale.ROOT) : "unknown";
-        return " hybrid_support=" + hybridKexSupport(jdkGroups)
+        return " hybrid_support=" + hybridSupport
                 + " stack=JDK " + System.getProperty("java.version") + " "
                 + SSLContext.getInstance("TLS").getProvider().getName()
                 + " cloud=" + cloud
@@ -2005,12 +2030,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * Builds a client and runs one query with {@link TlsObserver} installed, logs one PQ-TLS line for each TLS
-     * connection ({@code tls=none} when its handshake did not complete), and then checks: the query worked; the client created one SSL context (none for {@code user-context})
-     * and no SSL engine; exactly one TLS connection, through the client's context, and its handshake completed;
-     * TLS 1.3; the offered named groups (Java 20 and later): without {@code onlyGroup}, the
-     * JDK default, X25519, and from JDK 27 X25519MLKEM768; with it, only that group; for {@code user-context}, the
-     * list of the test's context. So a client that changes a list fails. A failure gives only the exception types,
-     * because their messages can contain the host name.
+     * connection ({@code tls=none} when its handshake did not complete), and then checks: the query worked; the client
+     * created one SSL context (none for {@code user-context}) and no SSL engine; exactly one TLS connection, through
+     * the client's context, and its handshake completed; TLS 1.3; the offered named groups (Java 20 and later):
+     * without {@code onlyGroup}, the JDK default, X25519, and X25519MLKEM768 on a JDK with hybrid support or no hybrid
+     * group on another JDK; with it, only that group; for {@code user-context}, the list of the test's context. So a
+     * client that changes a list fails. A failure gives only the exception types, because their messages can contain
+     * the host name.
      */
     private void tlsHandshake(String endpointForm, String onlyGroup) throws Exception {
         String[] jdkGroups = jdkNamedGroups();
@@ -2024,7 +2050,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 expectedGroups[1] = jdkGroups[0];
             }
         }
-        String logFields = tlsLogFields(jdkGroups, onlyGroup != null ? HYBRID_ONLY_CASE : endpointForm);
+        String hybridSupport = hybridKexSupport(jdkGroups);
+        String logFields = tlsLogFields(hybridSupport, onlyGroup != null ? HYBRID_ONLY_CASE : endpointForm);
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
                 : userContext ? "the SSL context of the test" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
@@ -2110,14 +2137,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     + connection);
             Assert.assertTrue(containsGroup(offered, CLASSICAL_KEX_GROUP),
                     "The client does not offer " + CLASSICAL_KEX_GROUP + " with " + connection);
-            // JSSE offers the hybrid group by default from JDK 27, so there a list without it fails, also one that is
-            // set for the whole JVM (jdk.tls.namedGroups), which the comparison with the JDK default does not see.
-            if (javaFeatureVersion() >= 27) {
+            // On a JDK with hybrid support, a list without the hybrid group fails, also one that is set for the whole
+            // JVM (jdk.tls.namedGroups), which the comparison with the JDK default does not see.
+            if ("yes".equals(hybridSupport)) {
                 Assert.assertTrue(containsGroup(offered, HYBRID_KEX_GROUP),
                         "The client does not offer " + HYBRID_KEX_GROUP + " with " + connection);
             }
         } else {
             assertEquals(offered, expectedGroups, "Named groups that the client offers with " + connection);
+        }
+        // A JDK without hybrid support must negotiate a classical group: the client must not offer a hybrid group.
+        if (onlyGroup == null && !"yes".equals(hybridSupport)) {
+            Assert.assertNull(hybridGroup(offered), "Hybrid group that the client offers on a JDK without hybrid"
+                    + " support with " + connection);
         }
     }
 

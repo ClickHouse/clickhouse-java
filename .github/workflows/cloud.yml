@@ -116,7 +116,8 @@ jobs:
             verify
       - name: Install JDK 27
         # Only for the TLS handshake tests of the next step: JDK 27 offers the hybrid post-quantum key exchange
-        # X25519MLKEM768 by default (JEP 527). It is the only JDK of the job that runs the hybrid check (JDK 21 skips it).
+        # X25519MLKEM768 by default (JEP 527). It is the only JDK of the job that runs the hybrid check: on JDK 21 the
+        # test checks that the JDK has no hybrid group by default.
         id: jdk27
         if: ${{ !cancelled() && matrix.project == 'client-v2' && steps.test.outcome != 'skipped' }}
         uses: actions/setup-java@v4
