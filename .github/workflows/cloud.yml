@@ -145,7 +145,7 @@ jobs:
             -Djvm="$JDK27_HOME/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify 2>&1 | tee "$log"
           ok=1
-          cases="options url unpooled user-context cipher-suites hybrid-only"
+          cases="options url unpooled user-context user-context-hybrid cipher-suites hybrid-only"
           for case in $cases; do
             group='[^ ]+'
             want='TLS 1.3'

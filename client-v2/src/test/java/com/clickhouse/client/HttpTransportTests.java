@@ -73,7 +73,6 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import javax.net.ssl.KeyManager;
-import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLContextSpi;
@@ -100,10 +99,10 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.security.KeyManagementException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
@@ -1896,7 +1895,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     @DataProvider(name = "tlsEndpointForms")
     public static Object[][] tlsEndpointForms() {
-        return new Object[][]{{"options"}, {"url"}, {"unpooled"}, {"user-context"}, {"cipher-suites"}};
+        return new Object[][]{{"options"}, {"url"}, {"unpooled"}, {"user-context"}, {"user-context-hybrid"},
+                {"cipher-suites"}};
     }
 
     /**
@@ -1917,11 +1917,12 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * and on another JDK no hybrid group, so that it negotiates a classical group. The log and the messages never
      * contain the host name or the credentials.
      * <p>
-     * {@code user-context}: the test gives the client its own SSL context ({@code setSSLContext}), whose sockets
-     * offer only secp256r1 and x25519, in that order: a classical list that a Cloud endpoint accepts. The client must
-     * use that context, its trust manager and that list (Java 20 and later). {@code cipher-suites}: the cipher-suite
-     * option ({@code setSSLCipherSuites}) with the list that the client enables by default, so that the client uses
-     * its other socket factory.
+     * {@code user-context} and {@code user-context-hybrid}: the test gives the client its own SSL context
+     * ({@code setSSLContext}), whose sockets offer a group list that is not the JDK default: secp384r1, x25519 and
+     * secp256r1, or secp256r1, X25519MLKEM768 and x25519. A Cloud endpoint accepts both. The client must use that
+     * context, its trust manager and that list (Java 20 and later). {@code cipher-suites}: the cipher-suite option
+     * ({@code setSSLCipherSuites}) with the list that the client enables by default, in the reverse order. The option
+     * makes the client use its other socket factory.
      */
     @Test(groups = {"integration"}, dataProvider = "tlsEndpointForms")
     public void testTlsHandshakeWithCloud(String endpointForm) throws Exception {
@@ -2147,27 +2148,39 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * Builds a client and runs one query with {@link TlsObserver} installed, logs one PQ-TLS line for each TLS
      * connection ({@code tls=none} when its handshake did not complete), and then checks: the query worked; the client
-     * created one SSL context (none for {@code user-context}) and no SSL engine; exactly one TLS connection, through
-     * the client's context, and its handshake completed; TLS 1.3; the offered named groups (Java 20 and later):
-     * without {@code onlyGroup}, the JDK default, X25519, and X25519MLKEM768 on a JDK with hybrid support or no hybrid
-     * group on another JDK; with it, only that group; for {@code user-context}, the list of the test's context. So a
-     * client that changes a list fails. A failure gives only the exception types, because their messages can contain
-     * the host name.
+     * created one SSL context (none for {@code user-context}) and no SSL engine, and used the trust manager of the
+     * test's context for {@code user-context}; exactly one TLS connection, through the client's context, and its
+     * handshake completed; TLS 1.3; the algorithm constraints, TLS 1.2, the cipher suites in their order, the server
+     * name, the ALPN protocols and the signature schemes of the client's socket; the offered named groups (Java 20 and
+     * later): without {@code onlyGroup}, the JDK default, X25519, and X25519MLKEM768 on a JDK with hybrid support or no
+     * hybrid group on another JDK; with it, only that group; for {@code user-context}, the list of the test's
+     * context. So a client that changes a list fails. A failure gives only the exception types, because their
+     * messages can contain the host name.
      */
     private void tlsHandshake(String endpointForm, String onlyGroup) throws Exception {
         String[] jdkGroups = jdkNamedGroups();
         // HttpClient enables the cipher suites of the JDK without the weak ones, in the order of the JDK. The
-        // cipher-suites case sets the same list as the option, which selects another socket factory of the client.
+        // cipher-suite option selects another socket factory of the client.
         String[] expectedSuites;
         try (SSLSocket jdk = jdkSocket()) {
             expectedSuites = TlsCiphers.excludeWeak(jdk.getEnabledCipherSuites());
         }
+        if ("cipher-suites".equals(endpointForm)) {
+            // The option gets that list in the reverse order, so that a client that ignores the option fails.
+            List<String> reversed = new ArrayList<>(Arrays.asList(expectedSuites));
+            Collections.reverse(reversed);
+            expectedSuites = reversed.toArray(new String[0]);
+        }
         String[] expectedGroups = onlyGroup == null ? null : new String[]{onlyGroup};
-        boolean userContext = "user-context".equals(endpointForm);
+        boolean userContext = endpointForm.startsWith("user-context");
         if (userContext && jdkGroups != null) {
-            // A classical list in another order than the JDK default: a client that resets, reorders or adds to the
-            // list fails. Before Java 20 the test cannot set a list: the case then checks the rest.
-            expectedGroups = new String[]{"secp256r1", CLASSICAL_KEX_GROUP};
+            // Lists in another order than the JDK default, and not sorted: a client that resets, sorts, adds to or
+            // removes from the list fails. user-context is classical (a client that adds the hybrid group fails),
+            // user-context-hybrid has the hybrid group (a client that removes it fails; a JDK without hybrid support
+            // does not offer it). Before Java 20 the test cannot set a list: the cases then check the rest.
+            expectedGroups = "user-context".equals(endpointForm)
+                    ? new String[]{"secp384r1", CLASSICAL_KEX_GROUP, "secp256r1"}
+                    : new String[]{"secp256r1", HYBRID_KEX_GROUP, CLASSICAL_KEX_GROUP};
         }
         String hybridSupport = hybridKexSupport(jdkGroups);
         String logFields = tlsLogFields(hybridSupport, onlyGroup != null ? HYBRID_ONLY_CASE : endpointForm);
@@ -2276,7 +2289,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         // A server can accept only some cipher suites (for example only ECDSA suites, or one TLS 1.3 suite), and a
         // server that follows the order of the client selects by that order.
         assertEquals(socket.getEnabledCipherSuites(), expectedSuites, "Cipher suites of the client's socket, compared"
-                + " with those of a socket of the JDK without the weak ones, in the same order, with " + connection);
+                + " with those of a socket of the JDK without the weak ones, in the same order (the reverse order for"
+                + " the cipher-suite option), with " + connection);
         // The server name, the ALPN protocols and the signature schemes change what a server selects too. The server
         // name is the one of an SSL engine of the JDK for the host of the endpoint (none for an IP address). The
         // message does not name the host.
