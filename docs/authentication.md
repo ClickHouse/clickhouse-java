@@ -4,6 +4,9 @@ ClickHouse supports several authentication mechanisms to ensure secure access to
 
 This document describes the available authentication mechanisms and how to configure them in the Java client.
 
+> Use an `https://` endpoint with every authentication method in this document. With an `http://` endpoint,
+> the password or the token goes over the network as plain text.
+
 ---
 
 ## 1. Basic Authentication (Username and Password)
@@ -16,7 +19,7 @@ You can configure the username and password during the initialization of the cli
 
 ```java
 Client client = new Client.Builder()
-    .addEndpoint("http://localhost:8123")
+    .addEndpoint("https://localhost:8443")
     .setUsername("my_user")
     .setPassword("my_password")
     .build();
@@ -45,7 +48,7 @@ For the standard `Authorization: Bearer <token>` scheme use `useBearerTokenAuth(
 
 ```java
 Client client = new Client.Builder()
-    .addEndpoint("http://localhost:8123")
+    .addEndpoint("https://localhost:8443")
     .useBearerTokenAuth("my_access_token")
     .build();
 ```
@@ -54,7 +57,7 @@ If you need to send a non-`Bearer` scheme (or you already have the full header v
 
 ```java
 Client client = new Client.Builder()
-    .addEndpoint("http://localhost:8123")
+    .addEndpoint("https://localhost:8443")
     .setAccessToken("Bearer my_access_token") // value used as-is
     .build();
 ```
@@ -113,7 +116,7 @@ You can inject arbitrary HTTP headers into all requests made by the client using
 
 ```java
 Client client = new Client.Builder()
-    .addEndpoint("http://localhost:8123")
+    .addEndpoint("https://localhost:8443")
     // Example: Passing a custom API key header
     .httpHeader("X-API-Key", "my_custom_api_key")
     // Example: Passing a custom Authorization header
@@ -130,7 +133,7 @@ When migrating from Client V1 (`clickhouse-client`) to Client V2 (`client-v2`), 
 |----------------------------------------------------------------|--------------------------------------------------------|-------------|
 | `ClickHouseCredentials(user, password)`                        | `user`, `password` / `setUsername()`, `setPassword()`  | Basic auth. |
 | `ClickHouseCredentials.fromAccessToken(token)`                 | `access_token` / `setAccessToken()`                    | Token auth. |
-| `SSL` (`ssl`)                                                  | `ssl_authentication` / `useSSLAuthentication()`        | Enable mTLS authentication. |
+| `SSL` (`ssl`)                                                  | `https://` endpoint scheme                             | Enable TLS. In V2, the endpoint scheme selects TLS. For SSL (client certificate) authentication, use `ssl_authentication` / `useSSLAuthentication()` with `sslcert` and `ssl_key`. |
 | `SSL_CERTIFICATE` (`sslcert`)                                  | `sslcert` / `setClientCertificate()`                   | Path to the client certificate. |
 | `SSL_KEY` (`sslkey`)                                           | `ssl_key` / `setClientKey()`                           | Path to the client private key. |
 | `SSL_ROOT_CERTIFICATE` (`sslrootcert`)                         | `sslrootcert` / `setRootCertificate()`                 | Path to the CA/Root certificate. |

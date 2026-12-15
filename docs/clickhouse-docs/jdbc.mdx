@@ -279,7 +279,7 @@ Connection conn = Driver.connect("jdbc:ch:https://your-service.clickhouse.cloud:
 
 #### Initial Configuration
 
-To configure initial JWT authentication in JDBC, pass the `bearer_token` property in connection properties or directly in the JDBC URL:
+To configure initial JWT authentication in JDBC, pass the `bearer_token` property in the connection properties:
 
 ```java showLineNumbers
 import java.sql.Connection;
@@ -295,10 +295,9 @@ public Connection createJwtConnection(String jwtToken) throws SQLException {
 }
 ```
 
-URL equivalent:
-```plaintext
-jdbc:ch:https://your-service.clickhouse.cloud:8443?bearer_token=<your_jwt_token>
-```
+<Warning>
+The driver also reads `bearer_token` from the JDBC URL, but do not put a token in the URL: applications, connection pools, and tools often write URLs to logs and error messages. Use an `https://` URL, so that the token is encrypted on the network.
+</Warning>
 
 #### Updating Token at Runtime
 
@@ -1128,7 +1127,7 @@ Connection properties are parsed in the following way:
 
 Example:
 ```java
-String url = "jdbc:ch://my-server:8443/default?" +
+String url = "jdbc:ch:https://my-server:8443/default?" +
             "jdbc_ignore_unsupported_values=true&" +
             "socket_rcvbuf=800000";
 
@@ -1136,7 +1135,7 @@ Properties properties = new Properties();
 properties.setProperty("socket_rcvbuf", "900000");
 try (Connection conn = DriverManager.getConnection(url, properties)) {
     // Connection will use socket_rcvbuf=800000 and jdbc_ignore_unsupported_values=true
-    // Endpoints: my-server:8443 protocol: http (not secure)
+    // Endpoints: my-server:8443 protocol: https
     // Database: default
 }
 ```
