@@ -89,6 +89,7 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
+import javax.net.ssl.X509TrustManager;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -1895,10 +1896,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
     private static final String[] NON_DEFAULT_HYBRID_GROUPS = {"SecP256r1MLKEM768", "SecP384r1MLKEM1024"};
 
     /**
-     * The TLS versions of the sockets of the SSL context that the {@code user-context} cases give the client: not the
-     * JDK default, so that a client that sets its own list on them fails.
+     * The TLS versions of the sockets of the SSL context that the {@code user-context} cases give the client: both, in
+     * the reverse of the JDK order, so that a client that sets its own list on them, also one without TLS 1.2, fails.
      */
-    private static final String[] USER_CONTEXT_PROTOCOLS = {"TLSv1.3"};
+    private static final String[] USER_CONTEXT_PROTOCOLS = {"TLSv1.2", "TLSv1.3"};
 
     /** Queries, and so TLS connections, of each client of the TLS handshake tests. */
     private static final int TLS_HANDSHAKE_QUERIES = 2;
@@ -1972,9 +1973,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * {@code user-context}, {@code user-context-hybrid} and {@code user-context-cipher-suites}: the test gives the
      * client its own SSL context ({@code setSSLContext}), whose sockets offer a group list that is not the JDK
      * default: secp384r1, x25519 and secp256r1, or (hybrid) secp256r1, X25519MLKEM768 and x25519, each with a group
-     * that is not in the JDK default list as its second group, when there is one ({@link #NON_DEFAULT_CLASSICAL_GROUPS}).
-     * A Cloud endpoint accepts both. The sockets of that context enable only TLS 1.3. The client must use that
-     * context, its trust manager, that TLS version and that group list (Java 20 and later).
+     * that is not in the JDK default list as its second group, when there is one
+     * ({@link #NON_DEFAULT_CLASSICAL_GROUPS}).
+     * A Cloud endpoint accepts both. The sockets of that context enable TLS 1.2 and TLS 1.3, in this order. The client
+     * must use that context, its trust manager, these TLS versions and that group list (Java 20 and later).
      * {@code cipher-suites}, {@code unpooled-cipher-suites} (with no connection pool) and
      * {@code user-context-cipher-suites}: the cipher-suite option
      * ({@code setSSLCipherSuites}) with the list that the client enables by default, in the reverse order and without
@@ -1983,10 +1985,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * must send exactly that name. The cipher-suite and the server name options make the client use its other socket
      * factory, so these cases check its TLS settings. For a Cloud host the JDK sends the same name by default, so
      * {@code sni} does not show whether the client uses the option. {@code ca-certificate}: the CA certificate option
-     * ({@code setRootCertificate}) with the CAs of the JDK trust store that issued the certificate chain of the endpoint
-     * and a CA made for this run; the SSL context that the client builds must trust exactly these CAs, and its trust
-     * manager must check the server certificate of each connection. Then a client with only the CA made for this run
-     * must fail with a certificate error.
+     * ({@code setRootCertificate}) with the CAs of the JDK trust store except one that the endpoint does not use, and a
+     * CA made for this run ({@link #caOptionCertificates()}); the SSL context that the client builds must trust exactly
+     * these CAs, and its trust manager must check the server certificate of each connection. Then the trust manager of
+     * a client with only the CA made for this run must reject the server certificate, and no handshake may complete.
      */
     @Test(groups = {"integration"}, dataProvider = "tlsEndpointForms")
     public void testTlsHandshakeWithCloud(String endpointForm) throws Exception {
@@ -2080,7 +2082,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
         context.init(null, null, null);
         Set<Object> names = new HashSet<>();
         String failure = null;
-        for (InetAddress address : InetAddress.getAllByName(node.getHost())) {
+        InetAddress[] addresses = new InetAddress[0];
+        try {
+            addresses = InetAddress.getAllByName(node.getHost());
+        } catch (IOException e) {
+            // The message of the exception names the host.
+            failure = e.getClass().getName();
+        }
+        for (InetAddress address : addresses) {
             try (Socket plain = new Socket()) {
                 plain.connect(new InetSocketAddress(address, node.getPort()), (int) TLS_CONNECT_TIMEOUT_MS);
                 plain.setSoTimeout((int) TLS_CONNECT_TIMEOUT_MS);
@@ -2124,25 +2133,44 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * The client of the {@code ca-certificate} case with only the CA that the test made for this run, which did not
-     * issue the certificate of the endpoint: its query must fail with a certificate error. A client that also trusts
-     * the JDK default trust store when the CA option does not trust the server passes the other checks of the case.
+     * issue the certificate of the endpoint, with {@link TlsObserver} installed: its query must fail, the trust manager
+     * of the SSL context that it builds must reject each server certificate that it checks (at least one), and no
+     * handshake may complete. A client that also trusts the JDK default trust store when the CA option does not trust
+     * the server passes the other checks of the case. The client tries each address of the host and reports only the
+     * error of the last one, so the test does not read the result from the exception.
      */
     private void checkCaOptionRejects(X509Certificate runCa, String connection) throws Exception {
-        Throwable failure = null;
-        try (Client client = tlsClientBuilder("ca-certificate", null).setRootCertificate(toPem(runCa)).build()) {
-            client.queryAll("SELECT 1");
-        } catch (Exception e) {
-            failure = e;
+        boolean failed = false;
+        int trustManagers = 0;
+        int checks = 0;
+        int rejections = 0;
+        int completed = 0;
+        try (TlsObserver observer = new TlsObserver(null)) {
+            try (Client client = tlsClientBuilder("ca-certificate", null).setRootCertificate(toPem(runCa)).build()) {
+                client.queryAll("SELECT 1");
+            } catch (Exception e) {
+                failed = true;
+            }
+            for (ObservingContextSpi context : observer.contexts) {
+                for (TrustCounts counts : context.trust) {
+                    trustManagers++;
+                    checks += counts.serverChecks.get();
+                    rejections += counts.rejections.get();
+                }
+            }
+            for (ObservingContextSpi context : observer.allContexts(null)) {
+                for (SSLSocket socket : context.sockets) {
+                    completed += completedSession(socket) != null ? 1 : 0;
+                }
+            }
         }
-        StringBuilder causes = new StringBuilder();
-        boolean certificateError = false;
-        for (Throwable t = failure; t != null; t = t.getCause()) {
-            causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
-            certificateError |= t instanceof CertificateException;
-        }
-        Assert.assertTrue(certificateError, "A client with only a CA that did not issue the server certificate must"
-                + " fail with a certificate error, with " + connection + ": "
-                + (failure == null ? "the query worked" : causes.toString()));
+        String client = "with only a CA that did not issue the server certificate, after the case with " + connection;
+        Assert.assertTrue(failed, "The query of a client " + client + " worked");
+        assertEquals(completed, 0, "TLS handshakes that completed for a client " + client);
+        assertEquals(trustManagers, 1, "Trust managers of the SSL context that a client built " + client);
+        Assert.assertTrue(checks > 0 && rejections == checks, "The trust manager of a client " + client + " rejected "
+                + rejections + " of the " + checks + " server certificates that it checked, expected all and at least"
+                + " one");
     }
 
     /**
@@ -2560,25 +2588,25 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         + " queries with " + connection + ", " + failed + " with a handshake that did not complete");
                 assertEquals(failed, 0, "TLS handshakes that did not complete with " + connection);
                 if (userTrust != null) {
-                    assertEquals(userTrust.serverChecks.get(), TLS_HANDSHAKE_QUERIES, "Server certificate checks of"
-                            + " the trust manager of the SSL context of the test, one for each TLS connection, with "
-                            + connection);
+                    assertEquals(userTrust.counts.serverChecks.get(), TLS_HANDSHAKE_QUERIES, "Server certificate"
+                            + " checks of the trust manager of the SSL context of the test, one for each TLS"
+                            + " connection, with " + connection);
                 }
                 if (caOption != null) {
                     // The certificates are compared by their encoding and not printed: CA names can contain dots.
-                    List<CountingTrustManager> trust = observer.contexts.get(0).trust;
+                    List<TrustCounts> trust = observer.contexts.get(0).trust;
                     assertEquals(trust.size(), 1, "Trust managers of the SSL context that the client built with "
                             + connection);
                     Set<String> trusted = new HashSet<>();
-                    for (X509Certificate certificate : trust.get(0).getAcceptedIssuers()) {
+                    for (X509Certificate certificate : trust.get(0).trustManager.getAcceptedIssuers()) {
                         trusted.add(Base64.getEncoder().encodeToString(certificate.getEncoded()));
                     }
                     Assert.assertTrue(trusted.equals(caOption), "The SSL context that the client built trusts "
                             + trusted.size() + " CAs, not exactly the " + caOption.size() + " CAs of the option, with "
                             + connection);
-                    assertEquals(trust.get(0).serverChecks.get(), TLS_HANDSHAKE_QUERIES, "Server certificate checks of"
-                            + " the trust manager of the SSL context that the client built, one for each TLS connection,"
-                            + " with " + connection);
+                    assertEquals(trust.get(0).serverChecks.get(), TLS_HANDSHAKE_QUERIES, "Server certificate checks"
+                            + " of the trust manager of the SSL context that the client built, one for each TLS"
+                            + " connection, with " + connection);
                 }
                 ObservingContextSpi expected = userContext ? userSpi : observer.contexts.get(0);
                 int throughExpected = 0;
@@ -2684,7 +2712,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * The session of a connected client socket whose handshake completed, else {@code null}. It does not start a
      * handshake: {@code getSession()} starts one on a connected socket that has none, so it is called only when
-     * {@code getApplicationProtocol()} (Java 9 and later, by reflection) shows that the handshake got that far.
+     * {@code getApplicationProtocol()} (Java 9 and later, also 8u252 and later; by reflection) shows that the handshake
+     * got that far.
      */
     private static SSLSession completedSession(SSLSocket socket) {
         if (!socket.isConnected()) {
@@ -2712,10 +2741,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
      */
     private static final class CountingTrustManager extends X509ExtendedTrustManager {
         private final X509ExtendedTrustManager delegate;
-        private final AtomicInteger serverChecks = new AtomicInteger();
+        private final TrustCounts counts;
 
         CountingTrustManager(X509ExtendedTrustManager delegate) {
             this.delegate = delegate;
+            this.counts = new TrustCounts(delegate);
         }
 
         CountingTrustManager() throws GeneralSecurityException {
@@ -2732,6 +2762,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 throw new IllegalStateException("No X509ExtendedTrustManager in the JDK default trust managers");
             }
             delegate = found;
+            counts = new TrustCounts(found);
         }
 
         @Override
@@ -2753,22 +2784,73 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            serverChecks.incrementAndGet();
-            delegate.checkServerTrusted(chain, authType);
+            counts.serverCheck(() -> delegate.checkServerTrusted(chain, authType));
         }
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
                 throws CertificateException {
-            serverChecks.incrementAndGet();
-            delegate.checkServerTrusted(chain, authType, socket);
+            counts.serverCheck(() -> delegate.checkServerTrusted(chain, authType, socket));
         }
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
                 throws CertificateException {
+            counts.serverCheck(() -> delegate.checkServerTrusted(chain, authType, engine));
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return delegate.getAcceptedIssuers();
+        }
+    }
+
+    /** The checks of a server certificate by a trust manager that the test wraps, and the checks that it rejected. */
+    private static final class TrustCounts {
+        private final X509TrustManager trustManager;
+        private final AtomicInteger serverChecks = new AtomicInteger();
+        private final AtomicInteger rejections = new AtomicInteger();
+
+        TrustCounts(X509TrustManager trustManager) {
+            this.trustManager = trustManager;
+        }
+
+        void serverCheck(ServerCheck check) throws CertificateException {
             serverChecks.incrementAndGet();
-            delegate.checkServerTrusted(chain, authType, engine);
+            try {
+                check.run();
+            } catch (CertificateException e) {
+                rejections.incrementAndGet();
+                throw e;
+            }
+        }
+    }
+
+    private interface ServerCheck {
+        void run() throws CertificateException;
+    }
+
+    /**
+     * Counts the server certificate checks of a trust manager that is not an {@code X509ExtendedTrustManager}. It is
+     * not one either, so that JSSE puts its own wrapper around it as around the trust manager of the client.
+     */
+    private static final class PlainCountingTrustManager implements X509TrustManager {
+        private final X509TrustManager delegate;
+        private final TrustCounts counts;
+
+        PlainCountingTrustManager(X509TrustManager delegate) {
+            this.delegate = delegate;
+            this.counts = new TrustCounts(delegate);
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            delegate.checkClientTrusted(chain, authType);
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            counts.serverCheck(() -> delegate.checkServerTrusted(chain, authType));
         }
 
         @Override
@@ -2877,8 +2959,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
         private final AtomicInteger engines = new AtomicInteger();
         private final AtomicInteger inits = new AtomicInteger();
-        /** The trust managers that the context got, each in a {@link CountingTrustManager}. */
-        private final List<CountingTrustManager> trust = new CopyOnWriteArrayList<>();
+        /**
+         * The counts of the trust managers that the context got, each in a {@link CountingTrustManager} or a
+         * {@link PlainCountingTrustManager}.
+         */
+        private final List<TrustCounts> trust = new CopyOnWriteArrayList<>();
 
         ObservingContextSpi(SSLContext delegate, String[] groups) {
             this(delegate, groups, null);
@@ -2898,7 +2983,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
             for (int k = 0; counted != null && k < counted.length; k++) {
                 if (counted[k] instanceof X509ExtendedTrustManager) {
                     CountingTrustManager counting = new CountingTrustManager((X509ExtendedTrustManager) counted[k]);
-                    trust.add(counting);
+                    trust.add(counting.counts);
+                    counted[k] = counting;
+                } else if (counted[k] instanceof X509TrustManager) {
+                    PlainCountingTrustManager counting = new PlainCountingTrustManager((X509TrustManager) counted[k]);
+                    trust.add(counting.counts);
                     counted[k] = counting;
                 }
             }
