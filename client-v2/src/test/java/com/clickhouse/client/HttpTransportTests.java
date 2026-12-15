@@ -1925,6 +1925,12 @@ public class HttpTransportTests extends BaseIntegrationTest {
      */
     private static final long TLS_TIME_LIMIT_MS = 40_000L;
 
+    /**
+     * How long the test waits, after {@link #TLS_TIME_LIMIT_MS}, for the close of the client or the socket that the
+     * limit started. A close that does not end in this time fails the case.
+     */
+    private static final long TLS_CLOSE_WAIT_MS = 5_000L;
+
     /** The start of the failure of a query or a handshake that {@link #TLS_TIME_LIMIT_MS} ended. */
     private static final String TLS_TIME_LIMIT_ENDED = "the time limit of the test (" + TLS_TIME_LIMIT_MS / 1000
             + " s for each case) ended it";
@@ -2762,13 +2768,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * Runs {@code step} until {@code deadline} ({@code System.nanoTime()}): then it closes {@code resource} (a socket,
      * or the client with {@link TlsObserver#closeClient}), which ends its connections. Returns {@code null} when the
      * step worked, else its failure: the types of an exception of class {@code failures} (their messages can contain
-     * the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the limit came before the step ended. Another exception
+     * the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the limit came before the step ended. When the close
+     * that the limit started does not end within {@link #TLS_CLOSE_WAIT_MS}, the failure says so. Another exception
      * fails the test.
      */
     private static String withTimeLimit(long deadline, Class<? extends Exception> failures, AutoCloseable resource,
             TlsStep step) throws Exception {
         AtomicLong limitReached = new AtomicLong();
-        ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+        ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
+            // A close that does not end cannot keep the JVM alive.
+            Thread thread = new Thread(task, "tls-test-time-limit");
+            thread.setDaemon(true);
+            return thread;
+        });
         ScheduledFuture<?> limit = timer.schedule(() -> {
             limitReached.set(System.nanoTime());
             resource.close();
@@ -2776,6 +2788,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         String failure = null;
         long ended;
+        boolean closeEnded;
         try {
             failure = step.run();
         } catch (Exception e) {
@@ -2787,11 +2800,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
             ended = System.nanoTime();
             limit.cancel(false);
             timer.shutdown();
-            timer.awaitTermination(TLS_TIME_LIMIT_MS, TimeUnit.MILLISECONDS);
+            closeEnded = timer.awaitTermination(TLS_CLOSE_WAIT_MS, TimeUnit.MILLISECONDS);
         }
         // Another error that came before the limit keeps its own text.
         boolean limitFirst = limitReached.get() != 0 && limitReached.get() - ended <= 0;
-        return limitFirst ? TLS_TIME_LIMIT_ENDED + (failure != null ? " (" + failure + ")" : "") : failure;
+        String result = limitFirst ? TLS_TIME_LIMIT_ENDED + (failure != null ? " (" + failure + ")" : "") : failure;
+        if (!closeEnded) {
+            result = (result != null ? result + "; " : "") + "the close at the time limit of the test did not end"
+                    + " within " + TLS_CLOSE_WAIT_MS / 1000 + " s";
+        }
+        return result;
     }
 
     private static String causeClasses(Throwable throwable) {
@@ -3054,15 +3072,21 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     previousDefault.getClientSessionContext().getSessionTimeout(),
                     previousDefault.getServerSessionContext().getSessionCacheSize(),
                     previousDefault.getServerSessionContext().getSessionTimeout()};
-            // Not the JDK defaults.
-            setSessionCache(previousDefault, new int[]{1003, 3003, 1004, 3004});
-            defaultContext = new ObservingContextSpi(this, previousDefault, groups);
-            SSLContext.setDefault(new SSLContext(defaultContext, previousDefault.getProvider(),
-                    previousDefault.getProtocol()) {
-            });
-            if (Security.insertProviderAt(this, 1) == -1) {
+            try {
+                // Not the JDK defaults.
+                setSessionCache(previousDefault, new int[]{1003, 3003, 1004, 3004});
+                defaultContext = new ObservingContextSpi(this, previousDefault, groups);
+                SSLContext.setDefault(new SSLContext(defaultContext, previousDefault.getProvider(),
+                        previousDefault.getProtocol()) {
+                });
+                if (Security.insertProviderAt(this, 1) == -1) {
+                    throw new IllegalStateException("The provider " + NAME + " is installed already");
+                }
+            } catch (RuntimeException | Error e) {
+                // A constructor that fails gets no close() from try-with-resources.
                 SSLContext.setDefault(previousDefault);
-                throw new IllegalStateException("The provider " + NAME + " is installed already");
+                setSessionCache(previousDefault, previousCache);
+                throw e;
             }
         }
 
