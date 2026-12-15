@@ -1921,7 +1921,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * are limits for each read, so a server that sends a byte now and then keeps a query alive. At the limit the test
      * closes the client or the socket, and the failure says that the limit ended it. The limit is longer than the
      * connect timeout for 3 addresses and longer than the socket timeout, so that the client ends a query to a server
-     * that does not answer with its own error.
+     * that does not answer with its own error, when the steps before it in the case took less than 10 seconds.
      */
     private static final long TLS_TIME_LIMIT_MS = 40_000L;
 
@@ -3075,16 +3075,25 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         /**
          * Closes the client and, first, the TCP sockets under the TLS sockets of {@link #allContexts}: that ends a
-         * read that waits for the server at once. {@code Client.close()} alone waits while the client without a
-         * connection pool makes its connection.
+         * read that waits for the server at once. After this, the contexts close each new socket at once. A client
+         * without a connection pool holds a lock while it connects, also when it tries the next address of the host,
+         * and {@code Client.close()} waits for that lock.
          */
-        void closeClient(Client client, ObservingContextSpi userSpi) throws IOException {
-            for (ObservingContextSpi context : allContexts(userSpi)) {
-                for (Socket socket : context.tcpSockets) {
-                    socket.close();
+        void closeClient(Client client, ObservingContextSpi userSpi) {
+            try {
+                for (ObservingContextSpi context : allContexts(userSpi)) {
+                    context.closed = true;
+                    for (Socket socket : context.tcpSockets) {
+                        try {
+                            socket.close();
+                        } catch (IOException e) {
+                            // The next sockets are closed too.
+                        }
+                    }
                 }
+            } finally {
+                client.close();
             }
-            client.close();
         }
 
         @Override
@@ -3116,6 +3125,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
         /** The TCP sockets under the sockets of {@link #sockets} that the factory layered TLS on. */
         private final List<Socket> tcpSockets = new CopyOnWriteArrayList<>();
+        /** Set by {@link TlsObserver#closeClient}: then each new socket is closed at once. */
+        private volatile boolean closed;
         private final AtomicInteger engines = new AtomicInteger();
         private final AtomicInteger inits = new AtomicInteger();
         /**
@@ -3198,6 +3209,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         private Socket observe(Socket socket) throws IOException {
             SSLSocket sslSocket = (SSLSocket) socket;
+            if (closed) {
+                sslSocket.close();
+                throw new IOException("The time limit of the test closed the client");
+            }
             if (protocols != null) {
                 sslSocket.setEnabledProtocols(protocols.clone());
             }
