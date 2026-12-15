@@ -132,12 +132,27 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
           JDK27_HOME: ${{ steps.jdk27.outputs.path }}
+        # A test that skipped, or that a change renamed out of the filter (Maven then runs no test and passes), logs
+        # no PQ-TLS line: a warning, and in strict mode a failure. The 3 default cases log one line each, and strict
+        # mode one more.
         run: |
+          set -o pipefail
           "$JDK27_HOME/bin/java" -version
           mvn --batch-mode --no-transfer-progress --projects client-v2 -Dprotocol=http -Dmaven.javadoc.skip=true \
             -DskipUTs=true '-Dit.test=HttpTransportTests#testTlsHandshakeWithCloud*' -Dsurefire.reportNameSuffix=jdk27 \
             -Djvm="$JDK27_HOME/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
-            verify
+            verify 2>&1 | tee "$RUNNER_TEMP/tls-handshake-jdk27.log"
+          expected=3
+          if [ "$CH_EXPECT_HYBRID_KEX" = "1" ]; then
+            expected=4
+          fi
+          lines=$(grep -c 'PQ-TLS protocol=https' "$RUNNER_TEMP/tls-handshake-jdk27.log" || true)
+          if [ "${lines:-0}" -lt "$expected" ]; then
+            echo "::warning::The TLS handshake tests logged ${lines:-0} PQ-TLS lines on JDK 27, expected at least $expected"
+            if [ "$CH_EXPECT_HYBRID_KEX" = "1" ]; then
+              exit 1
+            fi
+          fi
       - name: Publish test report
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
