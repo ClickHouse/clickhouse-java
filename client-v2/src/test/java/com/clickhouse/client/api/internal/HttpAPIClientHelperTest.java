@@ -67,6 +67,7 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLProtocolException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.ByteArrayInputStream;
@@ -84,7 +85,6 @@ import java.math.BigInteger;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.URL;
@@ -1463,10 +1463,10 @@ public class HttpAPIClientHelperTest {
         final List<String> requests = new CopyOnWriteArrayList<>();
         private final HttpsServer server;
 
-        /** A server on {@code port} of 127.0.0.1, or on a free port when it is 0. */
-        LocalTlsServer(String protocol, String group, boolean ecCertificate, int port) throws Exception {
+        /** A server on {@code bound}, or on a free port of 127.0.0.1 when it is {@code null}. */
+        LocalTlsServer(String protocol, String group, boolean ecCertificate, HttpsServer bound) throws Exception {
             AlgorithmConstraints onlyGroup = group == null ? null : onlyGroup(group);
-            server = HttpsServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
+            server = bound != null ? bound : bind();
             server.setHttpsConfigurator(new HttpsConfigurator(serverContext(ecCertificate)) {
                 @Override
                 public void configure(HttpsParameters params) {
@@ -1504,6 +1504,11 @@ public class HttpAPIClientHelperTest {
         @Override
         public void close() {
             server.stop(0);
+        }
+
+        /** An HTTPS server on a free port of 127.0.0.1, with no SSL context and not started. */
+        private static HttpsServer bind() throws IOException {
+            return HttpsServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         }
 
         /**
@@ -1551,9 +1556,7 @@ public class HttpAPIClientHelperTest {
             boolean jdkCompletes = jdkCompletes(protocol, group, ecCertificate, jdkMustFail, server);
             String answer = null;
             Exception failure = null;
-            LocalTlsServer localServer = new LocalTlsServer(protocol, group, ecCertificate, 0);
-            // An IP address when the handshake must fail: after a failed handshake, the client tries the next address
-            // of a host name (localhost can have two).
+            LocalTlsServer localServer = new LocalTlsServer(protocol, group, ecCertificate, null);
             try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1",
                     localServer.server.getAddress().getPort(), connectionPool)) {
                 answer = query(client);
@@ -1589,21 +1592,21 @@ public class HttpAPIClientHelperTest {
         private static void clientFirst(Map<String, String> startSettings, String group, boolean connectionPool,
                                         boolean jdkCompletes) throws Exception {
             String server = describe("TLSv1.3", group, false, connectionPool) + ", the client first";
-            int port;
-            try (ServerSocket socket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
-                port = socket.getLocalPort();
-            }
+            HttpsServer bound = bind();
             String answer = null;
             Exception failure = null;
             LocalTlsServer localServer = null;
-            try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1", port, connectionPool)) {
-                localServer = new LocalTlsServer("TLSv1.3", group, false, port);
+            try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1", bound.getAddress().getPort(),
+                    connectionPool)) {
+                localServer = new LocalTlsServer("TLSv1.3", group, false, bound);
                 answer = query(client);
             } catch (Exception e) {
                 failure = e;
             } finally {
                 if (localServer != null) {
                     localServer.close();
+                } else {
+                    bound.stop(0);
                 }
             }
             if (localServer == null) {
@@ -1620,7 +1623,10 @@ public class HttpAPIClientHelperTest {
 
         /**
          * Whether the client must complete the handshake with the server of the case: whether a socket of the JDK
-         * completes it. Fails when the controls show that the test server, not a JVM setting, causes the result.
+         * completes it. A JVM setting can disable a group that the JDK offers, or the RSA certificate (cipher suites,
+         * signature schemes); then the client must fail too. Fails when the controls show that the test server, not
+         * a JVM setting, causes the result. A handshake that must fail uses the IP address, because the client tries
+         * the next address of a host name after a failed handshake.
          */
         private static boolean jdkCompletes(String protocol, String group, boolean ecCertificate, boolean jdkMustFail,
                                             String server) throws Exception {
@@ -1630,16 +1636,14 @@ public class HttpAPIClientHelperTest {
                         && hasCipherSuiteFor(protocol, jdk.getEnabledCipherSuites())
                         && (group == null || containsIgnoreCase(jdkNamedGroups(), group));
             }
-            SSLException reference = jdkHandshake(protocol, group, ecCertificate, null);
+            IOException reference = jdkHandshake(protocol, group, ecCertificate, null);
             if (reference != null && jdkOffers) {
-                // A JVM setting can disable a group that the JDK offers (jdk.tls.disabledAlgorithms, a DH key size),
-                // or the RSA certificate (cipher suites, signature schemes). Then the client must fail too.
-                SSLException unlimited = jdkHandshake(protocol, null, true, null);
+                IOException unlimited = jdkHandshake(protocol, null, true, null);
                 if (unlimited != null) {
                     throw new AssertionError("A socket of the JDK did not complete the handshake with the test server"
                             + " with RSA and EC certificates and no group limit (" + server + ")", unlimited);
                 }
-                SSLException withoutLimit = ecCertificate ? null : jdkHandshake(protocol, null, false, null);
+                IOException withoutLimit = ecCertificate ? null : jdkHandshake(protocol, null, false, null);
                 if (withoutLimit != null && !tlsAlgorithmsLimited()) {
                     throw new AssertionError("A socket of the JDK did not complete the handshake with the test server"
                             + " with an RSA certificate and no group limit, and no JVM setting limits the cipher"
@@ -1679,7 +1683,7 @@ public class HttpAPIClientHelperTest {
                     .build();
         }
 
-        /** The answer to the query of {@link Client#ping()}. */
+        /** The answer to {@code SELECT 1}, the query of {@link Client#ping()}. */
         private static String query(Client client) throws Exception {
             try (QueryResponse response = client.query("SELECT 1",
                     new QuerySettings().setFormat(ClickHouseFormat.TabSeparated))
@@ -1704,7 +1708,8 @@ public class HttpAPIClientHelperTest {
             boolean handshakeFailure = false;
             boolean certificateFailure = false;
             for (Throwable t = failure; t != null; t = t.getCause()) {
-                handshakeFailure |= t instanceof SSLHandshakeException;
+                handshakeFailure |= t instanceof SSLHandshakeException || t instanceof SSLProtocolException
+                        || t instanceof SocketException && !(t instanceof ConnectException);
                 certificateFailure |= t instanceof SSLPeerUnverifiedException || t instanceof CertificateException;
             }
             int connections = localServer.connections.get();
@@ -1727,7 +1732,8 @@ public class HttpAPIClientHelperTest {
                 }
             } else if (!handshakeFailure || certificateFailure || !requests.isEmpty()) {
                 problem = "a socket of the JDK did not complete the handshake, but the client did not fail it with an"
-                        + " SSLHandshakeException without a certificate error (queries " + requests + ")";
+                        + " SSLHandshakeException, SSLProtocolException or a reset, without a certificate error"
+                        + " (queries " + requests + ")";
             }
             if (problem != null) {
                 throw new AssertionError(problem + " with " + server, failure);
@@ -1737,11 +1743,11 @@ public class HttpAPIClientHelperTest {
         /**
          * A TLS handshake of a socket of the JDK that trusts the test CA, with {@code constraints} when they are not
          * {@code null}, with a new server of {@code protocol} and {@code group}. Returns {@code null} when the
-         * handshake completes, else its exception.
+         * handshake completes, else its exception (a server that fails the handshake can also reset the connection).
          */
-        private static SSLException jdkHandshake(String protocol, String group, boolean ecCertificate,
+        private static IOException jdkHandshake(String protocol, String group, boolean ecCertificate,
                                                  AlgorithmConstraints constraints) throws Exception {
-            try (LocalTlsServer reference = new LocalTlsServer(protocol, group, ecCertificate, 0);
+            try (LocalTlsServer reference = new LocalTlsServer(protocol, group, ecCertificate, null);
                  SSLSocket socket = (SSLSocket) clientContext.getSocketFactory().createSocket()) {
                 socket.connect(reference.server.getAddress(), (int) LOCAL_TLS_TIMEOUT_MS);
                 socket.setSoTimeout((int) LOCAL_TLS_TIMEOUT_MS);
@@ -1752,7 +1758,7 @@ public class HttpAPIClientHelperTest {
                 }
                 socket.startHandshake();
                 return null;
-            } catch (SSLException e) {
+            } catch (SSLException | SocketException e) {
                 return e;
             }
         }
@@ -1808,8 +1814,8 @@ public class HttpAPIClientHelperTest {
 
         /**
          * The TLS settings of this JVM that the client must not change: {@link #JVM_TLS_SECURITY_PROPERTIES},
-         * {@link #JVM_TLS_SYSTEM_PROPERTIES}, the security providers, and the protocols, cipher suites and named groups
-         * that {@link #jdkSocket()} offers.
+         * {@link #JVM_TLS_SYSTEM_PROPERTIES}, the security providers, and the protocols, cipher suites, signature
+         * schemes (Java 19 and later) and named groups that {@link #jdkSocket()} offers.
          */
         static Map<String, String> jvmTlsSettings() throws Exception {
             Map<String, String> settings = new TreeMap<>();
@@ -1827,6 +1833,14 @@ public class HttpAPIClientHelperTest {
             try (SSLSocket socket = jdkSocket()) {
                 settings.put("protocols", String.join(",", socket.getEnabledProtocols()));
                 settings.put("cipher suites", String.join(",", socket.getEnabledCipherSuites()));
+                String[] schemes = null;
+                try {
+                    schemes = (String[]) SSLParameters.class.getMethod("getSignatureSchemes")
+                            .invoke(socket.getSSLParameters());
+                } catch (NoSuchMethodException e) {
+                    // before Java 19
+                }
+                settings.put("signature schemes", schemes == null ? "null" : String.join(",", schemes));
             }
             settings.put("named groups", String.join(",", jdkNamedGroups()));
             return settings;
@@ -1854,7 +1868,8 @@ public class HttpAPIClientHelperTest {
             if (!changed.isEmpty()) {
                 throw new AssertionError("The TLS settings " + changed + " of this JVM differ from those of a new JVM"
                         + " with the same JVM options, before the client for " + server + ". Surefire sets a -D"
-                        + " option of Maven after the JVM starts: give JVM settings for this test in argLine.");
+                        + " option of Maven after the JVM starts: give JVM settings for this test in argLine, with a"
+                        + " fork.");
             }
         }
 
@@ -1961,7 +1976,7 @@ public class HttpAPIClientHelperTest {
         private static synchronized String caPem() throws Exception {
             if (caPem == null) {
                 KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
-                rsa.initialize(2048);
+                rsa.initialize(3072);
                 KeyPair caKeys = rsa.generateKeyPair();
                 caCertificate = certificate("CN=ClickHouse Java Test CA", caKeys.getPublic(), caKeys, true);
                 rsaKeyPair = rsa.generateKeyPair();
