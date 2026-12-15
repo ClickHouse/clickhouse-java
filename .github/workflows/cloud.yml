@@ -26,8 +26,8 @@ jobs:
       matrix:
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
-    # client-v2 runs about 18-20 minutes against Cloud
-    timeout-minutes: 30
+    # client-v2 runs up to 29 minutes against Cloud, and then the TLS handshake steps up to 14 minutes
+    timeout-minutes: ${{ matrix.project == 'client-v2' && 45 || 30 }}
     name: &test-with-cloud-name ${{ matrix.project }} + ClickHouse Cloud
     env:
       TEST_CLICKHOUSE_CONTAINER: none
@@ -120,6 +120,7 @@ jobs:
         # test checks that the JDK has no hybrid group by default.
         id: jdk27
         if: ${{ !cancelled() && matrix.project == 'client-v2' && steps.test.outcome != 'skipped' }}
+        timeout-minutes: 2
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
@@ -128,6 +129,9 @@ jobs:
         # Maven and the build keep JDK 21. Only the test JVM is JDK 27 (-Djvm). The report name suffix keeps
         # the reports of the test step above.
         if: ${{ !cancelled() && steps.jdk27.outcome == 'success' }}
+        # A case whose endpoint does not answer fails after the 30-second timeout of the test's client: 9 cases take
+        # about 5 minutes then.
+        timeout-minutes: 12
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
           JDK27_HOME: ${{ steps.jdk27.outputs.path }}

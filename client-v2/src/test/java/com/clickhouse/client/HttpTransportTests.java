@@ -1914,8 +1914,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * the second one shows that the client keeps its TLS settings for a new connection after a handshake, as a pool
      * makes them. Each socket of the client must enable the TLS versions and the cipher suites of a socket of the
      * JDK without the weak ones, in the same order, and have the ALPN protocols and the signature schemes of a socket
-     * of the JDK, and the server name (SNI) that the JDK sends for the host of the endpoint. The client must not change the JVM-wide TLS settings: the TLS security
-     * and system properties, the order of the security providers, and the default SSL context.
+     * of the JDK, and the server name (SNI) that the JDK sends for the host of the endpoint. The client must not change
+     * the JVM-wide TLS settings: the TLS security and system properties, the order of the security providers, and the
+     * default SSL context and its session cache. It must not change the TLS configuration that the test gives it
+     * either: the array of the cipher-suite option, and the test's SSL context.
      * <p>
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
      * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
@@ -2033,7 +2035,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * The values of {@link #JVM_TLS_SECURITY_PROPERTIES} and {@link #JVM_TLS_SYSTEM_PROPERTIES}, the order of the
-     * security providers, and the default SSL context (compared by identity: SSLContext keeps Object.equals).
+     * security providers, the default SSL context (compared by identity: SSLContext keeps Object.equals), and its
+     * session cache.
      */
     private static Map<String, Object> jvmTlsSettings() throws NoSuchAlgorithmException {
         Map<String, Object> settings = new TreeMap<>();
@@ -2048,8 +2051,37 @@ public class HttpTransportTests extends BaseIntegrationTest {
             providers.append(provider.getName()).append(' ');
         }
         settings.put("security providers", providers.toString());
-        settings.put("default SSL context", SSLContext.getDefault());
+        SSLContext defaultContext = SSLContext.getDefault();
+        settings.put("default SSL context", defaultContext);
+        putSessionCache(settings, "default SSL context", defaultContext);
         return settings;
+    }
+
+    /** The cache size and the timeout of the client and the server session contexts of {@code context}. */
+    private static void putSessionCache(Map<String, Object> settings, String name, SSLContext context) {
+        SSLSessionContext client = context.getClientSessionContext();
+        SSLSessionContext server = context.getServerSessionContext();
+        settings.put(name + " client session cache size", client.getSessionCacheSize());
+        settings.put(name + " client session timeout", client.getSessionTimeout());
+        settings.put(name + " server session cache size", server.getSessionCacheSize());
+        settings.put(name + " server session timeout", server.getSessionTimeout());
+    }
+
+    /**
+     * The TLS configuration that the test gives the client: the array of the cipher-suite option, and for the
+     * {@code user-context} cases the number of initializations of the test's SSL context (a second one replaces its
+     * key managers, trust managers and random source) and the session cache of that context. The client must not
+     * change them.
+     */
+    private static Map<String, Object> testTlsConfiguration(String[] suitesOption, SSLContext context,
+            ObservingContextSpi spi) {
+        Map<String, Object> configuration = new TreeMap<>();
+        configuration.put("cipher-suite option", new ArrayList<>(Arrays.asList(suitesOption)));
+        if (context != null) {
+            configuration.put("initializations of the SSL context", spi.inits.get());
+            putSessionCache(configuration, "SSL context", context);
+        }
+        return configuration;
     }
 
     /** The names of the settings that differ between {@code before} and {@code after}. */
@@ -2162,8 +2194,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * handshake. Logs one PQ-TLS line for each TLS connection ({@code tls=none} when its handshake did not complete),
      * and then checks: the queries worked; the client created one SSL context (none for the {@code user-context}
      * cases) and no SSL engine; in the {@code user-context} cases, the trust manager of the test's context checked the
-     * server certificate of each connection; the JVM-wide TLS settings did not change (before the builder, after the
-     * queries and after close); the JDK has default named groups (Java 20 and later) with x25519, and the hybrid
+     * server certificate of each connection; the JVM-wide TLS settings and the TLS configuration that the test gave
+     * the client ({@link #testTlsConfiguration}) did not change (read before the builder, after the queries and after
+     * close); the JDK has default named groups (Java 20 and later) with x25519, and the hybrid
      * support table matches them; exactly two TLS connections (a socket that never connected does not count), through
      * the client's context, and their handshakes completed; for each of them: TLS 1.3; the algorithm constraints, the
      * enabled TLS versions, the cipher suites in their order, the server name, the ALPN protocols and the signature
@@ -2232,16 +2265,22 @@ public class HttpTransportTests extends BaseIntegrationTest {
         // counts, and the JVM-wide TLS settings are read before the builder is made, after the query, and after close.
         try (TlsObserver observer = new TlsObserver(userContext ? null : expectedGroups)) {
             Map<String, Object> settingsBefore = jvmTlsSettings();
-            Client.Builder builder = tlsClientBuilder(endpointForm, expectedSuites);
             ObservingContextSpi userSpi = null;
             CountingTrustManager userTrust = null;
+            SSLContext userSslContext = null;
             if (userContext) {
                 userSpi = new ObservingContextSpi(SSLContext.getInstance("TLS", observer.delegate), expectedGroups);
-                SSLContext context = new SSLContext(userSpi, observer.delegate, "TLS") {
+                userSslContext = new SSLContext(userSpi, observer.delegate, "TLS") {
                 };
                 userTrust = new CountingTrustManager();
-                context.init(null, new TrustManager[]{userTrust}, null);
-                builder.setSSLContext(context);
+                userSslContext.init(null, new TrustManager[]{userTrust}, null);
+            }
+            // The client gets a copy of the expected suites, so that a client that changes the array fails.
+            String[] suitesOption = expectedSuites.clone();
+            Map<String, Object> configurationBefore = testTlsConfiguration(suitesOption, userSslContext, userSpi);
+            Client.Builder builder = tlsClientBuilder(endpointForm, suitesOption);
+            if (userSslContext != null) {
+                builder.setSSLContext(userSslContext);
             }
             try (Client client = builder.build()) {
                 // The first query closes its connection, and after each query the test invalidates the TLS sessions,
@@ -2272,6 +2311,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                 }
                 Map<String, Object> settingsAfterQuery = jvmTlsSettings();
+                Map<String, Object> configurationAfterQuery =
+                        testTlsConfiguration(suitesOption, userSslContext, userSpi);
                 int failed = 0;
                 int engines = 0;
                 for (ObservingContextSpi context : observer.allContexts(userSpi)) {
@@ -2300,6 +2341,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 List<String> changed = changedSettings(settingsBefore, settingsAfterQuery);
                 Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed while the client ran with "
                         + connection + ": " + changed);
+                changed = changedSettings(configurationBefore, configurationAfterQuery);
+                Assert.assertTrue(changed.isEmpty(), "Parts of the TLS configuration of the test that the client"
+                        + " changed while it ran with " + connection + ": " + changed);
                 if (queryFailure != null) {
                     fail("Query failed with " + connection + ": " + queryFailure);
                 }
@@ -2325,6 +2369,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
             List<String> changed = changedSettings(settingsBefore, jvmTlsSettings());
             Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed after the client closed with "
                     + connection + ": " + changed);
+            changed = changedSettings(configurationBefore, testTlsConfiguration(suitesOption, userSslContext, userSpi));
+            Assert.assertTrue(changed.isEmpty(), "Parts of the TLS configuration of the test that the client"
+                    + " changed after it closed with " + connection + ": " + changed);
         }
         // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
@@ -2557,6 +2604,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         private final String[] groups;
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
         private final AtomicInteger engines = new AtomicInteger();
+        private final AtomicInteger inits = new AtomicInteger();
 
         ObservingContextSpi(SSLContext delegate, String[] groups) {
             this.delegate = delegate;
@@ -2566,6 +2614,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         @Override
         protected void engineInit(KeyManager[] km, TrustManager[] tm, SecureRandom random)
                 throws KeyManagementException {
+            inits.incrementAndGet();
             delegate.init(km, tm, random);
         }
 
