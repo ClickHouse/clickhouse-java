@@ -1848,6 +1848,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     private static final String HYBRID_KEX_GROUP = "X25519MLKEM768";
 
+    /** The {@code case} of the PQ-TLS log line of {@link #testTlsHandshakeWithCloudHybridOnly()}. */
+    private static final String HYBRID_ONLY_CASE = "hybrid-only";
+
     /** The classical group that a Cloud endpoint selects when it is not hybrid. */
     private static final String CLASSICAL_KEX_GROUP = "x25519";
 
@@ -1869,11 +1872,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * The test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly
      * one TLS connection with a completed handshake for the query.
      * <p>
-     * The JDK offers the key exchange groups and the server selects one, so the test passes with the hybrid
-     * post-quantum group X25519MLKEM768 and with a classical group. JSSE has no public API that gives the
-     * negotiated group, so the log line shows {@code group=unknown}, and the test checks the offer in its place: on
-     * Java 20 and later, the client's socket must offer the default named groups of the JDK and X25519, and from
-     * JDK 27 also X25519MLKEM768. The log and the messages never contain the host name or the credentials.
+     * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
+     * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
+     * This test checks the offer: on Java 20 and later, the client's socket must offer the default named groups of
+     * the JDK and X25519, and from JDK 27 also X25519MLKEM768. The log and the messages never contain the host name
+     * or the credentials.
      * <p>
      * {@code user-context}: the test gives the client its own SSL context ({@code setSSLContext}), whose sockets
      * offer the default named groups of the JDK with the first two in the other order, a list that every endpoint
@@ -1888,35 +1891,29 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
-     * Strict mode of {@link #testTlsHandshakeWithCloud(String)} ({@code CH_EXPECT_HYBRID_KEX=1}, for a service that
-     * is known to be hybrid): the client's sockets offer only X25519MLKEM768, so that a handshake completes only with
-     * that group. Skipped when strict mode is off, and on a JDK before 27 that does not offer the group by default.
-     * JSSE offers the group by default from JDK 27, so there a JDK without it fails the test. Strict mode without
-     * the HTTPS endpoint of Cloud fails the test.
+     * The hybrid check of the Cloud TLS tests: the client's sockets offer only X25519MLKEM768, so that the handshake
+     * completes only when the Cloud endpoint selects that group, and the test fails against a classical endpoint.
+     * JSSE has no public API that gives the negotiated group, so this connection is the check in place of the group
+     * of the default connection. On a JDK before 27 that does not offer the group by default, the test logs the
+     * reason and skips. JSSE offers the group by default from JDK 27, so there a JDK without it fails the test.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloudHybridOnly() throws Exception {
-        if (!isHybridKexExpected()) {
-            throw new SkipException("Strict mode is off (CH_EXPECT_HYBRID_KEX)");
-        }
         if (!isCloud()) {
-            fail("Strict mode (CH_EXPECT_HYBRID_KEX=1) needs the HTTPS endpoint of ClickHouse Cloud"
-                    + " (TEST_CLICKHOUSE_SECURE=true)");
+            throw new SkipException("Needs the HTTPS endpoint of ClickHouse Cloud (TEST_CLICKHOUSE_SECURE=true)");
         }
-        String hybridSupport = hybridKexSupport(jdkNamedGroups());
+        String[] jdkGroups = jdkNamedGroups();
+        String hybridSupport = hybridKexSupport(jdkGroups);
         if (!"yes".equals(hybridSupport)) {
             String message = "The JDK does not offer " + HYBRID_KEX_GROUP + " by default, hybrid_support="
                     + hybridSupport;
             if (javaFeatureVersion() >= 27) {
                 fail(message);
             }
+            LOGGER.info("PQ-TLS hybrid check skipped:{}", tlsLogFields(jdkGroups, HYBRID_ONLY_CASE));
             throw new SkipException(message);
         }
         tlsHandshake("options", HYBRID_KEX_GROUP);
-    }
-
-    private static boolean isHybridKexExpected() {
-        return "1".equals(System.getenv("CH_EXPECT_HYBRID_KEX"));
     }
 
     private static int javaFeatureVersion() {
@@ -1991,20 +1988,24 @@ public class HttpTransportTests extends BaseIntegrationTest {
         return containsGroup(jdkGroups, HYBRID_KEX_GROUP) ? "yes" : "no:not-a-default-named-group";
     }
 
-    /** The fields of the PQ-TLS log line after {@code group}. */
-    private String tlsLogFields(String[] jdkGroups) throws Exception {
+    /**
+     * The fields of the PQ-TLS log line after {@code group}. {@code strict=1}: the hybrid check is always on.
+     * {@code case}: the endpoint form, or {@code hybrid-only}, so that the Cloud job can count the lines of each case.
+     */
+    private String tlsLogFields(String[] jdkGroups, String testCase) throws Exception {
         Matcher host = CLOUD_HOST.matcher(getServer(ClickHouseProtocol.HTTP).getHost());
         String cloud = host.matches() ? (host.group(2) + "/" + host.group(1)).toLowerCase(Locale.ROOT) : "unknown";
         return " hybrid_support=" + hybridKexSupport(jdkGroups)
                 + " stack=JDK " + System.getProperty("java.version") + " "
                 + SSLContext.getInstance("TLS").getProvider().getName()
                 + " cloud=" + cloud
-                + " strict=" + (isHybridKexExpected() ? 1 : 0);
+                + " strict=1"
+                + " case=" + testCase;
     }
 
     /**
-     * Builds a client and runs one query with {@link TlsObserver} installed, logs one PQ-TLS line for each completed
-     * handshake, and then checks: the query worked; the client created one SSL context (none for {@code user-context})
+     * Builds a client and runs one query with {@link TlsObserver} installed, logs one PQ-TLS line for each TLS
+     * connection ({@code tls=none} when its handshake did not complete), and then checks: the query worked; the client created one SSL context (none for {@code user-context})
      * and no SSL engine; exactly one TLS connection, through the client's context, and its handshake completed;
      * TLS 1.3; the offered named groups (Java 20 and later): without {@code onlyGroup}, the
      * JDK default, X25519, and from JDK 27 X25519MLKEM768; with it, only that group; for {@code user-context}, the
@@ -2023,7 +2024,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 expectedGroups[1] = jdkGroups[0];
             }
         }
-        String logFields = tlsLogFields(jdkGroups);
+        String logFields = tlsLogFields(jdkGroups, onlyGroup != null ? HYBRID_ONLY_CASE : endpointForm);
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
                 : userContext ? "the SSL context of the test" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
@@ -2061,9 +2062,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     for (SSLSocket socket : context.sockets) {
                         sockets.add(socket);
                         // A socket whose handshake did not complete has the null session of JSSE (protocol NONE).
+                        // Its line makes the line check of the Cloud job fail also when a retry of the test passes.
                         String protocol = socket.getSession().getProtocol();
                         if ("NONE".equals(protocol)) {
                             failed++;
+                            LOGGER.info("PQ-TLS protocol=https tls=none group=unknown{}", logFields);
                             continue;
                         }
                         String[] offered = namedGroups(socket);
