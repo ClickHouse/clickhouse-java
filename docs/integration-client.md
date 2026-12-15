@@ -505,7 +505,9 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 |-----------------------------|------------------------------------------------------|------------------------------------------------------|
 | HTTPS with public CA        | -                                                    | `addEndpoint("https://host:8443")`                   |
 | Self-signed server cert     | `sslrootcert`                                        | `setRootCertificate("/path/to/ca.crt")`              |
-| mTLS (client certificate)   | `ssl_authentication`, `sslcert`, `ssl_key`           | `useSSLAuthentication(true)`, `setClientCertificate(...)`, `setClientKey(...)` |
+| Server verification mode    | `ssl_mode` (`STRICT` by default)                     | `setSSLMode(SSLMode.STRICT)`                         |
+| mTLS (client certificate)   | `sslcert`, `ssl_key`                                 | `setClientCertificate(...)`, `setClientKey(...)`     |
+| SSL authentication (the server authenticates the user with the client certificate) | `ssl_authentication`, `user`, `sslcert`, `ssl_key` | `useSSLAuthentication(true)`, `setUsername(...)`, `setClientCertificate(...)`, `setClientKey(...)` |
 | Trust store (JKS/PKCS12)    | `trust_store`, `key_store_password`                  | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
 | HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `addProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
 

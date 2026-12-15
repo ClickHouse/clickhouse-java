@@ -21,12 +21,12 @@
 
 - `sslcerttype` - is deprecated. But will be re-introduced soon with a new name. Can be ignored if X.509 requested
 - `sslkeyalg` - is deprecated. But will be re-introduced soon with a new name. Can be ignored if RSA requested.
-- `sslprotocol` - is deprecated. Ignored. The client uses the TLS versions that the JVM enables (TLS 1.3 and TLS 1.2 by default). To restrict them, use the JVM property `jdk.tls.client.protocols`.
+- `sslprotocol` - is deprecated. Do not set it. The client uses the TLS versions that the JVM enables (TLS 1.3 and TLS 1.2 on current JVMs). To restrict them, use the JVM property `jdk.tls.client.protocols`. That property does not apply to an `SSLContext` that the application supplies.
 - `custom_socket_factory` - is deprecated.
 - `custom_socket_factory_options` - is deprecated.
 - `connect_timeout` - is replaced with `connection_request_timeout` and `connection_timeout`. V1 used same timeout for getting
   connection from pool and timeouting establishing new connection.
-- `ssl` - is deprecated. Ignored.
+- `ssl` - turns on TLS (`https`) when the URL has no `https` scheme. Default is `false`.
 - `sslmode` - replaced by `ssl_mode` with more values.
 
 ### TCP Socket Configuration
