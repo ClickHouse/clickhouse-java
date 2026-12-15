@@ -116,6 +116,7 @@ import java.util.Date;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -2119,15 +2120,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * A security provider that is first in the provider list while the test builds a client and runs its query, so
-     * that each {@code SSLContext.getInstance} of the client (for every SSL context name of the JDK provider) gives
-     * an {@link ObservingContextSpi}: the client's own SSL context, built from the client's configuration, that keeps
-     * the client sockets. For the same time, the default SSL context of the JVM ({@code SSLContext.getDefault()})
-     * is a wrapper that keeps its sockets too. The contexts delegate to the provider that the JVM uses without this
-     * one.
+     * that each {@code SSLContext.getInstance} of the client (for every SSL context name and alias of the JDK
+     * provider) gives an {@link ObservingContextSpi}: the client's own SSL context, built from the client's
+     * configuration, that keeps the client sockets. For the same time, the default SSL context of the JVM
+     * ({@code SSLContext.getDefault()}) is a wrapper that keeps its sockets too. The contexts delegate to the
+     * provider that the JVM uses without this one.
      */
     private static final class TlsObserver extends Provider implements AutoCloseable {
         private static final String NAME = "ClickHouseTestTlsObserver";
-        private static final String[] PROTOCOLS = {"TLS", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3", "SSL", "SSLv3"};
+        /** Aliases that the JDK provider resolves itself, in addition to the names of its services. */
+        private static final String[] ALIASES = {"TLS", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3", "SSL", "SSLv3"};
         private final Provider delegate;
         private final SSLContext previousDefault;
         private final ObservingContextSpi defaultContext;
@@ -2137,7 +2139,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
         TlsObserver(String[] groups) throws NoSuchAlgorithmException {
             super(NAME, 1.0, "Keeps the client sockets of a TLS handshake test");
             delegate = SSLContext.getInstance("TLS").getProvider();
-            for (String protocol : PROTOCOLS) {
+            Set<String> protocols = new LinkedHashSet<>(Arrays.asList(ALIASES));
+            for (Service service : delegate.getServices()) {
+                if ("SSLContext".equals(service.getType())) {
+                    protocols.add(service.getAlgorithm());
+                }
+            }
+            for (String protocol : protocols) {
                 try {
                     SSLContext.getInstance(protocol, delegate);
                 } catch (NoSuchAlgorithmException e) {
@@ -2173,8 +2181,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * An SSL context that delegates to {@code delegate}, except that its client sockets come from a factory that
-     * keeps them, and that it counts the SSL engines that it creates. With {@code groups}, each socket offers only those key exchange groups
-     * ({@code SSLParameters.setNamedGroups}, Java 20+).
+     * keeps them, and that it counts the SSL engines that it creates. With {@code groups}, each socket offers only
+     * those key exchange groups ({@code SSLParameters.setNamedGroups}, Java 20+).
      */
     private static final class ObservingContextSpi extends SSLContextSpi {
         private final SSLContext delegate;
