@@ -1857,7 +1857,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * named groups contain X25519MLKEM768 (JEP 527: JDK 27 from its first release). A feature version that is not in
      * the table has the group when it is later than the latest entry, and does not have it when it is earlier. A
      * backport adds an entry, for example {@code 21 -> 15} for 21.0.15. The tests compare the table with the default
-     * named groups of the running JDK and fail when they differ.
+     * named groups of the running JDK and fail when they differ. The table is for Java 20 and later: before Java 20 a
+     * test can neither read nor set the named groups.
      */
     private static final TreeMap<Integer, Integer> HYBRID_KEX_DEFAULT_SINCE = new TreeMap<>();
 
@@ -1871,20 +1872,30 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /** Connect and socket timeout of the clients of the TLS handshake tests: a stalled handshake fails the test. */
     private static final long TLS_HANDSHAKE_TIMEOUT_MS = 30_000L;
 
+    /** Security properties that change the TLS handshakes of the whole JVM. The client must not change them. */
+    private static final String[] JVM_TLS_SECURITY_PROPERTIES = {"jdk.tls.disabledAlgorithms",
+            "jdk.disabled.namedCurves", "jdk.tls.legacyAlgorithms", "jdk.certpath.disabledAlgorithms"};
+
+    /** System properties that change the TLS handshakes of the whole JVM. The client must not change them. */
+    private static final String[] JVM_TLS_SYSTEM_PROPERTIES = {"jdk.tls.namedGroups", "jdk.tls.client.protocols",
+            "https.protocols", "jdk.tls.client.cipherSuites", "jdk.tls.client.SignatureSchemes"};
+
     /** {@code <id>.<region>.<provider>.clickhouse.cloud} */
     private static final Pattern CLOUD_HOST =
             Pattern.compile("^[^.]+\\.([^.]+)\\.([^.]+)\\.clickhouse\\.cloud$", Pattern.CASE_INSENSITIVE);
 
     @DataProvider(name = "tlsEndpointForms")
     public static Object[][] tlsEndpointForms() {
-        return new Object[][]{{"options"}, {"url"}, {"user-context"}};
+        return new Object[][]{{"options"}, {"url"}, {"unpooled"}, {"user-context"}};
     }
 
     /**
      * Connects to ClickHouse Cloud with the default TLS settings of the client and requires TLS 1.3, with the
-     * endpoint given as options ({@code addEndpoint(Protocol.HTTP, host, port, true)}) and as an {@code https} URL.
-     * The test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly
-     * one TLS connection with a completed handshake for the query.
+     * endpoint given as options ({@code addEndpoint(Protocol.HTTP, host, port, true)}), as an {@code https} URL, and
+     * as options with no connection pool ({@code unpooled}: the client then has another connection manager). The
+     * test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly one TLS
+     * connection with a completed handshake for the query. The client's socket must enable the TLS versions 1.2 and
+     * 1.3 that a socket of the JDK enables, and the client must not change the JVM-wide TLS settings.
      * <p>
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
      * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
@@ -1910,8 +1921,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * completes only when the Cloud endpoint selects that group, and the test fails against a classical endpoint.
      * JSSE has no public API that gives the negotiated group, so this connection is the check in place of the group
      * of the default connection. On a JDK without hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE}), the test
-     * checks that the JDK has no hybrid group by default (Java 20 and later), logs the reason, and makes no
-     * connection.
+     * checks that the JDK has no hybrid group by default, logs the reason, and makes no connection. Before Java 20
+     * it cannot check that, and skips.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloudHybridOnly() throws Exception {
@@ -1921,6 +1932,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
         String hybridSupport = hybridKexSupport(jdkNamedGroups());
         if (!"yes".equals(hybridSupport)) {
             LOGGER.info("PQ-TLS hybrid check not run:{}", tlsLogFields(hybridSupport, HYBRID_ONLY_CASE));
+            if (hybridSupport.endsWith(",unchecked")) {
+                throw new SkipException("No API for the default named groups of the JDK, hybrid_support="
+                        + hybridSupport);
+            }
             return;
         }
         tlsHandshake("options", HYBRID_KEX_GROUP);
@@ -1944,6 +1959,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
             builder.addEndpoint("https://" + node.getHost() + ":" + node.getPort());
         } else {
             builder.addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true);
+        }
+        if ("unpooled".equals(endpointForm)) {
+            builder.enableConnectionPool(false);
         }
         // A retry opens another TLS connection, which fails the test anyway: no retries, so that a failure takes
         // one timeout, not one for each retry.
@@ -1970,6 +1988,22 @@ public class HttpTransportTests extends BaseIntegrationTest {
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(null, null, null);
         return (SSLSocket) context.getSocketFactory().createSocket();
+    }
+
+    /** The values of {@link #JVM_TLS_SECURITY_PROPERTIES} and {@link #JVM_TLS_SYSTEM_PROPERTIES}. */
+    private static Map<String, String> jvmTlsSettings() {
+        Map<String, String> settings = new TreeMap<>();
+        for (String name : JVM_TLS_SECURITY_PROPERTIES) {
+            settings.put("security " + name, Security.getProperty(name));
+        }
+        for (String name : JVM_TLS_SYSTEM_PROPERTIES) {
+            settings.put("system " + name, System.getProperty(name));
+        }
+        return settings;
+    }
+
+    private static boolean containsProtocol(String[] protocols, String protocol) {
+        return Arrays.asList(protocols).contains(protocol);
     }
 
     private static String constraintsClass(SSLSocket socket) {
@@ -2020,6 +2054,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
         String reason = since != null ? "jdk" + version[0] + "-update<" + since
                 : "jdk<" + HYBRID_KEX_DEFAULT_SINCE.lastKey();
         if (jdkGroups == null) {
+            if (version[0] >= 20) {
+                fail("No default named groups on JDK " + System.getProperty("java.version"));
+            }
             return expected ? "yes" : "no:" + reason + ",unchecked";
         }
         String hybrid = hybridGroup(jdkGroups);
@@ -2075,6 +2112,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
                 : userContext ? "the SSL context of the test" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
+        Map<String, String> jvmTlsSettings = jvmTlsSettings();
         Client.Builder builder = tlsClientBuilder(endpointForm);
         String queryFailure = null;
         List<SSLSocket> sockets = new ArrayList<>();
@@ -2137,16 +2175,26 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         + connection);
             }
         }
+        assertEquals(jvmTlsSettings(), jvmTlsSettings,
+                "JVM-wide TLS settings after the client ran with " + connection);
         SSLSocket socket = sockets.get(0);
         assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
         // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
         String jdkConstraints;
+        String[] jdkProtocols;
         try (SSLSocket jdk = jdkSocket()) {
             jdkConstraints = constraintsClass(jdk);
+            jdkProtocols = jdk.getEnabledProtocols();
         }
         assertEquals(constraintsClass(socket), jdkConstraints,
                 "Algorithm constraints of the client's socket with " + connection);
+        for (String protocol : new String[]{"TLSv1.2", "TLSv1.3"}) {
+            if (containsProtocol(jdkProtocols, protocol)) {
+                Assert.assertTrue(containsProtocol(socket.getEnabledProtocols(), protocol),
+                        "The client's socket does not enable " + protocol + " with " + connection);
+            }
+        }
         String[] offered = namedGroups(socket);
         if (offered == null) {
             return;
