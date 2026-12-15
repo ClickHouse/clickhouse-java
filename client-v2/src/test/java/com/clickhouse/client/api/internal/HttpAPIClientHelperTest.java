@@ -1720,7 +1720,8 @@ public class HttpAPIClientHelperTest {
                 handshakeFailure |= t instanceof SSLHandshakeException;
                 peerUnverified |= t instanceof SSLPeerUnverifiedException;
                 // The trust validator throws a subclass of CertificateException, the host name check a plain one.
-                certificateError |= t instanceof CertificateException && t.getClass() != CertificateException.class;
+                certificateError |= t instanceof CertificateException
+                        && (expected != Expect.UNTRUSTED || t.getClass() != CertificateException.class);
             }
             int connections = localServer.connections.get();
             List<String> requests = localServer.requests;
