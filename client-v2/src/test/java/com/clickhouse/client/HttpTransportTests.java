@@ -2025,8 +2025,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * default: secp384r1, x25519 and secp256r1, or (hybrid) secp256r1, X25519MLKEM768 and x25519, each with a group
      * that is not in the JDK default list as its second group, when there is one
      * ({@link #NON_DEFAULT_CLASSICAL_GROUPS}).
-     * A Cloud endpoint accepts both. The sockets of that context enable TLS 1.2 and TLS 1.3, in this order. The client
-     * must use that context, its trust manager, these TLS versions and that group list (Java 20 and later).
+     * A Cloud endpoint accepts both. The sockets of that context enable TLS 1.2 and TLS 1.3, in this order, and the
+     * cipher suites that the client enables by default without one TLS 1.2 suite. The client must use that context,
+     * its trust manager, these TLS versions, these cipher suites (the cipher-suite option replaces them) and that group
+     * list (Java 20 and later).
      * {@code cipher-suites}, {@code unpooled-cipher-suites} (with no connection pool) and
      * {@code user-context-cipher-suites}: the cipher-suite option
      * ({@code setSSLCipherSuites}) with the list that the client enables by default, in the reverse order and without
@@ -2202,7 +2204,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
         int completed = 0;
         int engines = 0;
         Map<String, Object> settingsBefore = jvmTlsSettings();
+        List<String> changedByClient;
         try (TlsObserver observer = new TlsObserver(null)) {
+            // Also while the observer is installed: its close() restores the default SSL context and its cache.
+            Map<String, Object> clientBefore = jvmTlsSettings();
             try (Client client = tlsClientBuilder("ca-certificate", null).setRootCertificate(toPem(runCa)).build()) {
                 causes = withTimeLimit(deadline, Exception.class, () -> observer.closeClient(client, null), () -> {
                     client.queryAll("SELECT 1");
@@ -2211,6 +2216,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             } catch (Exception e) {
                 causes = causeClasses(e);
             }
+            changedByClient = changedSettings(clientBefore, jvmTlsSettings());
             for (ObservingContextSpi context : observer.contexts) {
                 for (TrustCounts counts : context.trust) {
                     trustManagers++;
@@ -2230,6 +2236,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         List<String> changed = changedSettings(settingsBefore, jvmTlsSettings());
         String client = "with only a CA that did not issue the server certificate, after the case with " + connection;
+        Assert.assertTrue(changedByClient.isEmpty(), "JVM-wide TLS settings that changed while a client " + client
+                + " ran: " + changedByClient);
         Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed with a client " + client + ": "
                 + changed);
         Assert.assertTrue(causes != null, "The query of a client " + client + " worked");
@@ -2470,31 +2478,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
         try (SSLSocket jdk = jdkSocket()) {
             expectedSuites = TlsCiphers.excludeWeak(jdk.getEnabledCipherSuites());
         }
+        boolean userContext = endpointForm.startsWith("user-context");
+        // The sockets of the test's SSL context enable that list without one TLS 1.2 suite, so that a client that
+        // enables its own default list on them fails. The cipher-suite option replaces it.
+        String[] userContextSuites = userContext
+                ? withoutOneTls12Suite(new ArrayList<>(Arrays.asList(expectedSuites))).toArray(new String[0]) : null;
         if (endpointForm.endsWith("cipher-suites")) {
-            // The option gets that list in the reverse order and without one suite of each TLS version (its first
-            // TLS 1.2 suite, else its last suite, when the list has another one; its first TLS 1.3 suite when it has
-            // another one), so that a client that ignores the option, adds suites to it or removes suites from it
-            // fails. An empty option would mean the default suites. TLS_EMPTY_RENEGOTIATION_INFO_SCSV is no suite.
+            // The option gets that list in the reverse order and without one suite of each TLS version (see
+            // withoutOneTls12Suite; its first TLS 1.3 suite when it has another one), so that a client that ignores the
+            // option, adds suites to it or removes suites from it fails. An empty option would mean the default
+            // suites.
             List<String> option = new ArrayList<>(Arrays.asList(expectedSuites));
             Collections.reverse(option);
-            int left = -1;
-            int suites = 0;
-            for (int k = 0; k < option.size(); k++) {
-                if (!option.get(k).endsWith("_SCSV")) {
-                    suites++;
-                    if (left < 0 && option.get(k).contains("_WITH_")) {
-                        left = k;
-                    }
-                }
-            }
-            for (int k = option.size() - 1; left < 0 && k >= 0; k--) {
-                if (!option.get(k).endsWith("_SCSV")) {
-                    left = k;
-                }
-            }
-            if (suites > 1) {
-                option.remove(left);
-            }
+            option = withoutOneTls12Suite(option);
             List<String> tls13 = new ArrayList<>();
             for (String suite : option) {
                 if (!suite.contains("_WITH_") && !suite.endsWith("_SCSV")) {
@@ -2505,9 +2501,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 option.remove(tls13.get(0));
             }
             expectedSuites = option.toArray(new String[0]);
+        } else if (userContext) {
+            expectedSuites = userContextSuites;
         }
         String[] expectedGroups = onlyGroup == null ? null : new String[]{onlyGroup};
-        boolean userContext = endpointForm.startsWith("user-context");
         if (userContext && jdkGroups != null) {
             // Lists in another order than the JDK default, and not sorted: a client that resets or sorts the list
             // fails. user-context is classical (a client that adds the hybrid group fails), user-context-hybrid has
@@ -2564,7 +2561,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             SSLContext userSslContext = null;
             if (userContext) {
                 userSpi = new ObservingContextSpi(SSLContext.getInstance("TLS", observer.delegate), expectedGroups,
-                        USER_CONTEXT_PROTOCOLS);
+                        USER_CONTEXT_PROTOCOLS, userContextSuites);
                 userSslContext = new SSLContext(userSpi, observer.delegate, "TLS") {
                 };
                 userTrust = new CountingTrustManager();
@@ -2729,6 +2726,32 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
     }
 
+    /**
+     * {@code suites} without its first TLS 1.2 suite, else without its last suite, when it has another suite.
+     * TLS_EMPTY_RENEGOTIATION_INFO_SCSV is no suite.
+     */
+    private static List<String> withoutOneTls12Suite(List<String> suites) {
+        int left = -1;
+        int count = 0;
+        for (int k = 0; k < suites.size(); k++) {
+            if (!suites.get(k).endsWith("_SCSV")) {
+                count++;
+                if (left < 0 && suites.get(k).contains("_WITH_")) {
+                    left = k;
+                }
+            }
+        }
+        for (int k = suites.size() - 1; left < 0 && k >= 0; k--) {
+            if (!suites.get(k).endsWith("_SCSV")) {
+                left = k;
+            }
+        }
+        if (count > 1) {
+            suites.remove(left);
+        }
+        return suites;
+    }
+
     /** A query or a handshake of the TLS handshake tests: {@code null} when it worked, else its failure. */
     private interface TlsStep {
         String run() throws Exception;
@@ -2792,7 +2815,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         // server that follows the order of the client selects by that order.
         assertEquals(socket.getEnabledCipherSuites(), expectedSuites, "Cipher suites of the client's socket, compared"
                 + " with those of a socket of the JDK without the weak ones, in the same order (for the cipher-suite"
-                + " option: the list of the option), with " + connection);
+                + " option: the list of the option; else for the SSL context of the test: the list of its sockets),"
+                + " with " + connection);
         // The server name, the ALPN protocols and the signature schemes change what a server selects too. The message
         // does not name the host.
         Assert.assertTrue(serverNames(socket.getSSLParameters()).equals(expectedServerNames),
@@ -3081,13 +3105,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * An SSL context that delegates to {@code delegate}, except that its client sockets come from a factory that
      * keeps them, and that it counts the SSL engines that it creates. With {@code groups}, each socket offers only
-     * those key exchange groups ({@code SSLParameters.setNamedGroups}, Java 20+); with {@code protocols}, each socket
-     * enables only those TLS versions.
+     * those key exchange groups ({@code SSLParameters.setNamedGroups}, Java 20+); with {@code protocols} and
+     * {@code cipherSuites}, each socket enables only those TLS versions and cipher suites.
      */
     private static final class ObservingContextSpi extends SSLContextSpi {
         private final SSLContext delegate;
         private final String[] groups;
         private final String[] protocols;
+        private final String[] cipherSuites;
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
         /** The TCP sockets under the sockets of {@link #sockets} that the factory layered TLS on. */
         private final List<Socket> tcpSockets = new CopyOnWriteArrayList<>();
@@ -3100,13 +3125,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
         private final List<TrustCounts> trust = new CopyOnWriteArrayList<>();
 
         ObservingContextSpi(SSLContext delegate, String[] groups) {
-            this(delegate, groups, null);
+            this(delegate, groups, null, null);
         }
 
-        ObservingContextSpi(SSLContext delegate, String[] groups, String[] protocols) {
+        ObservingContextSpi(SSLContext delegate, String[] groups, String[] protocols, String[] cipherSuites) {
             this.delegate = delegate;
             this.groups = groups;
             this.protocols = protocols;
+            this.cipherSuites = cipherSuites;
         }
 
         @Override
@@ -3174,6 +3200,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
             SSLSocket sslSocket = (SSLSocket) socket;
             if (protocols != null) {
                 sslSocket.setEnabledProtocols(protocols.clone());
+            }
+            if (cipherSuites != null) {
+                sslSocket.setEnabledCipherSuites(cipherSuites.clone());
             }
             if (groups != null) {
                 SSLParameters parameters = sslSocket.getSSLParameters();
