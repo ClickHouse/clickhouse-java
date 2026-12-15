@@ -4,6 +4,7 @@ import com.clickhouse.data.ClickHouseByteUtils;
 import com.clickhouse.data.ClickHouseCityHash;
 import com.github.luben.zstd.Zstd;
 import net.jpountz.lz4.LZ4FastDecompressor;
+import net.jpountz.lz4.LZ4SafeDecompressor;
 
 import java.io.EOFException;
 import java.io.IOException;
@@ -28,7 +29,12 @@ import java.util.Objects;
  */
 public class CompressedBlockInputStream extends InputStream {
 
-    private final LZ4FastDecompressor decompressor;
+    @FunctionalInterface
+    private interface Lz4Decoder {
+        void decompress(byte[] block, int offset, int length, byte[] output, int outputLength) throws IOException;
+    }
+
+    private final Lz4Decoder decompressor;
 
     private final InputStream in;
 
@@ -44,9 +50,15 @@ public class CompressedBlockInputStream extends InputStream {
 
     public CompressedBlockInputStream(InputStream in, LZ4FastDecompressor decompressor, int bufferSize,
                                       int maxBlockSize) {
-        super();
+        this(in, bufferSize, maxBlockSize, fastDecoder(decompressor));
+    }
+
+    CompressedBlockInputStream(InputStream in, LZ4SafeDecompressor decompressor, int bufferSize, int maxBlockSize) {
+        this(in, bufferSize, maxBlockSize, safeDecoder(decompressor));
+    }
+
+    private CompressedBlockInputStream(InputStream in, int bufferSize, int maxBlockSize, Lz4Decoder decompressor) {
         Objects.requireNonNull(in, "in is null");
-        Objects.requireNonNull(decompressor, "decompressor is null");
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("bufferSize must be greater than 0");
         }
@@ -58,6 +70,28 @@ public class CompressedBlockInputStream extends InputStream {
         this.maxBlockSize = maxBlockSize;
         this.buffer = ByteBuffer.allocate(bufferSize);
         this.buffer.limit(0);
+    }
+
+    private static Lz4Decoder fastDecoder(LZ4FastDecompressor decompressor) {
+        Objects.requireNonNull(decompressor, "decompressor is null");
+        return (block, offset, length, output, outputLength) -> {
+            int consumed = decompressor.decompress(block, offset, output, 0, outputLength);
+            if (consumed != length) {
+                throw new StreamCorruptedException("Corrupted stream: LZ4 compressed size mismatch (expected "
+                        + length + ", consumed " + consumed + ")");
+            }
+        };
+    }
+
+    private static Lz4Decoder safeDecoder(LZ4SafeDecompressor decompressor) {
+        Objects.requireNonNull(decompressor, "decompressor is null");
+        return (block, offset, length, output, outputLength) -> {
+            int written = decompressor.decompress(block, offset, length, output, 0, outputLength);
+            if (written != outputLength) {
+                throw new StreamCorruptedException("Corrupted stream: LZ4 decompressed size mismatch (expected "
+                        + outputLength + ", got " + written + ")");
+            }
+        };
     }
 
     @Override
@@ -216,19 +250,13 @@ public class CompressedBlockInputStream extends InputStream {
         }
 
         switch (magicNumber) {
-            case MAGIC_LZ4: {
-                int consumed;
+            case MAGIC_LZ4:
                 try {
-                    consumed = decompressor.decompress(block, offset, buffer.array(), 0, uncompressedSize);
+                    decompressor.decompress(block, offset, remaining, buffer.array(), uncompressedSize);
                 } catch (RuntimeException e) {
                     throw streamCorrupted("Corrupted stream: LZ4 decompression failed", e);
                 }
-                if (consumed != remaining) {
-                    throw new StreamCorruptedException("Corrupted stream: LZ4 compressed size mismatch (expected "
-                            + remaining + ", consumed " + consumed + ")");
-                }
                 break;
-            }
             case MAGIC_ZSTD_3: {
                 long decompressed;
                 try {
