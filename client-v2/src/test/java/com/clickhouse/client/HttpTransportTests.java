@@ -1854,10 +1854,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * group X25519MLKEM768 and with X25519. JSSE has no public API that gives the negotiated group: the log line
      * shows {@code group=unknown}.
      * <p>
-     * To see the TLS session, the test builds the SSL context with the client's own
-     * {@code HttpAPIClientHelper.createSSLContext} and configuration, and gives the client a wrapper of it. The
-     * connection then takes the same path as with no context. The log and the messages never contain the host name
-     * or the credentials.
+     * To see the TLS session, the test builds the SSL context as the client does, with
+     * {@code HttpAPIClientHelper.createSSLContext} and the client's configuration, and gives the client a wrapper of
+     * it. The log and the messages never contain the host name or the credentials.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloud() {
@@ -1890,8 +1889,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         SSLContext context = clientSslContext();
         String hybridSupport = hybridKexSupport(context);
         if (!"yes".equals(hybridSupport)) {
-            String message = "The JDK does not offer " + HYBRID_KEX_GROUP + " by default, hybrid_support="
-                    + hybridSupport;
+            String message = "The client's SSL context does not offer " + HYBRID_KEX_GROUP
+                    + " by default, hybrid_support=" + hybridSupport;
             if (javaFeatureVersion() >= 27) {
                 fail(message);
             }
