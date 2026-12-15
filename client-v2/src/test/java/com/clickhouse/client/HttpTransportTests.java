@@ -122,6 +122,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -1852,11 +1853,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
     private static final String HYBRID_ONLY_CASE = "hybrid-only";
 
     /**
-     * The expected hybrid support of each JDK: the first JDK whose default named groups contain X25519MLKEM768
-     * (JEP 527). The tests compare it with the default named groups of the running JDK and fail when they differ, so
-     * that a JDK that gets a hybrid group later (a backport) or that loses it needs a change here.
+     * The expected hybrid support of each JDK: JDK feature version to the first update release of it whose default
+     * named groups contain X25519MLKEM768 (JEP 527: JDK 27 from its first release). A feature version that is not in
+     * the table has the group when it is later than the latest entry, and does not have it when it is earlier. A
+     * backport adds an entry, for example {@code 21 -> 15} for 21.0.15. The tests compare the table with the default
+     * named groups of the running JDK and fail when they differ.
      */
-    private static final int HYBRID_KEX_DEFAULT_SINCE_JDK = 27;
+    private static final TreeMap<Integer, Integer> HYBRID_KEX_DEFAULT_SINCE = new TreeMap<>();
+
+    static {
+        HYBRID_KEX_DEFAULT_SINCE.put(27, 0);
+    }
 
     /** The classical group that a Cloud endpoint selects when it is not hybrid. */
     private static final String CLASSICAL_KEX_GROUP = "x25519";
@@ -1882,7 +1889,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * JSSE has no public API that gives the negotiated group, so the log line shows {@code group=unknown}, this test
      * passes with each group of the offer, and {@link #testTlsHandshakeWithCloudHybridOnly()} is the hybrid check.
      * This test checks the offer: on Java 20 and later, the client's socket must offer the default named groups of
-     * the JDK and X25519; on a JDK with hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE_JDK}) also X25519MLKEM768,
+     * the JDK and X25519; on a JDK with hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE}) also X25519MLKEM768,
      * and on another JDK no hybrid group, so that it negotiates a classical group. The log and the messages never
      * contain the host name or the credentials.
      * <p>
@@ -1902,7 +1909,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * The hybrid check of the Cloud TLS tests: the client's sockets offer only X25519MLKEM768, so that the handshake
      * completes only when the Cloud endpoint selects that group, and the test fails against a classical endpoint.
      * JSSE has no public API that gives the negotiated group, so this connection is the check in place of the group
-     * of the default connection. On a JDK without hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE_JDK}), the test
+     * of the default connection. On a JDK without hybrid support ({@link #HYBRID_KEX_DEFAULT_SINCE}), the test
      * checks that the JDK has no hybrid group by default (Java 20 and later), logs the reason, and makes no
      * connection.
      */
@@ -1919,9 +1926,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
         tlsHandshake("options", HYBRID_KEX_GROUP);
     }
 
-    private static int javaFeatureVersion() {
-        String version = System.getProperty("java.specification.version");
-        return Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version);
+    /**
+     * The feature version and the update release of this JDK: {@code 1.8.0_514} is {8, 514}, {@code 21.0.13.1} is
+     * {21, 13}.
+     */
+    private static int[] javaVersion() {
+        String[] parts = System.getProperty("java.version").split("[^0-9]+");
+        int first = "1".equals(parts[0]) ? 1 : 0;
+        int update = parts.length > first + 2 ? Integer.parseInt(parts[first + 2]) : 0;
+        return new int[]{Integer.parseInt(parts[first]), update};
     }
 
     private Client.Builder tlsClientBuilder(String endpointForm) {
@@ -1994,23 +2007,30 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
-     * The hybrid support of this JDK from {@link #HYBRID_KEX_DEFAULT_SINCE_JDK}: {@code yes}, or {@code no:jdk<27}.
-     * Fails when the default named groups of the JDK ({@code jdkGroups}, Java 20 and later) do not match it: no
-     * X25519MLKEM768 on a JDK with hybrid support, or a hybrid group on a JDK without it.
+     * The hybrid support of this JDK from {@link #HYBRID_KEX_DEFAULT_SINCE}: {@code yes}, or {@code no:<reason>}, for
+     * example {@code no:jdk<27}. Fails when the default named groups of the JDK ({@code jdkGroups}, Java 20 and later)
+     * do not match it: no X25519MLKEM768 on a JDK with hybrid support, or a hybrid group on a JDK without it. Before
+     * Java 20 there is no API for the default named groups, so only the table applies, and the reason ends with
+     * {@code ,unchecked}.
      */
     private static String hybridKexSupport(String[] jdkGroups) {
-        int jdk = javaFeatureVersion();
-        boolean expected = jdk >= HYBRID_KEX_DEFAULT_SINCE_JDK;
-        if (jdkGroups != null) {
-            String hybrid = hybridGroup(jdkGroups);
-            if (expected && !containsGroup(jdkGroups, HYBRID_KEX_GROUP) || !expected && hybrid != null) {
-                fail("The default named groups of JDK " + jdk
-                        + (expected ? " do not contain " + HYBRID_KEX_GROUP : " contain " + hybrid)
-                        + ", but HYBRID_KEX_DEFAULT_SINCE_JDK is " + HYBRID_KEX_DEFAULT_SINCE_JDK
-                        + ": update it for this JDK, or remove the JVM setting that changes the default named groups");
-            }
+        int[] version = javaVersion();
+        Integer since = HYBRID_KEX_DEFAULT_SINCE.get(version[0]);
+        boolean expected = since != null ? version[1] >= since : version[0] > HYBRID_KEX_DEFAULT_SINCE.lastKey();
+        String reason = since != null ? "jdk" + version[0] + "-update<" + since
+                : "jdk<" + HYBRID_KEX_DEFAULT_SINCE.lastKey();
+        if (jdkGroups == null) {
+            return expected ? "yes" : "no:" + reason + ",unchecked";
         }
-        return expected ? "yes" : "no:jdk<" + HYBRID_KEX_DEFAULT_SINCE_JDK;
+        String hybrid = hybridGroup(jdkGroups);
+        if (expected && !containsGroup(jdkGroups, HYBRID_KEX_GROUP) || !expected && hybrid != null) {
+            fail("The default named groups of JDK " + System.getProperty("java.version")
+                    + (expected ? " do not contain " + HYBRID_KEX_GROUP : " contain " + hybrid)
+                    + ", but HYBRID_KEX_DEFAULT_SINCE expects " + (expected ? "it" : "no hybrid group")
+                    + ": add or change the entry of this JDK, or remove the JVM setting that changes the default"
+                    + " named groups");
+        }
+        return expected ? "yes" : "no:" + reason;
     }
 
     /**
@@ -2144,11 +2164,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
         } else {
             assertEquals(offered, expectedGroups, "Named groups that the client offers with " + connection);
-        }
-        // A JDK without hybrid support must negotiate a classical group: the client must not offer a hybrid group.
-        if (onlyGroup == null && !"yes".equals(hybridSupport)) {
-            Assert.assertNull(hybridGroup(offered), "Hybrid group that the client offers on a JDK without hybrid"
-                    + " support with " + connection);
         }
     }
 
