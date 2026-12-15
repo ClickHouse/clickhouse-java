@@ -2141,15 +2141,20 @@ public class HttpTransportTests extends BaseIntegrationTest {
      */
     private void checkCaOptionRejects(X509Certificate runCa, String connection) throws Exception {
         boolean failed = false;
+        StringBuilder causes = new StringBuilder();
         int trustManagers = 0;
         int checks = 0;
         int rejections = 0;
         int completed = 0;
+        Map<String, Object> settingsBefore = jvmTlsSettings();
         try (TlsObserver observer = new TlsObserver(null)) {
             try (Client client = tlsClientBuilder("ca-certificate", null).setRootCertificate(toPem(runCa)).build()) {
                 client.queryAll("SELECT 1");
             } catch (Exception e) {
                 failed = true;
+                for (Throwable t = e; t != null; t = t.getCause()) {
+                    causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
+                }
             }
             for (ObservingContextSpi context : observer.contexts) {
                 for (TrustCounts counts : context.trust) {
@@ -2164,13 +2169,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
         }
+        List<String> changed = changedSettings(settingsBefore, jvmTlsSettings());
         String client = "with only a CA that did not issue the server certificate, after the case with " + connection;
+        Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed with a client " + client + ": "
+                + changed);
         Assert.assertTrue(failed, "The query of a client " + client + " worked");
-        assertEquals(completed, 0, "TLS handshakes that completed for a client " + client);
-        assertEquals(trustManagers, 1, "Trust managers of the SSL context that a client built " + client);
+        assertEquals(completed, 0, "TLS handshakes that completed for a client " + client + " (" + causes + ")");
+        assertEquals(trustManagers, 1, "Trust managers of the SSL context that a client built " + client + " ("
+                + causes + ")");
         Assert.assertTrue(checks > 0 && rejections == checks, "The trust manager of a client " + client + " rejected "
                 + rejections + " of the " + checks + " server certificates that it checked, expected all and at least"
-                + " one");
+                + " one (" + causes + ")");
     }
 
     /**
