@@ -445,10 +445,11 @@ public class HttpAPIClientHelperTest {
      * pool. A socket of the JDK gives the expected result of each case. A case with a JVM option runs in a new JVM.
      * When the option does not enable the TLS version of the server, the client must fail the handshake and send no
      * query, and then complete it with a server of the other TLS version. In the {@link LocalTlsServer#CLIENT_FIRST}
-     * case, the client makes the first SSL context of a new JVM. Each case also runs a client with no TLS option, and
-     * a client that trusts only another CA with the name of the test CA. When the handshake must fail, they must fail
-     * it too. Else they must refuse the certificate of the server: no CA that they trust signed it. Before each client
-     * and after its query, the TLS settings of the JVM must be the ones that the JVM had at its start.
+     * case, the client makes the first SSL context of a new JVM. Each other case also runs a client with no TLS option
+     * (when the default trust store of the JVM has a CA), and a client that trusts only another CA with the name of
+     * the test CA. When the handshake must fail, they must fail it too. Else they must refuse the certificate of the
+     * server: no CA that they trust signed it. Before each client and after its query, the TLS settings of the JVM
+     * must be the ones that the JVM had at its start.
      */
     @Test(dataProvider = "testTlsHandshakeWithLocalServerProvider")
     public void testTlsHandshakeWithLocalServer(String protocol, String group, boolean ecCertificate,
@@ -1487,8 +1488,7 @@ public class HttpAPIClientHelperTest {
                 ByteArrayOutputStream body = new ByteArrayOutputStream();
                 try (InputStream in = exchange.getRequestBody()) {
                     byte[] buffer = new byte[1024];
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
+                    for (int read; (read = in.read(buffer)) != -1; ) {
                         body.write(buffer, 0, read);
                     }
                 }
@@ -1561,7 +1561,6 @@ public class HttpAPIClientHelperTest {
                     jdkCompletes ? Expect.COMPLETE : Expect.TLS_FAILURE, startSettings, defaultContext, server);
             TrustManagerFactory jdkTrust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             jdkTrust.init((KeyStore) null);
-            // With no CA in the default trust store of the JVM, a client with no TLS option can trust no server.
             if (((X509TrustManager) jdkTrust.getTrustManagers()[0]).getAcceptedIssuers().length > 0) {
                 checkQuery(protocol, group, ecCertificate, connectionPool, null, false, refusal, startSettings,
                         defaultContext, server + ", a client with no TLS option");
@@ -1699,8 +1698,7 @@ public class HttpAPIClientHelperTest {
                     .get(LOCAL_TLS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                 ByteArrayOutputStream content = new ByteArrayOutputStream();
                 byte[] buffer = new byte[128];
-                int read;
-                while ((read = response.getInputStream().read(buffer)) != -1) {
+                for (int read; (read = response.getInputStream().read(buffer)) != -1; ) {
                     content.write(buffer, 0, read);
                 }
                 return content.toString("UTF-8");
@@ -1721,7 +1719,8 @@ public class HttpAPIClientHelperTest {
             for (Throwable t = failure; t != null; t = t.getCause()) {
                 handshakeFailure |= t instanceof SSLHandshakeException;
                 peerUnverified |= t instanceof SSLPeerUnverifiedException;
-                certificateError |= t instanceof CertificateException;
+                // The trust validator throws a subclass of CertificateException, the host name check a plain one.
+                certificateError |= t instanceof CertificateException && t.getClass() != CertificateException.class;
             }
             int connections = localServer.connections.get();
             List<String> requests = localServer.requests;
