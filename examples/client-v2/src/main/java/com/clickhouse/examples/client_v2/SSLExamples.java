@@ -31,7 +31,7 @@ import java.util.List;
  *     Kubernetes/cloud deployments) and you do not want to write it to disk.</li>
  *     <li>Connecting to a server with a self-signed certificate without any trust material -
  *     {@link SSLMode#TRUST} accepts any server certificate and skips hostname verification.
- *     Use it only for testing or in fully trusted environments.</li>
+ *     Use it only for testing. This example runs only in local mode.</li>
  *     <li>Restricting the negotiated TLS cipher suites with
  *     {@link Client.Builder#setSSLCipherSuites(String...)} - useful to enforce a stronger or
  *     compliance-mandated set of cipher suites instead of the transport defaults.</li>
@@ -50,7 +50,10 @@ import java.util.List;
  *     server in Docker with a freshly generated self-signed certificate and verifies the whole
  *     scenario end to end. Requires a running Docker daemon.</li>
  *     <li><b>Standalone mode</b> (when {@code chHost} is set) - connects to your own server using
- *     the provided CA certificate. Use it to verify your own instance once the local scenario works.</li>
+ *     the provided CA certificate. Use it to verify your own instance once the local scenario works.
+ *     Standalone mode always verifies the server certificate: it needs {@code chRootCert} and does not
+ *     run the {@link SSLMode#TRUST} example, so that the password is never sent to a server that is
+ *     not verified.</li>
  * </ul>
  *
  * <p>Supported startup properties:</p>
@@ -59,8 +62,8 @@ import java.util.List;
  *     <li>{@code chPort} - ClickHouse HTTPS port, default {@code 8443}</li>
  *     <li>{@code chDatabase} - database name, default {@code default}</li>
  *     <li>{@code chUser} and {@code chPassword} - credentials (standalone mode)</li>
- *     <li>{@code chRootCert} - path to the root CA certificate in PEM format. When omitted in
- *     standalone mode, only the self-signed (TRUST) example runs
+ *     <li>{@code chRootCert} - path to the root CA certificate in PEM format. Required in
+ *     standalone mode: without it, the example stops and does not connect</li>
  *     <li>{@code chImage} - Docker image for local mode, default {@code clickhouse/clickhouse-server:latest}</li>
  * </ul>
  */
@@ -78,18 +81,19 @@ public class SSLExamples {
             final String password = System.getProperty("chPassword", "");
             final String rootCert = trimToNull(System.getProperty("chRootCert"));
 
+            if (rootCert == null) {
+                // Do not fall back to SSLMode.TRUST: it would send the password to a server
+                // whose identity is not verified.
+                log.error("chRootCert is not set. Standalone mode verifies the server certificate and needs "
+                        + "the path to the CA certificate (PEM) that signed it. No connection was made.");
+                return;
+            }
             log.info("Running in standalone mode against {}:{}", host, port);
             String endpoint = "https://" + host + ":" + port;
-            connectToSelfSignedServer(endpoint, database, user, password);
-            if (rootCert != null) {
-                connectWithCustomRootCertificate(endpoint, database, user, password, rootCert);
-                connectWithRootCertificateAsString(endpoint, database, user, password, rootCert);
-                connectWithCipherSuites(endpoint, database, user, password, rootCert);
-                connectWithCustomSSLContext(endpoint, database, user, password, rootCert);
-            } else {
-                log.info("chRootCert is not set - skipping the custom CA certificate examples. "
-                        + "Pass the path to the CA certificate (PEM) that signed the server certificate to run them.");
-            }
+            connectWithCustomRootCertificate(endpoint, database, user, password, rootCert);
+            connectWithRootCertificateAsString(endpoint, database, user, password, rootCert);
+            connectWithCipherSuites(endpoint, database, user, password, rootCert);
+            connectWithCustomSSLContext(endpoint, database, user, password, rootCert);
             return;
         }
 
@@ -119,8 +123,9 @@ public class SSLExamples {
      * certificate and skip hostname verification.
      *
      * <p><b>Warning:</b> the connection is encrypted, but the server identity is NOT verified,
-     * which makes it susceptible to man-in-the-middle attacks. Use this mode only for testing
-     * or in fully trusted environments. Prefer {@link Client.Builder#setRootCertificate(String)}
+     * which makes it susceptible to man-in-the-middle attacks: the password goes to any server that
+     * answers. Use this mode only for testing. This example runs only in local mode, against the
+     * Docker server that it starts. Prefer {@link Client.Builder#setRootCertificate(String)}
      * with the signing CA certificate whenever possible.</p>
      */
     static void connectToSelfSignedServer(String endpoint, String database, String user, String password) {
@@ -220,8 +225,9 @@ public class SSLExamples {
      *
      * <p>The CA certificate is still used to verify the server, and hostname verification stays enabled -
      * cipher-suite selection is independent of the trust configuration and the SSL mode. The suites below
-     * cover TLS 1.3 and TLS 1.2; keep at least one suite the server actually supports, or the handshake
-     * fails.</p>
+     * are TLS 1.3 suites with 256-bit keys, so the server must support TLS 1.3. Keep at least one suite
+     * that the server supports, or the handshake fails. The cipher suite does not select the key
+     * exchange: the JDK selects the key-exchange group.</p>
      */
     static void connectWithCipherSuites(String endpoint, String database, String user, String password,
                                         String rootCert) {
@@ -232,8 +238,8 @@ public class SSLExamples {
                 .setPassword(password)
                 .setDefaultDatabase(database)
                 .setRootCertificate(rootCert)
-                // Restrict negotiation to these cipher suites (TLS 1.3 and TLS 1.2).
-                .setSSLCipherSuites("TLS_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384")
+                // Restrict negotiation to these TLS 1.3 cipher suites.
+                .setSSLCipherSuites("TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256")
                 .build()) {
 
             List<GenericRecord> rows = client.queryAll("SELECT currentUser() AS user, version() AS version");
