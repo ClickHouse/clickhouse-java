@@ -141,9 +141,10 @@ jobs:
           JDK27_HOME: ${{ steps.jdk27.outputs.path }}
         # Each case makes two TLS connections, one for each of its two queries, and logs one PQ-TLS line for each. The
         # step fails unless each case logged exactly two lines, each with TLS 1.3 and the provider and region of the
-        # host (cloud=), and those of the hybrid-only case with X25519MLKEM768, the log has no other PQ-TLS record, and Maven reports one passed test for each case and no skip:
-        # a test that skipped (also after its log lines), that ran again after a failed attempt, or that a change renamed
-        # out of the filter (Maven then runs no test and passes) fails it, and so does a record in another form.
+        # host (cloud=), and those of the hybrid-only case with X25519MLKEM768, the log has no other PQ-TLS record, and
+        # Maven reports one passed test for each case and no skip: a test that skipped (also after its log lines), that
+        # ran again after a failed attempt, or that a change renamed out of the filter (Maven then runs no test and
+        # passes) fails it, and so does a record in another form.
         run: |
           set -o pipefail
           "$JDK27_HOME/bin/java" -version

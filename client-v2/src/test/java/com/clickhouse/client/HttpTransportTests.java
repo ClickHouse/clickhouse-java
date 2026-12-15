@@ -2204,7 +2204,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         int completed = 0;
         int engines = 0;
         Map<String, Object> settingsBefore = jvmTlsSettings();
-        List<String> changedByClient;
+        Set<String> changedByClient = new LinkedHashSet<>();
         try (TlsObserver observer = new TlsObserver(null)) {
             // Also while the observer is installed: its close() restores the default SSL context and its cache.
             Map<String, Object> clientBefore = jvmTlsSettings();
@@ -2213,10 +2213,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     client.queryAll("SELECT 1");
                     return null;
                 });
+                changedByClient.addAll(changedSettings(clientBefore, jvmTlsSettings()));
             } catch (Exception e) {
                 causes = causeClasses(e);
             }
-            changedByClient = changedSettings(clientBefore, jvmTlsSettings());
+            changedByClient.addAll(changedSettings(clientBefore, jvmTlsSettings()));
             for (ObservingContextSpi context : observer.contexts) {
                 for (TrustCounts counts : context.trust) {
                     trustManagers++;
@@ -2560,8 +2561,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
             CountingTrustManager userTrust = null;
             SSLContext userSslContext = null;
             if (userContext) {
-                userSpi = new ObservingContextSpi(SSLContext.getInstance("TLS", observer.delegate), expectedGroups,
-                        USER_CONTEXT_PROTOCOLS, userContextSuites);
+                userSpi = new ObservingContextSpi(observer, SSLContext.getInstance("TLS", observer.delegate),
+                        expectedGroups, USER_CONTEXT_PROTOCOLS, userContextSuites);
                 userSslContext = new SSLContext(userSpi, observer.delegate, "TLS") {
                 };
                 userTrust = new CountingTrustManager();
@@ -3015,6 +3016,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         /** Aliases that the JDK provider resolves itself, in addition to the names of its services. */
         private static final String[] ALIASES = {"TLS", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3", "SSL", "SSLv3"};
         private final Provider delegate;
+        /** Set by {@link #closeClient}: then each context of this observer closes each new socket at once. */
+        private volatile boolean closed;
         private final SSLContext previousDefault;
         private final int[] previousCache;
         private final ObservingContextSpi defaultContext;
@@ -3039,8 +3042,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 putService(new Service(this, "SSLContext", protocol, ObservingContextSpi.class.getName(), null, null) {
                     @Override
                     public Object newInstance(Object constructorParameter) throws NoSuchAlgorithmException {
-                        ObservingContextSpi spi = new ObservingContextSpi(SSLContext.getInstance(protocol, delegate),
-                                groups);
+                        ObservingContextSpi spi = new ObservingContextSpi(TlsObserver.this,
+                                SSLContext.getInstance(protocol, delegate), groups);
                         contexts.add(spi);
                         return spi;
                     }
@@ -3053,7 +3056,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     previousDefault.getServerSessionContext().getSessionTimeout()};
             // Not the JDK defaults.
             setSessionCache(previousDefault, new int[]{1003, 3003, 1004, 3004});
-            defaultContext = new ObservingContextSpi(previousDefault, groups);
+            defaultContext = new ObservingContextSpi(this, previousDefault, groups);
             SSLContext.setDefault(new SSLContext(defaultContext, previousDefault.getProvider(),
                     previousDefault.getProtocol()) {
             });
@@ -3075,14 +3078,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         /**
          * Closes the client and, first, the TCP sockets under the TLS sockets of {@link #allContexts}: that ends a
-         * read that waits for the server at once. After this, the contexts close each new socket at once. A client
-         * without a connection pool holds a lock while it connects, also when it tries the next address of the host,
-         * and {@code Client.close()} waits for that lock.
+         * read that waits for the server at once. After this, each context of this observer, also one that the client
+         * makes later, closes each new socket at once. A client without a connection pool holds a lock while it
+         * connects, also when it tries the next address of the host, and {@code Client.close()} waits for that lock.
          */
         void closeClient(Client client, ObservingContextSpi userSpi) {
+            closed = true;
             try {
                 for (ObservingContextSpi context : allContexts(userSpi)) {
-                    context.closed = true;
                     for (Socket socket : context.tcpSockets) {
                         try {
                             socket.close();
@@ -3125,8 +3128,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
         /** The TCP sockets under the sockets of {@link #sockets} that the factory layered TLS on. */
         private final List<Socket> tcpSockets = new CopyOnWriteArrayList<>();
-        /** Set by {@link TlsObserver#closeClient}: then each new socket is closed at once. */
-        private volatile boolean closed;
         private final AtomicInteger engines = new AtomicInteger();
         private final AtomicInteger inits = new AtomicInteger();
         /**
@@ -3135,11 +3136,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
          */
         private final List<TrustCounts> trust = new CopyOnWriteArrayList<>();
 
-        ObservingContextSpi(SSLContext delegate, String[] groups) {
-            this(delegate, groups, null, null);
+        private final TlsObserver observer;
+
+        ObservingContextSpi(TlsObserver observer, SSLContext delegate, String[] groups) {
+            this(observer, delegate, groups, null, null);
         }
 
-        ObservingContextSpi(SSLContext delegate, String[] groups, String[] protocols, String[] cipherSuites) {
+        ObservingContextSpi(TlsObserver observer, SSLContext delegate, String[] groups, String[] protocols,
+                String[] cipherSuites) {
+            this.observer = observer;
             this.delegate = delegate;
             this.groups = groups;
             this.protocols = protocols;
@@ -3209,7 +3214,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         private Socket observe(Socket socket) throws IOException {
             SSLSocket sslSocket = (SSLSocket) socket;
-            if (closed) {
+            if (observer.closed) {
                 sslSocket.close();
                 throw new IOException("The time limit of the test closed the client");
             }
