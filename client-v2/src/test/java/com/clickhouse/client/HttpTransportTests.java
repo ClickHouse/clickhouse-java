@@ -1926,8 +1926,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
     private static final long TLS_TIME_LIMIT_MS = 40_000L;
 
     /**
-     * How long the test waits, after {@link #TLS_TIME_LIMIT_MS}, for the close of the client or the socket that the
-     * limit started. A close that does not end in this time fails the case.
+     * How long the test waits, after the step ends, for the close of the client or the socket that
+     * {@link #TLS_TIME_LIMIT_MS} started. A close that does not end in this time is in the failure of the step.
      */
     private static final long TLS_CLOSE_WAIT_MS = 5_000L;
 
@@ -2767,14 +2767,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * Runs {@code step} until {@code deadline} ({@code System.nanoTime()}): then it closes {@code resource} (a socket,
      * or the client with {@link TlsObserver#closeClient}), which ends its connections. Returns {@code null} when the
-     * step worked, else its failure: the types of an exception of class {@code failures} (their messages can contain
-     * the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the limit came before the step ended. When the close
-     * that the limit started does not end within {@link #TLS_CLOSE_WAIT_MS}, the failure says so. Another exception
-     * fails the test.
+     * step worked before the deadline, else its failure: the types of an exception of class {@code failures} (their
+     * messages can contain the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the step ended at or after the
+     * deadline. The step does not run when the deadline has passed. When the close that the limit started does not end
+     * within {@link #TLS_CLOSE_WAIT_MS} after the step, the failure says so. Another exception fails the test.
      */
     private static String withTimeLimit(long deadline, Class<? extends Exception> failures, AutoCloseable resource,
             TlsStep step) throws Exception {
-        AtomicLong limitReached = new AtomicLong();
+        if (System.nanoTime() - deadline >= 0) {
+            // The steps before it in the case used all its time.
+            return TLS_TIME_LIMIT_ENDED;
+        }
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
             // A close that does not end cannot keep the JVM alive.
             Thread thread = new Thread(task, "tls-test-time-limit");
@@ -2782,7 +2785,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
             return thread;
         });
         ScheduledFuture<?> limit = timer.schedule(() -> {
-            limitReached.set(System.nanoTime());
             resource.close();
             return null;
         }, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
@@ -2802,8 +2804,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
             timer.shutdown();
             closeEnded = timer.awaitTermination(TLS_CLOSE_WAIT_MS, TimeUnit.MILLISECONDS);
         }
-        // Another error that came before the limit keeps its own text.
-        boolean limitFirst = limitReached.get() != 0 && limitReached.get() - ended <= 0;
+        // The time decides. The limit closes the resource at the deadline, so an error before it keeps its own text.
+        boolean limitFirst = ended - deadline >= 0;
         String result = limitFirst ? TLS_TIME_LIMIT_ENDED + (failure != null ? " (" + failure + ")" : "") : failure;
         if (!closeEnded) {
             result = (result != null ? result + "; " : "") + "the close at the time limit of the test did not end"
