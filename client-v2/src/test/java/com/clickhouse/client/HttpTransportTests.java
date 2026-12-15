@@ -2078,9 +2078,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * The hybrid support of this JDK from {@link #HYBRID_KEX_DEFAULT_SINCE}: {@code yes}, or {@code no:<reason>}, for
      * example {@code no:jdk<27}. Fails when the default named groups of the JDK ({@code jdkGroups}, Java 20 and later)
-     * do not match it: no X25519MLKEM768 on a JDK with hybrid support, or a hybrid group on a JDK without it. Before
-     * Java 20 there is no API for the default named groups, so only the table applies, and the reason ends with
-     * {@code ,unchecked}.
+     * do not match it: no X25519MLKEM768 on a JDK with hybrid support, or a hybrid group on a JDK without it. Also
+     * fails when they do not contain X25519, an empty list too. Before Java 20 there is no API for the default named
+     * groups, so only the table applies, and the reason ends with {@code ,unchecked}.
      */
     private static String hybridKexSupport(String[] jdkGroups) {
         int[] version = javaVersion();
@@ -2093,6 +2093,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 fail("No default named groups on JDK " + System.getProperty("java.version"));
             }
             return expected ? "yes" : "no:" + reason + ",unchecked";
+        }
+        // An empty list, or one without the classical fallback, would let a JDK without hybrid support pass unchecked.
+        if (!containsGroup(jdkGroups, CLASSICAL_KEX_GROUP)) {
+            fail("The default named groups of JDK " + System.getProperty("java.version") + " do not contain "
+                    + CLASSICAL_KEX_GROUP + " (" + jdkGroups.length + " groups)");
         }
         String hybrid = hybridGroup(jdkGroups);
         if (expected && !containsGroup(jdkGroups, HYBRID_KEX_GROUP) || !expected && hybrid != null) {

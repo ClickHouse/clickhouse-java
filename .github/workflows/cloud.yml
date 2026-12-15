@@ -132,8 +132,9 @@ jobs:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
           JDK27_HOME: ${{ steps.jdk27.outputs.path }}
         # Each case logs one PQ-TLS line for its one TLS connection. The step fails unless each case logged exactly one
-        # line, with TLS 1.3, and the hybrid-only case with X25519MLKEM768: a test that skipped, that ran again after a
-        # failed attempt, or that a change renamed out of the filter (Maven then runs no test and passes) fails it.
+        # line, with TLS 1.3, and the hybrid-only case with X25519MLKEM768, and the log has no other PQ-TLS record: a
+        # test that skipped, that ran again after a failed attempt, or that a change renamed out of the filter (Maven
+        # then runs no test and passes) fails it, and so does a record in another form.
         run: |
           set -o pipefail
           "$JDK27_HOME/bin/java" -version
@@ -143,20 +144,28 @@ jobs:
             -Djvm="$JDK27_HOME/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify 2>&1 | tee "$log"
           ok=1
-          for case in options url unpooled user-context hybrid-only; do
+          cases="options url unpooled user-context hybrid-only"
+          for case in $cases; do
             group='[^ ]+'
             want='TLS 1.3'
             if [ "$case" = "hybrid-only" ]; then
               group='X25519MLKEM768'
               want='TLS 1.3 and X25519MLKEM768'
             fi
-            lines=$(grep -Ec "PQ-TLS protocol=https .*case=$case( |$)" "$log" || true)
-            good=$(grep -Ec "PQ-TLS protocol=https tls=TLSv1\.3 group=$group .*case=$case( |$)" "$log" || true)
+            lines=$(grep -Eac "PQ-TLS protocol=https .*case=$case( |$)" "$log" || true)
+            good=$(grep -Eac "PQ-TLS protocol=https tls=TLSv1\.3 group=$group .*case=$case( |$)" "$log" || true)
             if [ "$lines" != "1" ] || [ "$good" != "1" ]; then
               echo "::error::TLS handshake case $case on JDK 27: $lines PQ-TLS lines, $good with $want, expected exactly 1"
               ok=0
             fi
           done
+          # Every record, also one in another form or a second one on the same line.
+          records=$( (grep -ao 'PQ-TLS protocol=' "$log" || true) | wc -l | tr -d ' ')
+          expected=$(echo $cases | wc -w)
+          if [ "$records" != "$expected" ]; then
+            echo "::error::The TLS handshake tests logged $records PQ-TLS records on JDK 27, expected $expected"
+            ok=0
+          fi
           [ "$ok" = "1" ]
       - name: Publish test report
         if: ${{ !cancelled() }}
