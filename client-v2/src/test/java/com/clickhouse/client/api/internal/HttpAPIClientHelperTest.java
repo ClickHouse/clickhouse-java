@@ -84,8 +84,11 @@ import java.math.BigInteger;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -112,6 +115,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -407,17 +411,25 @@ public class HttpAPIClientHelperTest {
 
     @DataProvider(name = "testTlsHandshakeWithLocalServerProvider")
     public static Object[][] testTlsHandshakeWithLocalServerProvider() throws Exception {
-        // {the only TLS version of the server, its only named group or null for its defaults, connection pool,
-        // a JVM option of a new JVM for the case or null}
+        // {the only TLS version of the server, its only named group or null for its defaults, an EC certificate of the
+        // server besides its RSA certificate, connection pool, null for this JVM or a JVM option or CLIENT_FIRST for a
+        // new JVM, the JVM option disables the TLS version of the server}
         List<Object[]> cases = new ArrayList<>();
-        for (String group : LocalTlsServer.startSettings().get("named groups").split(",")) {
-            cases.add(new Object[]{"TLSv1.3", group, true, null});
-            cases.add(new Object[]{"TLSv1.3", group, false, null});
+        List<String> groups = Arrays.asList(LocalTlsServer.jdkNamedGroups());
+        String laterGroup = groups.contains("secp384r1") ? "secp384r1" : groups.get(groups.size() - 1);
+        for (String group : groups) {
+            for (boolean connectionPool : new boolean[]{true, false}) {
+                cases.add(new Object[]{"TLSv1.3", group, false, connectionPool, null, false});
+            }
         }
         for (boolean connectionPool : new boolean[]{true, false}) {
-            cases.add(new Object[]{"TLSv1.2", null, connectionPool, null});
-            cases.add(new Object[]{"TLSv1.2", null, connectionPool, "-Djdk.tls.client.protocols=TLSv1.3"});
-            cases.add(new Object[]{"TLSv1.3", null, connectionPool, "-Djdk.tls.client.protocols=TLSv1.2"});
+            cases.add(new Object[]{"TLSv1.2", null, true, connectionPool, null, false});
+            cases.add(new Object[]{"TLSv1.2", null, false, connectionPool, null, false});
+            cases.add(new Object[]{"TLSv1.2", null, true, connectionPool, "-Djdk.tls.client.protocols=TLSv1.3", true});
+            cases.add(new Object[]{"TLSv1.3", null, true, connectionPool, "-Djdk.tls.client.protocols=TLSv1.2", true});
+            cases.add(new Object[]{"TLSv1.3", "secp384r1", false, connectionPool,
+                    "-Djdk.tls.namedGroups=x25519,secp384r1", false});
+            cases.add(new Object[]{"TLSv1.3", laterGroup, false, connectionPool, LocalTlsServer.CLIENT_FIRST, false});
         }
         return cases.toArray(new Object[0][]);
     }
@@ -428,17 +440,24 @@ public class HttpAPIClientHelperTest {
      * group, in one case for each group that a socket of the JDK offers by default. A group after the key shares of
      * the client needs a HelloRetryRequest. The client has the default TLS settings and its default retries, trusts
      * the test CA through {@link Client.Builder#setRootCertificate(String)}, and runs with and without a connection
-     * pool. A case with a JVM option runs in a new JVM that does not enable the TLS version of the server: there the
-     * client must fail the handshake and send no query. Before the client and after its query, the TLS settings of the
-     * JVM must be the ones that the JVM had at its start.
+     * pool. A socket of the JDK gives the expected result of each case. A case with a JVM option runs in a new JVM.
+     * When the option does not enable the TLS version of the server, the client must fail the handshake and send no
+     * query, and then complete it with a server of the other TLS version. In the {@link LocalTlsServer#CLIENT_FIRST}
+     * case, the client makes the first SSL context of a new JVM. Before the client and after its query, the TLS
+     * settings of the JVM must be the ones that the JVM had at its start.
      */
     @Test(dataProvider = "testTlsHandshakeWithLocalServerProvider")
-    public void testTlsHandshakeWithLocalServer(String protocol, String group, boolean connectionPool,
-                                                String jvmOption) throws Exception {
-        if (jvmOption == null) {
-            LocalTlsServer.checkClient(protocol, group, connectionPool, false, LocalTlsServer.startSettings());
+    public void testTlsHandshakeWithLocalServer(String protocol, String group, boolean ecCertificate,
+                                                boolean connectionPool, String newJvm, boolean jdkMustFail)
+            throws Exception {
+        Map<String, String> startSettings = LocalTlsServer.startSettings();
+        if (newJvm == null) {
+            LocalTlsServer.checkClient(protocol, group, ecCertificate, connectionPool, false, startSettings);
+        } else if (LocalTlsServer.CLIENT_FIRST.equals(newJvm)) {
+            LocalTlsServer.checkClientFirst(group, connectionPool, startSettings);
         } else {
-            LocalTlsServer.runInNewJvm(jvmOption, protocol, String.valueOf(group), String.valueOf(connectionPool));
+            LocalTlsServer.runInNewJvm(newJvm, "case", protocol, String.valueOf(group), String.valueOf(ecCertificate),
+                    String.valueOf(connectionPool), String.valueOf(jdkMustFail));
         }
     }
 
@@ -1399,9 +1418,12 @@ public class HttpAPIClientHelperTest {
      * A local HTTPS server for {@link #testTlsHandshakeWithLocalServer} that accepts only one TLS version and, when a
      * group is given, only that named group (through algorithm constraints). It counts the connections when it reads
      * their first bytes, keeps the body of each request, and answers each request with {@code 1}. Its certificates
-     * for localhost come from a test CA that is made once: RSA, and also EC on a server without a group limit.
+     * for localhost come from a test CA that is made once: RSA, and also EC when asked.
      */
     static final class LocalTlsServer implements AutoCloseable {
+        /** The mode of {@link #main} in which the client makes the first SSL context of the JVM. */
+        static final String CLIENT_FIRST = "client-first";
+
         /** The default named groups of JDK 11 to 19. */
         private static final String[] JDK11_NAMED_GROUPS = {"x25519", "secp256r1", "secp384r1", "secp521r1", "x448",
                 "ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192"};
@@ -1410,25 +1432,41 @@ public class HttpAPIClientHelperTest {
         private static final String[] JVM_TLS_SECURITY_PROPERTIES = {"jdk.tls.disabledAlgorithms",
                 "jdk.disabled.namedCurves", "jdk.tls.legacyAlgorithms", "jdk.certpath.disabledAlgorithms"};
 
-        /** System properties that change the TLS handshakes of the whole JVM. */
+        /** System properties that change the TLS handshakes of the whole JVM. Passwords are left out. */
         private static final String[] JVM_TLS_SYSTEM_PROPERTIES = {"jdk.tls.namedGroups", "jdk.tls.client.protocols",
                 "https.protocols", "https.cipherSuites", "jdk.tls.client.cipherSuites",
-                "jdk.tls.client.SignatureSchemes"};
+                "jdk.tls.client.SignatureSchemes", "jdk.tls.server.cipherSuites", "jdk.tls.server.SignatureSchemes",
+                "javax.net.ssl.trustStore", "javax.net.ssl.trustStoreType", "javax.net.ssl.trustStoreProvider",
+                "javax.net.ssl.keyStore", "javax.net.ssl.keyStoreType", "javax.net.ssl.keyStoreProvider"};
 
-        private static Map<String, String> startSettings;
+        /** Options of this JVM that a new JVM does not get: agents, a JMX port, a flight recording file. */
+        private static final String[] OPTIONS_NOT_FOR_NEW_JVM = {"-javaagent", "-agentlib", "-agentpath", "-Xrunjdwp",
+                "-Dcom.sun.management.jmxremote", "-XX:StartFlightRecording"};
 
+        /** JVM settings that limit the cipher suites or the signature schemes of TLS. */
+        private static final String[] JVM_TLS_ALGORITHM_PROPERTIES = {"jdk.tls.client.cipherSuites",
+                "jdk.tls.server.cipherSuites", "https.cipherSuites", "jdk.tls.client.SignatureSchemes",
+                "jdk.tls.server.SignatureSchemes"};
+
+        private static Map<String, String> jvmStartSettings;
+        private static KeyPair rsaKeyPair;
+        private static KeyPair ecKeyPair;
+        private static Certificate[] rsaCertificates;
+        private static Certificate[] ecCertificates;
+        private static X509Certificate caCertificate;
+        private static String caPem;
         private static SSLContext rsaServerContext;
         private static SSLContext rsaAndEcServerContext;
         private static SSLContext clientContext;
-        private static String caPem;
 
         final AtomicInteger connections = new AtomicInteger();
         final List<String> requests = new CopyOnWriteArrayList<>();
         private final HttpsServer server;
 
-        LocalTlsServer(String protocol, String group, boolean ecCertificate) throws Exception {
+        /** A server on {@code port} of 127.0.0.1, or on a free port when it is 0. */
+        LocalTlsServer(String protocol, String group, boolean ecCertificate, int port) throws Exception {
             AlgorithmConstraints onlyGroup = group == null ? null : onlyGroup(group);
-            server = HttpsServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+            server = HttpsServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
             server.setHttpsConfigurator(new HttpsConfigurator(serverContext(ecCertificate)) {
                 @Override
                 public void configure(HttpsParameters params) {
@@ -1469,21 +1507,30 @@ public class HttpAPIClientHelperTest {
         }
 
         /**
-         * In a new JVM: {@code settings <file>} writes {@link #jvmTlsSettings()} to the file. Else runs one case of
-         * {@link #testTlsHandshakeWithLocalServer} whose sockets must fail the handshake: protocol, group, connection
-         * pool. The settings that the case compares with are read first, before any client code runs in the JVM.
+         * In a new JVM: {@code settings <file>} writes {@link #jvmTlsSettings()} to the file.
+         * {@code case <protocol> <group> <EC certificate> <connection pool> <JDK must fail>} runs one case of
+         * {@link #testTlsHandshakeWithLocalServer}, compared with the settings that it reads first. When the JDK must
+         * fail, it also runs the case with a server of the other TLS version.
+         * {@code client-first <settings file> <group> <connection pool> <JDK completes>} runs
+         * {@link #clientFirst}.
          */
         public static void main(String[] args) {
             try {
                 if ("settings".equals(args[0])) {
-                    Properties settings = new Properties();
-                    settings.putAll(jvmTlsSettings());
-                    try (OutputStream out = Files.newOutputStream(Paths.get(args[1]))) {
-                        settings.store(out, null);
+                    writeSettings(jvmTlsSettings(), Paths.get(args[1]));
+                } else if ("case".equals(args[0])) {
+                    Map<String, String> startSettings = jvmTlsSettings();
+                    boolean connectionPool = Boolean.parseBoolean(args[4]);
+                    boolean jdkMustFail = Boolean.parseBoolean(args[5]);
+                    checkClient(args[1], "null".equals(args[2]) ? null : args[2], Boolean.parseBoolean(args[3]),
+                            connectionPool, jdkMustFail, startSettings);
+                    if (jdkMustFail) {
+                        checkClient("TLSv1.2".equals(args[1]) ? "TLSv1.3" : "TLSv1.2", null, true, connectionPool,
+                                false, startSettings);
                     }
                 } else {
-                    checkClient(args[0], "null".equals(args[1]) ? null : args[1], Boolean.parseBoolean(args[2]), true,
-                            jvmTlsSettings());
+                    clientFirst(readSettings(Paths.get(args[1])), args[2], Boolean.parseBoolean(args[3]),
+                            Boolean.parseBoolean(args[4]));
                 }
             } catch (Throwable t) {
                 t.printStackTrace();
@@ -1496,32 +1543,110 @@ public class HttpAPIClientHelperTest {
          * One case of {@link #testTlsHandshakeWithLocalServer} in this JVM. {@code startSettings}: the
          * {@link #jvmTlsSettings()} of this JVM at its start.
          */
-        static void checkClient(String protocol, String group, boolean connectionPool, boolean jdkMustFail,
-                                Map<String, String> startSettings) throws Exception {
-            String server = "a server with only " + protocol + (group == null ? "" : " and " + group)
-                    + (connectionPool ? "" : ", no connection pool");
-            List<String> changed = changedSettings(startSettings);
-            if (!changed.isEmpty()) {
-                throw new AssertionError("The TLS settings " + changed + " of this JVM changed after its start, before"
-                        + " the client for " + server);
+        static void checkClient(String protocol, String group, boolean ecCertificate, boolean connectionPool,
+                                boolean jdkMustFail, Map<String, String> startSettings) throws Exception {
+            String server = describe(protocol, group, ecCertificate, connectionPool);
+            checkSettingsAtStart(startSettings, server);
+            SSLContext defaultContext = SSLContext.getDefault();
+            boolean jdkCompletes = jdkCompletes(protocol, group, ecCertificate, jdkMustFail, server);
+            String answer = null;
+            Exception failure = null;
+            LocalTlsServer localServer = new LocalTlsServer(protocol, group, ecCertificate, 0);
+            // An IP address when the handshake must fail: after a failed handshake, the client tries the next address
+            // of a host name (localhost can have two).
+            try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1",
+                    localServer.server.getAddress().getPort(), connectionPool)) {
+                answer = query(client);
+            } catch (Exception e) {
+                failure = e;
+            } finally {
+                localServer.close();
             }
+            checkResult(localServer, jdkCompletes, answer, failure, startSettings, defaultContext, server);
+        }
+
+        /**
+         * The {@link #CLIENT_FIRST} case: in a new JVM, a client is made before any other SSL context of the JVM, and
+         * then sends its query to a server with only TLS 1.3 and {@code group}. A socket of the JDK in this JVM gives
+         * the expected result.
+         */
+        static void checkClientFirst(String group, boolean connectionPool, Map<String, String> startSettings)
+                throws Exception {
+            String server = describe("TLSv1.3", group, false, connectionPool);
+            checkSettingsAtStart(startSettings, server);
+            boolean jdkCompletes = jdkCompletes("TLSv1.3", group, false, false, server);
+            Path file = Files.createTempFile("local-tls-settings-", ".properties");
+            try {
+                writeSettings(startSettings, file);
+                runInNewJvm(null, CLIENT_FIRST, file.toString(), group, String.valueOf(connectionPool),
+                        String.valueOf(jdkCompletes));
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        }
+
+        /** The part of {@link #checkClientFirst} in the new JVM. */
+        private static void clientFirst(Map<String, String> startSettings, String group, boolean connectionPool,
+                                        boolean jdkCompletes) throws Exception {
+            String server = describe("TLSv1.3", group, false, connectionPool) + ", the client first";
+            int port;
+            try (ServerSocket socket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+                port = socket.getLocalPort();
+            }
+            String answer = null;
+            Exception failure = null;
+            LocalTlsServer localServer = null;
+            try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1", port, connectionPool)) {
+                localServer = new LocalTlsServer("TLSv1.3", group, false, port);
+                answer = query(client);
+            } catch (Exception e) {
+                failure = e;
+            } finally {
+                if (localServer != null) {
+                    localServer.close();
+                }
+            }
+            if (localServer == null) {
+                throw new AssertionError("The client or the server could not be made (" + server + ")", failure);
+            }
+            checkResult(localServer, jdkCompletes, answer, failure, startSettings, null, server);
+        }
+
+        private static String describe(String protocol, String group, boolean ecCertificate, boolean connectionPool) {
+            return "a server with only " + protocol + (group == null ? "" : " and " + group)
+                    + (ecCertificate ? ", RSA and EC certificates" : ", an RSA certificate")
+                    + (connectionPool ? "" : ", no connection pool");
+        }
+
+        /**
+         * Whether the client must complete the handshake with the server of the case: whether a socket of the JDK
+         * completes it. Fails when the controls show that the test server, not a JVM setting, causes the result.
+         */
+        private static boolean jdkCompletes(String protocol, String group, boolean ecCertificate, boolean jdkMustFail,
+                                            String server) throws Exception {
             boolean jdkOffers;
             try (SSLSocket jdk = jdkSocket()) {
                 jdkOffers = Arrays.asList(jdk.getEnabledProtocols()).contains(protocol)
+                        && hasCipherSuiteFor(protocol, jdk.getEnabledCipherSuites())
                         && (group == null || containsIgnoreCase(jdkNamedGroups(), group));
             }
-            boolean ecCertificate = group == null;
             SSLException reference = jdkHandshake(protocol, group, ecCertificate, null);
             if (reference != null && jdkOffers) {
-                // A JVM setting can disable a group that the JDK offers (jdk.tls.disabledAlgorithms, a DH key size).
-                // Then a socket of the JDK that offers only that group also fails without a group limit of the
-                // server, and the client must fail too.
-                SSLException withoutLimit = jdkHandshake(protocol, null, ecCertificate, null);
-                if (withoutLimit != null) {
+                // A JVM setting can disable a group that the JDK offers (jdk.tls.disabledAlgorithms, a DH key size),
+                // or the RSA certificate (cipher suites, signature schemes). Then the client must fail too.
+                SSLException unlimited = jdkHandshake(protocol, null, true, null);
+                if (unlimited != null) {
                     throw new AssertionError("A socket of the JDK did not complete the handshake with the test server"
-                            + " without a group limit (" + server + ")", withoutLimit);
+                            + " with RSA and EC certificates and no group limit (" + server + ")", unlimited);
                 }
-                if (group == null || jdkHandshake(protocol, null, ecCertificate, onlyGroup(group)) == null) {
+                SSLException withoutLimit = ecCertificate ? null : jdkHandshake(protocol, null, false, null);
+                if (withoutLimit != null && !tlsAlgorithmsLimited()) {
+                    throw new AssertionError("A socket of the JDK did not complete the handshake with the test server"
+                            + " with an RSA certificate and no group limit, and no JVM setting limits the cipher"
+                            + " suites or signature schemes (" + server + ")", withoutLimit);
+                }
+                if (withoutLimit == null && (group == null
+                        || jdkHandshake(protocol, null, ecCertificate, onlyGroup(group)) == null)) {
                     throw new AssertionError("The test server rejects " + (group == null ? protocol : group) + " ("
                             + server + ")", reference);
                 }
@@ -1537,42 +1662,45 @@ public class HttpAPIClientHelperTest {
                 throw new AssertionError("A socket of the JDK without " + group + " completed the handshake with "
                         + server);
             }
+            return jdkCompletes;
+        }
 
-            String answer = null;
-            Exception failure = null;
-            LocalTlsServer localServer = new LocalTlsServer(protocol, group, ecCertificate);
-            // An IP address when the handshake must fail: after a failed handshake, the client tries the next address
-            // of a host name (localhost can have two).
-            String host = jdkCompletes ? "localhost" : "127.0.0.1";
-            try (Client client = new Client.Builder()
-                    .addEndpoint("https://" + host + ":" + localServer.server.getAddress().getPort())
+        private static Client newClient(String host, int port, boolean connectionPool) throws Exception {
+            return new Client.Builder()
+                    .addEndpoint("https://" + host + ":" + port)
                     .setUsername("default")
                     .setPassword("")
-                    .setRootCertificate(caPem)
+                    .setRootCertificate(caPem())
                     .enableConnectionPool(connectionPool)
                     .compressClientRequest(false)
                     .compressServerResponse(false)
                     .setConnectTimeout(LOCAL_TLS_TIMEOUT_MS)
                     .setSocketTimeout(LOCAL_TLS_TIMEOUT_MS)
-                    .build()) {
-                // The query of Client.ping().
-                try (QueryResponse response = client.query("SELECT 1",
-                        new QuerySettings().setFormat(ClickHouseFormat.TabSeparated))
-                        .get(LOCAL_TLS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                    ByteArrayOutputStream content = new ByteArrayOutputStream();
-                    byte[] buffer = new byte[128];
-                    int read;
-                    while ((read = response.getInputStream().read(buffer)) != -1) {
-                        content.write(buffer, 0, read);
-                    }
-                    answer = content.toString("UTF-8");
-                } catch (Exception e) {
-                    failure = e;
-                }
-            } finally {
-                localServer.close();
-            }
+                    .build();
+        }
 
+        /** The answer to the query of {@link Client#ping()}. */
+        private static String query(Client client) throws Exception {
+            try (QueryResponse response = client.query("SELECT 1",
+                    new QuerySettings().setFormat(ClickHouseFormat.TabSeparated))
+                    .get(LOCAL_TLS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                ByteArrayOutputStream content = new ByteArrayOutputStream();
+                byte[] buffer = new byte[128];
+                int read;
+                while ((read = response.getInputStream().read(buffer)) != -1) {
+                    content.write(buffer, 0, read);
+                }
+                return content.toString("UTF-8");
+            }
+        }
+
+        /**
+         * Fails when the query to {@code localServer} did not give the expected result, with one TLS connection, or
+         * when the TLS settings of the JVM (and the default SSL context, when it is not {@code null}) changed.
+         */
+        private static void checkResult(LocalTlsServer localServer, boolean jdkCompletes, String answer,
+                                        Exception failure, Map<String, String> startSettings,
+                                        SSLContext defaultContext, String server) throws Exception {
             boolean handshakeFailure = false;
             boolean certificateFailure = false;
             for (Throwable t = failure; t != null; t = t.getCause()) {
@@ -1581,7 +1709,10 @@ public class HttpAPIClientHelperTest {
             }
             int connections = localServer.connections.get();
             List<String> requests = localServer.requests;
-            changed = changedSettings(startSettings);
+            List<String> changed = changedSettings(startSettings);
+            if (defaultContext != null && SSLContext.getDefault() != defaultContext) {
+                changed.add("default SSL context");
+            }
             String problem = null;
             if (!changed.isEmpty()) {
                 problem = "the TLS settings " + changed + " of the JVM changed";
@@ -1604,119 +1735,13 @@ public class HttpAPIClientHelperTest {
         }
 
         /**
-         * The TLS settings of this JVM that the client must not change: {@link #JVM_TLS_SECURITY_PROPERTIES},
-         * {@link #JVM_TLS_SYSTEM_PROPERTIES}, the security providers up to the one of TLS contexts, and the protocols,
-         * cipher suites and named groups that {@link #jdkSocket()} offers.
-         */
-        static Map<String, String> jvmTlsSettings() throws Exception {
-            Map<String, String> settings = new TreeMap<>();
-            for (String name : JVM_TLS_SECURITY_PROPERTIES) {
-                settings.put("security property " + name, String.valueOf(Security.getProperty(name)));
-            }
-            for (String name : JVM_TLS_SYSTEM_PROPERTIES) {
-                settings.put("system property " + name, String.valueOf(System.getProperty(name)));
-            }
-            String tlsProvider = SSLContext.getInstance("TLS").getProvider().getName();
-            StringBuilder providers = new StringBuilder();
-            for (Provider provider : Security.getProviders()) {
-                providers.append(provider.getName()).append(' ');
-                if (provider.getName().equals(tlsProvider)) {
-                    break;
-                }
-            }
-            settings.put("security providers", providers.toString().trim());
-            try (SSLSocket socket = jdkSocket()) {
-                settings.put("protocols", String.join(",", socket.getEnabledProtocols()));
-                settings.put("cipher suites", String.join(",", socket.getEnabledCipherSuites()));
-            }
-            settings.put("named groups", String.join(",", jdkNamedGroups()));
-            return settings;
-        }
-
-        /**
-         * The {@link #jvmTlsSettings()} that this JVM had at its start, before any client code ran: those of a new JVM
-         * with the options of this JVM. Surefire sets a {@code -D} option of Maven after the JVM starts, so a TLS
-         * setting for this test goes into {@code argLine}.
-         */
-        static synchronized Map<String, String> startSettings() throws Exception {
-            if (startSettings == null) {
-                Path file = Files.createTempFile("local-tls-settings-", ".properties");
-                try {
-                    runInNewJvm(null, "settings", file.toString());
-                    Properties settings = new Properties();
-                    try (InputStream in = Files.newInputStream(file)) {
-                        settings.load(in);
-                    }
-                    Map<String, String> values = new TreeMap<>();
-                    for (String name : settings.stringPropertyNames()) {
-                        values.put(name, settings.getProperty(name));
-                    }
-                    startSettings = values;
-                } finally {
-                    Files.deleteIfExists(file);
-                }
-            }
-            return startSettings;
-        }
-
-        /** The names of the {@link #jvmTlsSettings()} that differ from {@code startSettings}. */
-        private static List<String> changedSettings(Map<String, String> startSettings) throws Exception {
-            List<String> changed = new ArrayList<>();
-            for (Map.Entry<String, String> setting : jvmTlsSettings().entrySet()) {
-                if (!setting.getValue().equals(startSettings.get(setting.getKey()))) {
-                    changed.add(setting.getKey());
-                }
-            }
-            return changed;
-        }
-
-        /**
-         * Runs {@link #main} with {@code args} in a new JVM with the options of this JVM and {@code jvmOption} (when it
-         * is not {@code null}), and fails with the output of the JVM when it does not exit with 0.
-         */
-        static void runInNewJvm(String jvmOption, String... args) throws Exception {
-            List<String> command = new ArrayList<>();
-            command.add(System.getProperty("java.home") + File.separator + "bin" + File.separator + "java");
-            for (String option : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
-                // Agents (coverage, a debugger) change no TLS setting, and a second debugger cannot use the same port.
-                if (!option.startsWith("-javaagent") && !option.startsWith("-agentlib")
-                        && !option.startsWith("-agentpath") && !option.startsWith("-Xrunjdwp")) {
-                    command.add(option);
-                }
-            }
-            if (jvmOption != null) {
-                command.add(jvmOption);
-            }
-            command.addAll(Arrays.asList("-cp", System.getProperty("java.class.path"), LocalTlsServer.class.getName()));
-            command.addAll(Arrays.asList(args));
-            Path output = Files.createTempFile("local-tls-", ".log");
-            try {
-                Process process = new ProcessBuilder(command)
-                        .redirectErrorStream(true)
-                        .redirectOutput(output.toFile())
-                        .start();
-                boolean exited = process.waitFor(60, TimeUnit.SECONDS);
-                if (!exited) {
-                    process.destroyForcibly().waitFor();
-                }
-                if (!exited || process.exitValue() != 0) {
-                    Assert.fail("A new JVM" + (jvmOption == null ? "" : " with " + jvmOption) + " failed"
-                            + (exited ? "" : " (timeout)") + ":\n"
-                            + new String(Files.readAllBytes(output), StandardCharsets.UTF_8));
-                }
-            } finally {
-                Files.deleteIfExists(output);
-            }
-        }
-
-        /**
          * A TLS handshake of a socket of the JDK that trusts the test CA, with {@code constraints} when they are not
          * {@code null}, with a new server of {@code protocol} and {@code group}. Returns {@code null} when the
          * handshake completes, else its exception.
          */
         private static SSLException jdkHandshake(String protocol, String group, boolean ecCertificate,
                                                  AlgorithmConstraints constraints) throws Exception {
-            try (LocalTlsServer reference = new LocalTlsServer(protocol, group, ecCertificate);
+            try (LocalTlsServer reference = new LocalTlsServer(protocol, group, ecCertificate, 0);
                  SSLSocket socket = (SSLSocket) clientContext.getSocketFactory().createSocket()) {
                 socket.connect(reference.server.getAddress(), (int) LOCAL_TLS_TIMEOUT_MS);
                 socket.setSoTimeout((int) LOCAL_TLS_TIMEOUT_MS);
@@ -1758,31 +1783,215 @@ public class HttpAPIClientHelperTest {
             return property.isEmpty() ? JDK11_NAMED_GROUPS.clone() : property.split("\\s*,\\s*");
         }
 
-        private static synchronized SSLContext serverContext(boolean withEc) throws Exception {
-            if (rsaServerContext == null) {
+        /** Whether {@code suites} have a cipher suite of {@code protocol}: TLS 1.3 has its own suites. */
+        private static boolean hasCipherSuiteFor(String protocol, String[] suites) {
+            for (String suite : suites) {
+                boolean tls13 = suite.startsWith("TLS_AES_") || suite.startsWith("TLS_CHACHA20_");
+                if (!suite.endsWith("_SCSV") && tls13 == "TLSv1.3".equals(protocol)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Whether a JVM setting limits the cipher suites or the signature schemes of TLS. */
+        private static boolean tlsAlgorithmsLimited() {
+            for (String name : JVM_TLS_ALGORITHM_PROPERTIES) {
+                if (System.getProperty(name) != null) {
+                    return true;
+                }
+            }
+            String disabled = String.valueOf(Security.getProperty("jdk.tls.disabledAlgorithms"))
+                    .toLowerCase(Locale.ROOT);
+            return disabled.contains("rsa_pss") || disabled.contains("rsassa-pss") || disabled.contains("rsa keysize");
+        }
+
+        /**
+         * The TLS settings of this JVM that the client must not change: {@link #JVM_TLS_SECURITY_PROPERTIES},
+         * {@link #JVM_TLS_SYSTEM_PROPERTIES}, the security providers, and the protocols, cipher suites and named groups
+         * that {@link #jdkSocket()} offers.
+         */
+        static Map<String, String> jvmTlsSettings() throws Exception {
+            Map<String, String> settings = new TreeMap<>();
+            for (String name : JVM_TLS_SECURITY_PROPERTIES) {
+                settings.put("security property " + name, String.valueOf(Security.getProperty(name)));
+            }
+            for (String name : JVM_TLS_SYSTEM_PROPERTIES) {
+                settings.put("system property " + name, String.valueOf(System.getProperty(name)));
+            }
+            StringBuilder providers = new StringBuilder();
+            for (Provider provider : Security.getProviders()) {
+                providers.append(provider.getName()).append(' ');
+            }
+            settings.put("security providers", providers.toString());
+            try (SSLSocket socket = jdkSocket()) {
+                settings.put("protocols", String.join(",", socket.getEnabledProtocols()));
+                settings.put("cipher suites", String.join(",", socket.getEnabledCipherSuites()));
+            }
+            settings.put("named groups", String.join(",", jdkNamedGroups()));
+            return settings;
+        }
+
+        /**
+         * The {@link #jvmTlsSettings()} that this JVM had at its start, before any client code ran: those of a new JVM
+         * with the options of this JVM.
+         */
+        static synchronized Map<String, String> startSettings() throws Exception {
+            if (jvmStartSettings == null) {
+                Path file = Files.createTempFile("local-tls-settings-", ".properties");
+                try {
+                    runInNewJvm(null, "settings", file.toString());
+                    jvmStartSettings = readSettings(file);
+                } finally {
+                    Files.deleteIfExists(file);
+                }
+            }
+            return jvmStartSettings;
+        }
+
+        private static void checkSettingsAtStart(Map<String, String> startSettings, String server) throws Exception {
+            List<String> changed = changedSettings(startSettings);
+            if (!changed.isEmpty()) {
+                throw new AssertionError("The TLS settings " + changed + " of this JVM differ from those of a new JVM"
+                        + " with the same JVM options, before the client for " + server + ". Surefire sets a -D"
+                        + " option of Maven after the JVM starts: give JVM settings for this test in argLine.");
+            }
+        }
+
+        /**
+         * The names of the {@link #jvmTlsSettings()} that differ from {@code startSettings}. Security providers that
+         * were added after the providers of the start are allowed.
+         */
+        private static List<String> changedSettings(Map<String, String> startSettings) throws Exception {
+            List<String> changed = new ArrayList<>();
+            for (Map.Entry<String, String> setting : jvmTlsSettings().entrySet()) {
+                String start = startSettings.get(setting.getKey());
+                boolean same = "security providers".equals(setting.getKey()) && start != null
+                        ? setting.getValue().startsWith(start) : setting.getValue().equals(start);
+                if (!same) {
+                    changed.add(setting.getKey());
+                }
+            }
+            return changed;
+        }
+
+        private static void writeSettings(Map<String, String> settings, Path file) throws IOException {
+            Properties properties = new Properties();
+            properties.putAll(settings);
+            try (OutputStream out = Files.newOutputStream(file)) {
+                properties.store(out, null);
+            }
+        }
+
+        private static Map<String, String> readSettings(Path file) throws IOException {
+            Properties properties = new Properties();
+            try (InputStream in = Files.newInputStream(file)) {
+                properties.load(in);
+            }
+            Map<String, String> settings = new TreeMap<>();
+            for (String name : properties.stringPropertyNames()) {
+                settings.put(name, properties.getProperty(name));
+            }
+            return settings;
+        }
+
+        /**
+         * Runs {@link #main} with {@code args} in a new JVM with the options of this JVM (except
+         * {@link #OPTIONS_NOT_FOR_NEW_JVM}) and {@code jvmOption} (when it is not {@code null}), and fails with the
+         * output of the JVM when it does not exit with 0.
+         */
+        static void runInNewJvm(String jvmOption, String... args) throws Exception {
+            List<String> command = new ArrayList<>();
+            command.add(System.getProperty("java.home") + File.separator + "bin" + File.separator + "java");
+            for (String option : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+                boolean keep = true;
+                for (String prefix : OPTIONS_NOT_FOR_NEW_JVM) {
+                    keep &= !option.startsWith(prefix);
+                }
+                if (keep) {
+                    command.add(option);
+                }
+            }
+            if (jvmOption != null) {
+                command.add(jvmOption);
+            }
+            command.addAll(Arrays.asList("-cp", testClassPath(), LocalTlsServer.class.getName()));
+            command.addAll(Arrays.asList(args));
+            Path output = Files.createTempFile("local-tls-", ".log");
+            try {
+                Process process = new ProcessBuilder(command)
+                        .redirectErrorStream(true)
+                        .redirectOutput(output.toFile())
+                        .start();
+                boolean exited = process.waitFor(60, TimeUnit.SECONDS);
+                if (!exited) {
+                    process.destroyForcibly().waitFor();
+                }
+                if (!exited || process.exitValue() != 0) {
+                    Assert.fail("A new JVM" + (jvmOption == null ? "" : " with " + jvmOption) + " failed"
+                            + (exited ? "" : " (timeout)") + ":\n"
+                            + new String(Files.readAllBytes(output), StandardCharsets.UTF_8));
+                }
+            } finally {
+                Files.deleteIfExists(output);
+            }
+        }
+
+        /**
+         * The class path of this class and the client: {@code java.class.path}, or the URLs of the class loader when
+         * {@code java.class.path} does not have this class (Surefire without a fork).
+         */
+        private static String testClassPath() throws Exception {
+            String classPath = System.getProperty("java.class.path");
+            String own = new File(LocalTlsServer.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                    .getPath();
+            ClassLoader loader = LocalTlsServer.class.getClassLoader();
+            if (Arrays.asList(classPath.split(File.pathSeparator)).contains(own)
+                    || !(loader instanceof URLClassLoader)) {
+                return classPath;
+            }
+            List<String> paths = new ArrayList<>();
+            for (URL url : ((URLClassLoader) loader).getURLs()) {
+                paths.add(new File(url.toURI()).getPath());
+            }
+            return String.join(File.pathSeparator, paths);
+        }
+
+        /** The PEM of the test CA. Makes the CA and the certificates for localhost once, with no SSL context. */
+        private static synchronized String caPem() throws Exception {
+            if (caPem == null) {
                 KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
                 rsa.initialize(2048);
                 KeyPair caKeys = rsa.generateKeyPair();
-                X509Certificate ca = certificate("CN=ClickHouse Java Test CA", caKeys.getPublic(), caKeys, true);
-                KeyPair rsaKeys = rsa.generateKeyPair();
+                caCertificate = certificate("CN=ClickHouse Java Test CA", caKeys.getPublic(), caKeys, true);
+                rsaKeyPair = rsa.generateKeyPair();
                 KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
                 ec.initialize(new ECGenParameterSpec("secp256r1"));
-                KeyPair ecKeys = ec.generateKeyPair();
-                Certificate[] rsaChain = {certificate("CN=localhost", rsaKeys.getPublic(), caKeys, false), ca};
-                Certificate[] ecChain = {certificate("CN=localhost", ecKeys.getPublic(), caKeys, false), ca};
-                rsaServerContext = serverContext(rsaKeys, rsaChain, null, null);
-                rsaAndEcServerContext = serverContext(rsaKeys, rsaChain, ecKeys, ecChain);
+                ecKeyPair = ec.generateKeyPair();
+                rsaCertificates = new Certificate[]{certificate("CN=localhost", rsaKeyPair.getPublic(), caKeys, false),
+                        caCertificate};
+                ecCertificates = new Certificate[]{certificate("CN=localhost", ecKeyPair.getPublic(), caKeys, false),
+                        caCertificate};
+                caPem = "-----BEGIN CERTIFICATE-----\n"
+                        + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(caCertificate.getEncoded())
+                        + "\n-----END CERTIFICATE-----\n";
+            }
+            return caPem;
+        }
+
+        private static synchronized SSLContext serverContext(boolean withEc) throws Exception {
+            if (rsaServerContext == null) {
+                caPem();
+                rsaServerContext = serverContext(rsaKeyPair, rsaCertificates, null, null);
+                rsaAndEcServerContext = serverContext(rsaKeyPair, rsaCertificates, ecKeyPair, ecCertificates);
                 KeyStore trustStore = KeyStore.getInstance("PKCS12");
                 trustStore.load(null, null);
-                trustStore.setCertificateEntry("ca", ca);
+                trustStore.setCertificateEntry("ca", caCertificate);
                 TrustManagerFactory trustManagers =
                         TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
                 trustManagers.init(trustStore);
                 clientContext = SSLContext.getInstance("TLS");
                 clientContext.init(null, trustManagers.getTrustManagers(), null);
-                caPem = "-----BEGIN CERTIFICATE-----\n"
-                        + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(ca.getEncoded())
-                        + "\n-----END CERTIFICATE-----\n";
             }
             return withEc ? rsaAndEcServerContext : rsaServerContext;
         }
