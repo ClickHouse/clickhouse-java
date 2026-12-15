@@ -27,7 +27,7 @@ jobs:
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
     # client-v2 runs up to 29 minutes against Cloud, and then the TLS handshake steps up to 14 minutes
-    timeout-minutes: ${{ matrix.project == 'client-v2' && 45 || 30 }}
+    timeout-minutes: ${{ matrix.project == 'client-v2' && 50 || 30 }}
     name: &test-with-cloud-name ${{ matrix.project }} + ClickHouse Cloud
     env:
       TEST_CLICKHOUSE_CONTAINER: none
@@ -108,6 +108,8 @@ jobs:
             --data-binary "SELECT 1"
       - name: Test ${{ matrix.project }}
         id: test
+        # The limit that the job had before client-v2 got the TLS handshake steps below.
+        timeout-minutes: 29
         # TestNG verbosity 5 prints each test as it starts and finishes, and the test output goes to the
         # console instead of target/*-reports, so a slow or hanging run shows where it is.
         run: |
@@ -129,8 +131,8 @@ jobs:
         # Maven and the build keep JDK 21. Only the test JVM is JDK 27 (-Djvm). The report name suffix keeps
         # the reports of the test step above.
         if: ${{ !cancelled() && steps.jdk27.outcome == 'success' }}
-        # A case whose endpoint does not answer fails after the 30-second timeout of the test's client: 9 cases take
-        # about 5 minutes then.
+        # A case whose endpoint does not answer the handshake fails after the 10-second connect timeout of the test's
+        # client for each address of the host: the 10 cases take 5 minutes then, for a host with 3 addresses.
         timeout-minutes: 12
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
@@ -150,7 +152,8 @@ jobs:
             verify 2>&1 | tee "$log"
           ok=1
           per_case=2
-          cases="options url unpooled user-context user-context-hybrid user-context-cipher-suites cipher-suites sni hybrid-only"
+          cases="options url unpooled user-context user-context-hybrid user-context-cipher-suites cipher-suites"
+          cases="$cases unpooled-cipher-suites sni hybrid-only"
           for case in $cases; do
             group='[^ ]+'
             want='TLS 1.3'

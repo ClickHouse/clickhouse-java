@@ -73,6 +73,7 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
@@ -1884,16 +1885,32 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /** Queries, and so TLS connections, of each client of the TLS handshake tests. */
     private static final int TLS_HANDSHAKE_QUERIES = 2;
 
-    /** Connect and socket timeout of the clients of the TLS handshake tests: a stalled handshake fails the test. */
-    private static final long TLS_HANDSHAKE_TIMEOUT_MS = 30_000L;
+    /**
+     * Connect timeout of the clients of the TLS handshake tests: the client applies it to the TCP connection and the
+     * TLS handshake with each address of the host, so a stalled handshake fails the test.
+     */
+    private static final long TLS_CONNECT_TIMEOUT_MS = 10_000L;
+
+    /** Socket timeout of the clients of the TLS handshake tests. */
+    private static final long TLS_SOCKET_TIMEOUT_MS = 30_000L;
 
     /** Security properties that change the TLS handshakes of the whole JVM. The client must not change them. */
     private static final String[] JVM_TLS_SECURITY_PROPERTIES = {"jdk.tls.disabledAlgorithms",
             "jdk.disabled.namedCurves", "jdk.tls.legacyAlgorithms", "jdk.certpath.disabledAlgorithms"};
 
-    /** System properties that change the TLS handshakes of the whole JVM. The client must not change them. */
-    private static final String[] JVM_TLS_SYSTEM_PROPERTIES = {"jdk.tls.namedGroups", "jdk.tls.client.protocols",
-            "https.protocols", "https.cipherSuites", "jdk.tls.client.cipherSuites", "jdk.tls.client.SignatureSchemes"};
+    /**
+     * Prefixes of the system properties that change TLS for the whole JVM, for example {@code jdk.tls.namedGroups},
+     * {@code https.protocols} and {@code javax.net.ssl.trustStore}. The client must not set, change or remove them.
+     */
+    private static final String[] JVM_TLS_SYSTEM_PROPERTY_PREFIXES = {"jdk.tls.", "javax.net.ssl.", "https.",
+            "jsse.", "com.sun.net.ssl."};
+
+    /**
+     * {@link #jvmTlsProperties()} when TestNG loads the test classes, which is before any test and any suite setup
+     * runs, and so before the first client of the JVM. Each TLS handshake test compares the JVM with it before it
+     * starts.
+     */
+    private static final Map<String, Object> JVM_TLS_PROPERTIES_AT_LOAD = jvmTlsProperties();
 
     /** {@code <id>.<region>.<provider>.clickhouse.cloud} */
     private static final Pattern CLOUD_HOST =
@@ -1902,7 +1919,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "tlsEndpointForms")
     public static Object[][] tlsEndpointForms() {
         return new Object[][]{{"options"}, {"url"}, {"unpooled"}, {"user-context"}, {"user-context-hybrid"},
-                {"user-context-cipher-suites"}, {"cipher-suites"}, {"sni"}};
+                {"user-context-cipher-suites"}, {"cipher-suites"}, {"unpooled-cipher-suites"}, {"sni"}};
     }
 
     /**
@@ -1930,7 +1947,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * client its own SSL context ({@code setSSLContext}), whose sockets offer a group list that is not the JDK
      * default: secp384r1, x25519 and secp256r1, or (hybrid) secp256r1, X25519MLKEM768 and x25519. A Cloud endpoint
      * accepts both. The client must use that context, its trust manager and that list (Java 20 and later).
-     * {@code cipher-suites} and {@code user-context-cipher-suites}: the cipher-suite option
+     * {@code cipher-suites}, {@code unpooled-cipher-suites} (with no connection pool) and
+     * {@code user-context-cipher-suites}: the cipher-suite option
      * ({@code setSSLCipherSuites}) with the list that the client enables by default, in the reverse order and without
      * one TLS 1.2 suite and one TLS 1.3 suite (when the list has another one); the client's socket must enable exactly
      * that list. {@code sni}: the server name option ({@code sslSocketSNI}) with the host of the endpoint; the socket
@@ -1997,7 +2015,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         } else {
             builder.addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true);
         }
-        if ("unpooled".equals(endpointForm)) {
+        if (endpointForm.startsWith("unpooled")) {
             builder.enableConnectionPool(false);
         }
         if (endpointForm.endsWith("cipher-suites")) {
@@ -2010,8 +2028,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         // one timeout, not one for each retry.
         return builder.setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setConnectTimeout(TLS_HANDSHAKE_TIMEOUT_MS)
-                .setSocketTimeout(TLS_HANDSHAKE_TIMEOUT_MS)
+                .setConnectTimeout(TLS_CONNECT_TIMEOUT_MS)
+                .setSocketTimeout(TLS_SOCKET_TIMEOUT_MS)
                 .setMaxRetries(0);
     }
 
@@ -2034,18 +2052,33 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
-     * The values of {@link #JVM_TLS_SECURITY_PROPERTIES} and {@link #JVM_TLS_SYSTEM_PROPERTIES}, the order of the
-     * security providers, the default SSL context (compared by identity: SSLContext keeps Object.equals), and its
-     * session cache.
+     * The values of {@link #JVM_TLS_SECURITY_PROPERTIES}, of the system properties with a prefix of
+     * {@link #JVM_TLS_SYSTEM_PROPERTY_PREFIXES}, and the default host name verifier of {@code HttpsURLConnection}
+     * (compared by identity). Reading them starts no TLS code of the JVM.
      */
-    private static Map<String, Object> jvmTlsSettings() throws NoSuchAlgorithmException {
+    private static Map<String, Object> jvmTlsProperties() {
         Map<String, Object> settings = new TreeMap<>();
         for (String name : JVM_TLS_SECURITY_PROPERTIES) {
             settings.put("security property " + name, Security.getProperty(name));
         }
-        for (String name : JVM_TLS_SYSTEM_PROPERTIES) {
-            settings.put("system property " + name, System.getProperty(name));
+        for (String name : System.getProperties().stringPropertyNames()) {
+            for (String prefix : JVM_TLS_SYSTEM_PROPERTY_PREFIXES) {
+                if (name.startsWith(prefix)) {
+                    settings.put("system property " + name, System.getProperty(name));
+                    break;
+                }
+            }
         }
+        settings.put("HttpsURLConnection default host name verifier", HttpsURLConnection.getDefaultHostnameVerifier());
+        return settings;
+    }
+
+    /**
+     * {@link #jvmTlsProperties()}, the order of the security providers, the default SSL context (compared by identity:
+     * SSLContext keeps Object.equals), and its session cache.
+     */
+    private static Map<String, Object> jvmTlsSettings() throws NoSuchAlgorithmException {
+        Map<String, Object> settings = jvmTlsProperties();
         StringBuilder providers = new StringBuilder();
         for (Provider provider : Security.getProviders()) {
             providers.append(provider.getName()).append(' ');
@@ -2069,9 +2102,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * The TLS configuration that the test gives the client: the array of the cipher-suite option, and for the
-     * {@code user-context} cases the number of initializations of the test's SSL context (a second one replaces its
-     * key managers, trust managers and random source) and the session cache of that context. The client must not
-     * change them.
+     * {@code user-context} cases the number of initializations of the test's SSL context (its key managers, trust
+     * managers and random source) and its session cache. The client must not change them.
      */
     private static Map<String, Object> testTlsConfiguration(String[] suitesOption, SSLContext context,
             ObservingContextSpi spi) {
@@ -2084,12 +2116,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
         return configuration;
     }
 
-    /** The names of the settings that differ between {@code before} and {@code after}. */
+    /** The names of the settings that differ between {@code before} and {@code after}, also one in only one of them. */
     private static List<String> changedSettings(Map<String, Object> before, Map<String, Object> after) {
+        Set<String> names = new LinkedHashSet<>(before.keySet());
+        names.addAll(after.keySet());
         List<String> changed = new ArrayList<>();
-        for (Map.Entry<String, Object> setting : before.entrySet()) {
-            if (!Objects.equals(setting.getValue(), after.get(setting.getKey()))) {
-                changed.add(setting.getKey());
+        for (String name : names) {
+            if (before.containsKey(name) != after.containsKey(name)
+                    || !Objects.equals(before.get(name), after.get(name))) {
+                changed.add(name);
             }
         }
         return changed;
@@ -2216,8 +2251,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         if (endpointForm.endsWith("cipher-suites")) {
             // The option gets that list in the reverse order and without one suite of each TLS version (its first
-            // TLS 1.2 suite, else its last suite; its first TLS 1.3 suite when it has another one), so that a client
-            // that ignores the option, adds suites to it or removes suites from it fails.
+            // TLS 1.2 suite, else its last suite, when the list has another one; its first TLS 1.3 suite when it has
+            // another one), so that a client that ignores the option, adds suites to it or removes suites from it
+            // fails. An empty option would mean the default suites.
             List<String> option = new ArrayList<>(Arrays.asList(expectedSuites));
             Collections.reverse(option);
             int left = option.size() - 1;
@@ -2227,7 +2263,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     break;
                 }
             }
-            option.remove(left);
+            if (option.size() > 1) {
+                option.remove(left);
+            }
             List<String> tls13 = new ArrayList<>();
             for (String suite : option) {
                 if (!suite.contains("_WITH_") && !suite.endsWith("_SCSV")) {
@@ -2257,10 +2295,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         ? "the SSL context of the test and the cipher-suite option"
                 : userContext ? "the SSL context of the test"
                 : "cipher-suites".equals(endpointForm) ? "the cipher-suite option"
+                : "unpooled-cipher-suites".equals(endpointForm) ? "the cipher-suite option and no connection pool"
                 : "sni".equals(endpointForm) ? "the server name option" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
         String queryFailure = null;
         List<SSLSocket> sockets = new ArrayList<>();
+        List<String> changedSinceLoad = changedSettings(JVM_TLS_PROPERTIES_AT_LOAD, jvmTlsProperties());
+        Assert.assertTrue(changedSinceLoad.isEmpty(), "JVM-wide TLS settings that changed in this JVM after the test"
+                + " classes were loaded, before the case with " + connection + ": " + changedSinceLoad);
+        // Read outside the observer, which replaces the default SSL context: the first read sets the factory for good.
+        SSLSocketFactory httpsFactory = HttpsURLConnection.getDefaultSSLSocketFactory();
         // The observer stays installed until the client is closed, so that a second SSL context of the client also
         // counts, and the JVM-wide TLS settings are read before the builder is made, after the query, and after close.
         try (TlsObserver observer = new TlsObserver(userContext ? null : expectedGroups)) {
@@ -2274,8 +2318,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 };
                 userTrust = new CountingTrustManager();
                 userSslContext.init(null, new TrustManager[]{userTrust}, null);
+                // Not the defaults of the JDK, so that a client that resets them fails too.
+                userSslContext.getClientSessionContext().setSessionCacheSize(1001);
+                userSslContext.getClientSessionContext().setSessionTimeout(3001);
+                userSslContext.getServerSessionContext().setSessionCacheSize(1002);
+                userSslContext.getServerSessionContext().setSessionTimeout(3002);
             }
-            // The client gets a copy of the expected suites, so that a client that changes the array fails.
+            // A copy: the expected suites stay the test's own.
             String[] suitesOption = expectedSuites.clone();
             Map<String, Object> configurationBefore = testTlsConfiguration(suitesOption, userSslContext, userSpi);
             Client.Builder builder = tlsClientBuilder(endpointForm, suitesOption);
@@ -2292,7 +2341,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         settings.httpHeader(HttpHeaders.CONNECTION, "close");
                     }
                     try {
-                        assertEquals(client.queryAll("SELECT 1", settings).size(), 1);
+                        int rows = client.queryAll("SELECT 1", settings).size();
+                        if (rows != 1) {
+                            queryFailure = rows + " rows in place of 1 (query " + query + " of "
+                                    + TLS_HANDSHAKE_QUERIES + ")";
+                        }
                     } catch (Exception e) {
                         StringBuilder causes = new StringBuilder();
                         for (Throwable t = e; t != null; t = t.getCause()) {
@@ -2373,6 +2426,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
             Assert.assertTrue(changed.isEmpty(), "Parts of the TLS configuration of the test that the client"
                     + " changed after it closed with " + connection + ": " + changed);
         }
+        Assert.assertSame(HttpsURLConnection.getDefaultSSLSocketFactory(), httpsFactory, "The client changed the"
+                + " default SSL socket factory of HttpsURLConnection with " + connection);
         // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
         // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
         String jdkConstraints;
@@ -2705,6 +2760,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
         @Override
         public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
             return context.observe(factory.createSocket(s, host, port, autoClose));
+        }
+
+        @Override
+        public Socket createSocket(Socket s, InputStream consumed, boolean autoClose) throws IOException {
+            return context.observe(factory.createSocket(s, consumed, autoClose));
         }
 
         @Override
