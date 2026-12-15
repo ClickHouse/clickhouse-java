@@ -120,6 +120,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
@@ -1994,10 +1995,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * The values of {@link #JVM_TLS_SECURITY_PROPERTIES} and {@link #JVM_TLS_SYSTEM_PROPERTIES}, the order of the
-     * security providers, and the identity of the default SSL context.
+     * security providers, and the default SSL context (compared by identity: SSLContext keeps Object.equals).
      */
-    private static Map<String, String> jvmTlsSettings() throws NoSuchAlgorithmException {
-        Map<String, String> settings = new TreeMap<>();
+    private static Map<String, Object> jvmTlsSettings() throws NoSuchAlgorithmException {
+        Map<String, Object> settings = new TreeMap<>();
         for (String name : JVM_TLS_SECURITY_PROPERTIES) {
             settings.put("security property " + name, Security.getProperty(name));
         }
@@ -2009,16 +2010,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
             providers.append(provider.getName()).append(' ');
         }
         settings.put("security providers", providers.toString());
-        settings.put("default SSL context", String.valueOf(System.identityHashCode(SSLContext.getDefault())));
+        settings.put("default SSL context", SSLContext.getDefault());
         return settings;
     }
 
     /** The names of the settings that differ between {@code before} and {@code after}. */
-    private static List<String> changedSettings(Map<String, String> before, Map<String, String> after) {
+    private static List<String> changedSettings(Map<String, Object> before, Map<String, Object> after) {
         List<String> changed = new ArrayList<>();
-        for (Map.Entry<String, String> setting : before.entrySet()) {
-            String value = after.get(setting.getKey());
-            if (setting.getValue() == null ? value != null : !setting.getValue().equals(value)) {
+        for (Map.Entry<String, Object> setting : before.entrySet()) {
+            if (!Objects.equals(setting.getValue(), after.get(setting.getKey()))) {
                 changed.add(setting.getKey());
             }
         }
@@ -2152,11 +2152,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
                 : userContext ? "the SSL context of the test" : "the default TLS settings")
                 + " (" + logFields.trim() + ")";
-        Client.Builder builder = tlsClientBuilder(endpointForm);
         String queryFailure = null;
         List<SSLSocket> sockets = new ArrayList<>();
-        // The observer stays installed until the query ends, so that a second SSL context of the client also counts.
+        // The observer stays installed until the client is closed, so that a second SSL context of the client also
+        // counts, and the JVM-wide TLS settings are read before the builder is made, after the query, and after close.
         try (TlsObserver observer = new TlsObserver(userContext ? null : expectedGroups)) {
+            Map<String, Object> settingsBefore = jvmTlsSettings();
+            Client.Builder builder = tlsClientBuilder(endpointForm);
             ObservingContextSpi userSpi = null;
             if (userContext) {
                 userSpi = new ObservingContextSpi(SSLContext.getInstance("TLS", observer.delegate), expectedGroups);
@@ -2165,8 +2167,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 context.init(null, null, null);
                 builder.setSSLContext(context);
             }
-            Map<String, String> settingsBefore = jvmTlsSettings();
-            Map<String, String> settingsAfter;
             try (Client client = builder.build()) {
                 try {
                     assertEquals(client.queryAll("SELECT 1").size(), 1);
@@ -2177,7 +2177,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                     queryFailure = causes.toString();
                 }
-                settingsAfter = jvmTlsSettings();
+                Map<String, Object> settingsAfterQuery = jvmTlsSettings();
                 List<ObservingContextSpi> contexts = new ArrayList<>(observer.contexts);
                 contexts.add(observer.defaultContext);
                 if (userSpi != null) {
@@ -2203,6 +2203,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                     engines += context.engines.get();
                 }
+                List<String> changed = changedSettings(settingsBefore, settingsAfterQuery);
+                Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed while the client ran with "
+                        + connection + ": " + changed);
                 if (queryFailure != null) {
                     fail("Query failed with " + connection + ": " + queryFailure);
                 }
@@ -2215,10 +2218,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 ObservingContextSpi expected = userContext ? userSpi : observer.contexts.get(0);
                 assertEquals(expected.sockets.size(), 1, "TLS connections through the SSL context of the client with "
                         + connection);
-                List<String> changed = changedSettings(settingsBefore, settingsAfter);
-                Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed while the client ran with "
-                        + connection + ": " + changed);
             }
+            List<String> changed = changedSettings(settingsBefore, jvmTlsSettings());
+            Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed after the client closed with "
+                    + connection + ": " + changed);
         }
         SSLSocket socket = sockets.get(0);
         assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
@@ -2234,15 +2237,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         assertEquals(constraintsClass(socket), jdkConstraints,
                 "Algorithm constraints of the client's socket with " + connection);
-        // TLS 1.3 is the negotiated version above. A client that keeps TLS 1.2 enabled but no cipher suite for it
-        // cannot use it either.
-        if (containsProtocol(jdkProtocols, "TLSv1.2") && !jdkTls12Suites.isEmpty()) {
+        // TLS 1.3 is the negotiated version above. TLS 1.2 needs its cipher suites too: a server can accept only some
+        // of them (for example only ECDSA suites).
+        if (containsProtocol(jdkProtocols, "TLSv1.2")) {
             Assert.assertTrue(containsProtocol(socket.getEnabledProtocols(), "TLSv1.2"),
                     "The client's socket does not enable TLSv1.2 with " + connection);
-            Set<String> clientTls12Suites = tls12CipherSuites(socket.getEnabledCipherSuites());
-            clientTls12Suites.retainAll(jdkTls12Suites);
-            Assert.assertFalse(clientTls12Suites.isEmpty(),
-                    "The client's socket enables no TLS 1.2 cipher suite of the JDK with " + connection);
+            Set<String> missingTls12Suites = new LinkedHashSet<>(jdkTls12Suites);
+            missingTls12Suites.removeAll(tls12CipherSuites(socket.getEnabledCipherSuites()));
+            Assert.assertTrue(missingTls12Suites.isEmpty(), "TLS 1.2 cipher suites of the JDK that the client's socket"
+                    + " does not enable with " + connection + ": " + missingTls12Suites);
         }
         String[] offered = namedGroups(socket);
         if (offered == null) {
