@@ -103,6 +103,8 @@ import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Security;
+import java.security.cert.CertPathBuilderException;
+import java.security.cert.CertPathValidatorException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
@@ -442,7 +444,9 @@ public class HttpAPIClientHelperTest {
      * pool. A socket of the JDK gives the expected result of each case. A case with a JVM option runs in a new JVM.
      * When the option does not enable the TLS version of the server, the client must fail the handshake and send no
      * query, and then complete it with a server of the other TLS version. In the {@link LocalTlsServer#CLIENT_FIRST}
-     * case, the client makes the first SSL context of a new JVM. Before the client and after its query, the TLS
+     * case, the client makes the first SSL context of a new JVM. When the handshake completes, a client with no TLS
+     * option, and a client that trusts only another CA with the name of the test CA, must refuse the certificate
+     * after the key exchange: no CA that the client trusts signed it. Before each client and after its query, the TLS
      * settings of the JVM must be the ones that the JVM had at its start.
      */
     @Test(dataProvider = "testTlsHandshakeWithLocalServerProvider")
@@ -1447,6 +1451,9 @@ public class HttpAPIClientHelperTest {
                 "jdk.tls.server.cipherSuites", "https.cipherSuites", "jdk.tls.client.SignatureSchemes",
                 "jdk.tls.server.SignatureSchemes"};
 
+        /** The expected result of the query of a client. */
+        private enum Expect { COMPLETE, TLS_FAILURE, UNTRUSTED }
+
         private static Map<String, String> jvmStartSettings;
         private static KeyPair rsaKeyPair;
         private static KeyPair ecKeyPair;
@@ -1454,6 +1461,7 @@ public class HttpAPIClientHelperTest {
         private static Certificate[] ecCertificates;
         private static X509Certificate caCertificate;
         private static String caPem;
+        private static String otherCaPem;
         private static SSLContext rsaServerContext;
         private static SSLContext rsaAndEcServerContext;
         private static SSLContext clientContext;
@@ -1553,18 +1561,14 @@ public class HttpAPIClientHelperTest {
             checkSettingsAtStart(startSettings, server);
             SSLContext defaultContext = SSLContext.getDefault();
             boolean jdkCompletes = jdkCompletes(protocol, group, ecCertificate, jdkMustFail, server);
-            String answer = null;
-            Exception failure = null;
-            LocalTlsServer localServer = new LocalTlsServer(protocol, group, ecCertificate, null);
-            try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1",
-                    localServer.server.getAddress().getPort(), connectionPool)) {
-                answer = query(client);
-            } catch (Exception e) {
-                failure = e;
-            } finally {
-                localServer.close();
+            checkQuery(protocol, group, ecCertificate, connectionPool, caPem(false), false,
+                    jdkCompletes ? Expect.COMPLETE : Expect.TLS_FAILURE, startSettings, defaultContext, server);
+            if (jdkCompletes) {
+                checkQuery(protocol, group, ecCertificate, connectionPool, null, false, Expect.UNTRUSTED,
+                        startSettings, defaultContext, server + ", a client with no TLS option");
+                checkQuery(protocol, group, ecCertificate, connectionPool, caPem(true), false, Expect.UNTRUSTED,
+                        startSettings, defaultContext, server + ", a client that trusts only another CA");
             }
-            checkResult(localServer, jdkCompletes, answer, failure, startSettings, defaultContext, server);
         }
 
         /**
@@ -1590,28 +1594,38 @@ public class HttpAPIClientHelperTest {
         /** The part of {@link #checkClientFirst} in the new JVM. */
         private static void clientFirst(Map<String, String> startSettings, String group, boolean connectionPool,
                                         boolean jdkCompletes) throws Exception {
-            String server = describe("TLSv1.3", group, false, connectionPool) + ", the client first";
+            checkQuery("TLSv1.3", group, false, connectionPool, caPem(false), true,
+                    jdkCompletes ? Expect.COMPLETE : Expect.TLS_FAILURE, startSettings, null,
+                    describe("TLSv1.3", group, false, connectionPool) + ", the client first");
+        }
+
+        /**
+         * Sends the query of a client that trusts {@code rootCertificate} (no TLS option when {@code null}) to a new
+         * server and checks the result. With {@code clientFirst}, the client comes before the server's SSL context.
+         */
+        private static void checkQuery(String protocol, String group, boolean ecCertificate, boolean connectionPool,
+                                       String rootCertificate, boolean clientFirst, Expect expected,
+                                       Map<String, String> startSettings, SSLContext defaultContext, String server)
+                throws Exception {
             HttpsServer bound = bind();
+            LocalTlsServer localServer = clientFirst ? null : new LocalTlsServer(protocol, group, ecCertificate, bound);
             String answer = null;
             Exception failure = null;
-            LocalTlsServer localServer = null;
-            try (Client client = newClient(jdkCompletes ? "localhost" : "127.0.0.1", bound.getAddress().getPort(),
-                    connectionPool)) {
-                localServer = new LocalTlsServer("TLSv1.3", group, false, bound);
+            try (Client client = newClient(expected == Expect.COMPLETE ? "localhost" : "127.0.0.1",
+                    bound.getAddress().getPort(), connectionPool, rootCertificate)) {
+                if (localServer == null) {
+                    localServer = new LocalTlsServer(protocol, group, ecCertificate, bound);
+                }
                 answer = query(client);
             } catch (Exception e) {
                 failure = e;
             } finally {
-                if (localServer != null) {
-                    localServer.close();
-                } else {
-                    bound.stop(0);
-                }
+                bound.stop(0);
             }
             if (localServer == null) {
                 throw new AssertionError("The client or the server could not be made (" + server + ")", failure);
             }
-            checkResult(localServer, jdkCompletes, answer, failure, startSettings, null, server);
+            checkResult(localServer, expected, answer, failure, startSettings, defaultContext, server);
         }
 
         private static String describe(String protocol, String group, boolean ecCertificate, boolean connectionPool) {
@@ -1633,7 +1647,7 @@ public class HttpAPIClientHelperTest {
             try (SSLSocket jdk = jdkSocket()) {
                 jdkOffers = Arrays.asList(jdk.getEnabledProtocols()).contains(protocol)
                         && hasCipherSuiteFor(protocol, jdk.getEnabledCipherSuites())
-                        && (group == null || containsIgnoreCase(jdkNamedGroups(), group));
+                        && (group == null || Arrays.stream(jdkNamedGroups()).anyMatch(group::equalsIgnoreCase));
             }
             IOException reference = jdkHandshake(protocol, group, ecCertificate, null);
             if (reference != null && jdkOffers) {
@@ -1668,18 +1682,17 @@ public class HttpAPIClientHelperTest {
             return jdkCompletes;
         }
 
-        private static Client newClient(String host, int port, boolean connectionPool) throws Exception {
-            return new Client.Builder()
+        private static Client newClient(String host, int port, boolean connectionPool, String rootCertificate) {
+            Client.Builder builder = new Client.Builder()
                     .addEndpoint("https://" + host + ":" + port)
                     .setUsername("default")
                     .setPassword("")
-                    .setRootCertificate(caPem())
                     .enableConnectionPool(connectionPool)
                     .compressClientRequest(false)
                     .compressServerResponse(false)
                     .setConnectTimeout(LOCAL_TLS_TIMEOUT_MS)
-                    .setSocketTimeout(LOCAL_TLS_TIMEOUT_MS)
-                    .build();
+                    .setSocketTimeout(LOCAL_TLS_TIMEOUT_MS);
+            return (rootCertificate == null ? builder : builder.setRootCertificate(rootCertificate)).build();
         }
 
         /** The answer to {@code SELECT 1}, the query of {@link Client#ping()}. */
@@ -1701,14 +1714,16 @@ public class HttpAPIClientHelperTest {
          * Fails when the query to {@code localServer} did not give the expected result, with one TLS connection, or
          * when the TLS settings of the JVM (and the default SSL context, when it is not {@code null}) changed.
          */
-        private static void checkResult(LocalTlsServer localServer, boolean jdkCompletes, String answer,
+        private static void checkResult(LocalTlsServer localServer, Expect expected, String answer,
                                         Exception failure, Map<String, String> startSettings,
                                         SSLContext defaultContext, String server) throws Exception {
             boolean handshakeFailure = false;
             boolean certificateFailure = false;
+            boolean untrusted = false;
             for (Throwable t = failure; t != null; t = t.getCause()) {
                 handshakeFailure |= t instanceof SSLHandshakeException;
                 certificateFailure |= t instanceof SSLPeerUnverifiedException || t instanceof CertificateException;
+                untrusted |= t instanceof CertPathBuilderException || t instanceof CertPathValidatorException;
             }
             int connections = localServer.connections.get();
             List<String> requests = localServer.requests;
@@ -1721,16 +1736,18 @@ public class HttpAPIClientHelperTest {
                 problem = "the TLS settings " + changed + " of the JVM changed";
             } else if (connections != 1) {
                 problem = connections + " TLS connections, expected 1";
-            } else if (jdkCompletes) {
+            } else if (expected == Expect.COMPLETE) {
                 if (failure != null) {
                     problem = "the query failed";
                 } else if (!"1\n".equals(answer) || !requests.equals(Collections.singletonList("SELECT 1"))) {
                     problem = "the queries " + requests + " and the answer " + answer
                             + ", expected the query SELECT 1 and the answer 1";
                 }
-            } else if (!handshakeFailure || certificateFailure || !requests.isEmpty()) {
-                problem = "a socket of the JDK did not complete the handshake, but the client did not fail it with an"
-                        + " SSLHandshakeException without a certificate error (queries " + requests + ")";
+            } else if (expected == Expect.UNTRUSTED ? !handshakeFailure || !untrusted || !requests.isEmpty()
+                    : !handshakeFailure || certificateFailure || !requests.isEmpty()) {
+                problem = "the client did not fail the handshake with an SSLHandshakeException "
+                        + (expected == Expect.UNTRUSTED ? "for a certificate that no CA that it trusts signed"
+                        : "without a certificate error, as a socket of the JDK did") + " (queries " + requests + ")";
             }
             if (problem != null) {
                 throw new AssertionError(problem + " with " + server, failure);
@@ -1901,9 +1918,7 @@ public class HttpAPIClientHelperTest {
                 properties.load(in);
             }
             Map<String, String> settings = new TreeMap<>();
-            for (String name : properties.stringPropertyNames()) {
-                settings.put(name, properties.getProperty(name));
-            }
+            properties.stringPropertyNames().forEach(name -> settings.put(name, properties.getProperty(name)));
             return settings;
         }
 
@@ -1969,8 +1984,11 @@ public class HttpAPIClientHelperTest {
             return String.join(File.pathSeparator, paths);
         }
 
-        /** The PEM of the test CA. Makes the CA and the certificates for localhost once, with no SSL context. */
-        private static synchronized String caPem() throws Exception {
+        /**
+         * The PEM of the test CA, or with {@code otherCa} of a CA with the name of the test CA and another key, which
+         * signs no certificate. Makes the CAs and the certificates for localhost once, with no SSL context.
+         */
+        private static synchronized String caPem(boolean otherCa) throws Exception {
             if (caPem == null) {
                 KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
                 rsa.initialize(3072);
@@ -1984,16 +2002,21 @@ public class HttpAPIClientHelperTest {
                         caCertificate};
                 ecCertificates = new Certificate[]{certificate("CN=localhost", ecKeyPair.getPublic(), caKeys, false),
                         caCertificate};
-                caPem = "-----BEGIN CERTIFICATE-----\n"
-                        + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(caCertificate.getEncoded())
-                        + "\n-----END CERTIFICATE-----\n";
+                caPem = pem(caCertificate);
+                KeyPair otherKeys = rsa.generateKeyPair();
+                otherCaPem = pem(certificate("CN=ClickHouse Java Test CA", otherKeys.getPublic(), otherKeys, true));
             }
-            return caPem;
+            return otherCa ? otherCaPem : caPem;
+        }
+
+        private static String pem(X509Certificate certificate) throws Exception {
+            return "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder(64, new byte[]{'\n'})
+                    .encodeToString(certificate.getEncoded()) + "\n-----END CERTIFICATE-----\n";
         }
 
         private static synchronized SSLContext serverContext(boolean withEc) throws Exception {
             if (rsaServerContext == null) {
-                caPem();
+                caPem(false);
                 rsaServerContext = serverContext(rsaKeyPair, rsaCertificates, null, null);
                 rsaAndEcServerContext = serverContext(rsaKeyPair, rsaCertificates, ecKeyPair, ecCertificates);
                 KeyStore trustStore = KeyStore.getInstance("PKCS12");
@@ -2046,7 +2069,8 @@ public class HttpAPIClientHelperTest {
             List<String> groups = new ArrayList<>(Arrays.asList(jdkNamedGroups()));
             groups.addAll(Arrays.asList(JDK11_NAMED_GROUPS));
             String[] known = groups.toArray(new String[0]);
-            return keyAgreementConstraints(name -> name.equalsIgnoreCase(group) || !containsIgnoreCase(known, name));
+            return keyAgreementConstraints(name -> name.equalsIgnoreCase(group)
+                    || Arrays.stream(known).noneMatch(name::equalsIgnoreCase));
         }
 
         /** Algorithm constraints that do not permit {@code group}. */
@@ -2074,15 +2098,6 @@ public class HttpAPIClientHelperTest {
                     return permits(primitives, algorithm, parameters);
                 }
             };
-        }
-
-        private static boolean containsIgnoreCase(String[] values, String value) {
-            for (String v : values) {
-                if (v.equalsIgnoreCase(value)) {
-                    return true;
-                }
-            }
-            return false;
         }
     }
 }
