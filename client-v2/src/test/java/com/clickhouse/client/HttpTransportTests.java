@@ -24,7 +24,6 @@ import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
 import com.clickhouse.client.api.internal.ServerSettings;
-import com.clickhouse.client.api.internal.SslContextProvider;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
@@ -1855,17 +1854,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * group X25519MLKEM768 and with X25519. JSSE has no public API that gives the negotiated group: the log line
      * shows {@code group=unknown}.
      * <p>
-     * To see the TLS session, the test gives the client a wrapper of the SSL context that the client builds when
-     * no trust or key material is set. The connection then takes the same socket factory path as with no
-     * context, but the client's own context building ({@code HttpAPIClientHelper.createSSLContext}) does not run.
-     * The log and the messages never contain the host name or the credentials.
+     * To see the TLS session, the test builds the SSL context with the client's own
+     * {@code HttpAPIClientHelper.createSSLContext} and configuration, and gives the client a wrapper of it. The
+     * connection then takes the same path as with no context. The log and the messages never contain the host name
+     * or the credentials.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloud() {
         if (!isCloud()) {
             throw new SkipException("Needs the HTTPS endpoint of ClickHouse Cloud (TEST_CLICKHOUSE_SECURE=true)");
         }
-        SSLContext context = new SslContextProvider().builder().build();
+        SSLContext context = clientSslContext();
         String logFields = tlsLogFields(context);
         for (String tls : tlsHandshake(context, null, logFields)) {
             LOGGER.info("PQ-TLS protocol=https tls={} group=unknown{}", tls, logFields);
@@ -1877,7 +1876,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * Strict mode of {@link #testTlsHandshakeWithCloud()} ({@code CH_EXPECT_HYBRID_KEX=1}, for a service that is
      * known to be hybrid): a connection that offers only X25519MLKEM768, so that its handshake completes only with
      * that group. Each TLS handshake must complete, also one that fails before the client tries the next address.
-     * Skipped when strict mode is off, and on a JDK that does not offer the group by default.
+     * Skipped when strict mode is off, and on a JDK before 27 that does not offer the group by default. JSSE offers
+     * the group by default from JDK 27, so there a JDK without it fails the test.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloudHybridOnly() {
@@ -1887,11 +1887,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
         if (!isHybridKexExpected()) {
             throw new SkipException("Strict mode is off (CH_EXPECT_HYBRID_KEX)");
         }
-        SSLContext context = new SslContextProvider().builder().build();
+        SSLContext context = clientSslContext();
         String hybridSupport = hybridKexSupport(context);
         if (!"yes".equals(hybridSupport)) {
-            throw new SkipException("Needs a JDK that offers " + HYBRID_KEX_GROUP + " by default, hybrid_support="
-                    + hybridSupport);
+            String message = "The JDK does not offer " + HYBRID_KEX_GROUP + " by default, hybrid_support="
+                    + hybridSupport;
+            if (javaFeatureVersion() >= 27) {
+                fail(message);
+            }
+            throw new SkipException(message);
         }
         String logFields = tlsLogFields(context);
         for (String tls : tlsHandshake(context, HYBRID_KEX_GROUP, logFields)) {
@@ -1902,6 +1906,33 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     private static boolean isHybridKexExpected() {
         return "1".equals(System.getenv("CH_EXPECT_HYBRID_KEX"));
+    }
+
+    private static int javaFeatureVersion() {
+        String version = System.getProperty("java.specification.version");
+        return Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version);
+    }
+
+    private Client.Builder tlsClientBuilder() {
+        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
+        return new Client.Builder()
+                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true)
+                .setUsername(ClickHouseServerForTest.getUsername())
+                .setPassword(ClickHouseServerForTest.getPassword());
+    }
+
+    /** The SSL context that the client builds for the configuration of {@link #tlsClientBuilder()}. */
+    private SSLContext clientSslContext() {
+        try (Client client = tlsClientBuilder().build()) {
+            Map<String, Object> configuration = ClientConfigProperties.parseConfigMap(client.getConfiguration());
+            HttpAPIClientHelper helper = HttpAPIClientHelperFactory.newHelper(configuration,
+                    LZ4Factory.fastestJavaInstance());
+            try {
+                return helper.createSSLContext(configuration);
+            } finally {
+                helper.close();
+            }
+        }
     }
 
     /** The fields of the PQ-TLS log line after {@code group}. */
@@ -1946,14 +1977,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      */
     private List<String> tlsHandshake(SSLContext context, String onlyGroup, String logFields) {
         ObservingSocketFactory observer = new ObservingSocketFactory(context, onlyGroup);
-        ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         String connection = onlyGroup == null ? "the default TLS settings" : "only " + onlyGroup + " offered";
-        try (Client client = new Client.Builder()
-                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true)
-                .setUsername(ClickHouseServerForTest.getUsername())
-                .setPassword(ClickHouseServerForTest.getPassword())
-                .setSSLContext(observer.context())
-                .build()) {
+        try (Client client = tlsClientBuilder().setSSLContext(observer.context()).build()) {
             assertEquals(client.queryAll("SELECT 1").size(), 1);
             List<String> versions = new ArrayList<>();
             int failed = 0;

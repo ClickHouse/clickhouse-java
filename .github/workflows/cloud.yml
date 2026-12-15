@@ -44,10 +44,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          # JDK 27 is only for the TLS handshake test step below. The last version is JAVA_HOME,
-          # so Maven, the build and the other tests keep JDK 21.
           java-version: |
-            27
             8
             17
             21
@@ -119,15 +116,27 @@ jobs:
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true \
             -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify
-      - name: Test the TLS handshake on JDK 27
-        # JDK 27 offers the hybrid post-quantum key exchange X25519MLKEM768 by default (JEP 527).
-        # Only the test JVM is JDK 27 (-Djvm). The report name suffix keeps the reports of the step above.
+      - name: Install JDK 27
+        # Only for the TLS handshake tests of the next step: JDK 27 offers the hybrid post-quantum key exchange
+        # X25519MLKEM768 by default (JEP 527).
+        id: jdk27
         if: ${{ !cancelled() && matrix.project == 'client-v2' && steps.test.outcome != 'skipped' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "27"
+      - name: Test the TLS handshake on JDK 27
+        # Maven and the build keep JDK 21. Only the test JVM is JDK 27 (-Djvm). The report name suffix keeps
+        # the reports of the test step above.
+        if: ${{ !cancelled() && steps.jdk27.outcome == 'success' }}
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
+          JDK27_HOME: ${{ steps.jdk27.outputs.path }}
         run: |
-          "$JAVA_HOME_27_X64/bin/java" -version
+          "$JDK27_HOME/bin/java" -version
           mvn --batch-mode --no-transfer-progress --projects client-v2 -Dprotocol=http -Dmaven.javadoc.skip=true \
             -DskipUTs=true '-Dit.test=HttpTransportTests#testTlsHandshakeWithCloud*' -Dsurefire.reportNameSuffix=jdk27 \
-            -Djvm="$JAVA_HOME_27_X64/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
+            -Djvm="$JDK27_HOME/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
             verify
       - name: Publish test report
         if: ${{ !cancelled() }}
