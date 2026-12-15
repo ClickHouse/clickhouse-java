@@ -95,15 +95,19 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyManagementException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Security;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -1844,63 +1848,67 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     private static final String HYBRID_KEX_GROUP = "X25519MLKEM768";
 
+    /** The classical group that a Cloud endpoint selects when it is not hybrid. */
+    private static final String CLASSICAL_KEX_GROUP = "x25519";
+
+    /** Connect and socket timeout of the clients of the TLS handshake tests: a stalled handshake fails the test. */
+    private static final long TLS_HANDSHAKE_TIMEOUT_MS = 30_000L;
+
     /** {@code <id>.<region>.<provider>.clickhouse.cloud} */
     private static final Pattern CLOUD_HOST =
             Pattern.compile("^[^.]+\\.([^.]+)\\.([^.]+)\\.clickhouse\\.cloud$", Pattern.CASE_INSENSITIVE);
 
-    /**
-     * Connects to ClickHouse Cloud with the default TLS settings of the client and requires TLS 1.3. The JDK
-     * offers the key exchange groups and the server selects one, so the test passes with the hybrid post-quantum
-     * group X25519MLKEM768 and with X25519. JSSE has no public API that gives the negotiated group: the log line
-     * shows {@code group=unknown}.
-     * <p>
-     * To see the TLS session, the test builds the SSL context as the client does, with
-     * {@code HttpAPIClientHelper.createSSLContext} and the client's configuration, and gives the client a wrapper of
-     * it. The log and the messages never contain the host name or the credentials.
-     */
-    @Test(groups = {"integration"})
-    public void testTlsHandshakeWithCloud() {
-        if (!isCloud()) {
-            throw new SkipException("Needs the HTTPS endpoint of ClickHouse Cloud (TEST_CLICKHOUSE_SECURE=true)");
-        }
-        SSLContext context = clientSslContext();
-        String logFields = tlsLogFields(context);
-        for (String tls : tlsHandshake(context, null, logFields)) {
-            LOGGER.info("PQ-TLS protocol=https tls={} group=unknown{}", tls, logFields);
-            assertEquals(tls, "TLSv1.3", "TLS version with the default TLS settings");
-        }
+    @DataProvider(name = "tlsEndpointForms")
+    public static Object[][] tlsEndpointForms() {
+        return new Object[][]{{"options"}, {"url"}};
     }
 
     /**
-     * Strict mode of {@link #testTlsHandshakeWithCloud()} ({@code CH_EXPECT_HYBRID_KEX=1}, for a service that is
-     * known to be hybrid): a connection that offers only X25519MLKEM768, so that its handshake completes only with
-     * that group. Each TLS handshake must complete, also one that fails before the client tries the next address.
-     * Skipped when strict mode is off, and on a JDK before 27 that does not offer the group by default. JSSE offers
-     * the group by default from JDK 27, so there a JDK without it fails the test.
+     * Connects to ClickHouse Cloud with the default TLS settings of the client and requires TLS 1.3, with the
+     * endpoint given as options ({@code addEndpoint(Protocol.HTTP, host, port, true)}) and as an {@code https} URL.
+     * The test sees the SSL context that the client builds itself (see {@link TlsObserver}), and requires exactly
+     * one TLS connection with a completed handshake for the query.
+     * <p>
+     * The JDK offers the key exchange groups and the server selects one, so the test passes with the hybrid
+     * post-quantum group X25519MLKEM768 and with a classical group. JSSE has no public API that gives the
+     * negotiated group, so the log line shows {@code group=unknown}, and the test checks the offer in its place: on
+     * Java 20 and later, the client's socket must offer the default named groups of the JDK and X25519, and from
+     * JDK 27 also X25519MLKEM768. The log and the messages never contain the host name or the credentials.
      */
-    @Test(groups = {"integration"})
-    public void testTlsHandshakeWithCloudHybridOnly() {
+    @Test(groups = {"integration"}, dataProvider = "tlsEndpointForms")
+    public void testTlsHandshakeWithCloud(String endpointForm) throws Exception {
         if (!isCloud()) {
             throw new SkipException("Needs the HTTPS endpoint of ClickHouse Cloud (TEST_CLICKHOUSE_SECURE=true)");
         }
+        tlsHandshake(endpointForm, null);
+    }
+
+    /**
+     * Strict mode of {@link #testTlsHandshakeWithCloud(String)} ({@code CH_EXPECT_HYBRID_KEX=1}, for a service that
+     * is known to be hybrid): the client's sockets offer only X25519MLKEM768, so that a handshake completes only with
+     * that group. Skipped when strict mode is off, and on a JDK before 27 that does not offer the group by default.
+     * JSSE offers the group by default from JDK 27, so there a JDK without it fails the test. Strict mode without
+     * the HTTPS endpoint of Cloud fails the test.
+     */
+    @Test(groups = {"integration"})
+    public void testTlsHandshakeWithCloudHybridOnly() throws Exception {
         if (!isHybridKexExpected()) {
             throw new SkipException("Strict mode is off (CH_EXPECT_HYBRID_KEX)");
         }
-        SSLContext context = clientSslContext();
-        String hybridSupport = hybridKexSupport(context);
+        if (!isCloud()) {
+            fail("Strict mode (CH_EXPECT_HYBRID_KEX=1) needs the HTTPS endpoint of ClickHouse Cloud"
+                    + " (TEST_CLICKHOUSE_SECURE=true)");
+        }
+        String hybridSupport = hybridKexSupport(jdkNamedGroups());
         if (!"yes".equals(hybridSupport)) {
-            String message = "The client's SSL context does not offer " + HYBRID_KEX_GROUP
-                    + " by default, hybrid_support=" + hybridSupport;
+            String message = "The JDK does not offer " + HYBRID_KEX_GROUP + " by default, hybrid_support="
+                    + hybridSupport;
             if (javaFeatureVersion() >= 27) {
                 fail(message);
             }
             throw new SkipException(message);
         }
-        String logFields = tlsLogFields(context);
-        for (String tls : tlsHandshake(context, HYBRID_KEX_GROUP, logFields)) {
-            LOGGER.info("PQ-TLS protocol=https tls={} group={}{}", tls, HYBRID_KEX_GROUP, logFields);
-            assertEquals(tls, "TLSv1.3", "TLS version when only " + HYBRID_KEX_GROUP + " is offered");
-        }
+        tlsHandshake("options", HYBRID_KEX_GROUP);
     }
 
     private static boolean isHybridKexExpected() {
@@ -1912,167 +1920,244 @@ public class HttpTransportTests extends BaseIntegrationTest {
         return Integer.parseInt(version.startsWith("1.") ? version.substring(2) : version);
     }
 
-    private Client.Builder tlsClientBuilder() {
+    private Client.Builder tlsClientBuilder(String endpointForm) {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        return new Client.Builder()
-                .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true)
-                .setUsername(ClickHouseServerForTest.getUsername())
-                .setPassword(ClickHouseServerForTest.getPassword());
+        Client.Builder builder = new Client.Builder();
+        if ("url".equals(endpointForm)) {
+            builder.addEndpoint("https://" + node.getHost() + ":" + node.getPort());
+        } else {
+            builder.addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true);
+        }
+        // A retry opens another TLS connection, which fails the test anyway: no retries, so that a failure takes
+        // one timeout, not one for each retry.
+        return builder.setUsername(ClickHouseServerForTest.getUsername())
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setConnectTimeout(TLS_HANDSHAKE_TIMEOUT_MS)
+                .setSocketTimeout(TLS_HANDSHAKE_TIMEOUT_MS)
+                .setMaxRetries(0);
     }
 
-    /** The SSL context that the client builds for the configuration of {@link #tlsClientBuilder()}. */
-    private SSLContext clientSslContext() {
-        try (Client client = tlsClientBuilder().build()) {
-            Map<String, Object> configuration = ClientConfigProperties.parseConfigMap(client.getConfiguration());
-            HttpAPIClientHelper helper = HttpAPIClientHelperFactory.newHelper(configuration,
-                    LZ4Factory.fastestJavaInstance());
-            try {
-                return helper.createSSLContext(configuration);
-            } finally {
-                helper.close();
-            }
+    /**
+     * The named groups that a socket of a new SSL context of this JDK offers, or {@code null} before Java 20.
+     * {@code SSLParameters.getNamedGroups()} is a Java 20 API, called by reflection because the module builds for
+     * Java 8.
+     */
+    private static String[] jdkNamedGroups() throws Exception {
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(null, null, null);
+        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket()) {
+            return namedGroups(socket);
         }
     }
 
+    private static String[] namedGroups(SSLSocket socket) {
+        try {
+            return (String[]) SSLParameters.class.getMethod("getNamedGroups").invoke(socket.getSSLParameters());
+        } catch (NoSuchMethodException e) {
+            return null;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static boolean containsGroup(String[] groups, String group) {
+        for (String g : groups) {
+            if (group.equalsIgnoreCase(g)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code yes} when the JDK's default named groups contain X25519MLKEM768, else {@code no:<reason>}. */
+    private static String hybridKexSupport(String[] jdkGroups) {
+        if (jdkGroups == null) {
+            return "no:no-named-groups-api";
+        }
+        return containsGroup(jdkGroups, HYBRID_KEX_GROUP) ? "yes" : "no:not-a-default-named-group";
+    }
+
     /** The fields of the PQ-TLS log line after {@code group}. */
-    private String tlsLogFields(SSLContext context) {
+    private String tlsLogFields(String[] jdkGroups) throws Exception {
         Matcher host = CLOUD_HOST.matcher(getServer(ClickHouseProtocol.HTTP).getHost());
         String cloud = host.matches() ? (host.group(2) + "/" + host.group(1)).toLowerCase(Locale.ROOT) : "unknown";
-        return " hybrid_support=" + hybridKexSupport(context)
-                + " stack=JDK " + System.getProperty("java.version") + " " + context.getProvider().getName()
+        return " hybrid_support=" + hybridKexSupport(jdkGroups)
+                + " stack=JDK " + System.getProperty("java.version") + " "
+                + SSLContext.getInstance("TLS").getProvider().getName()
                 + " cloud=" + cloud
                 + " strict=" + (isHybridKexExpected() ? 1 : 0);
     }
 
     /**
-     * {@code yes} when the default named groups of {@code context} contain X25519MLKEM768, else
-     * {@code no:<reason>}. {@code SSLParameters.getNamedGroups()} is a Java 20 API, called by reflection because
-     * the module builds for Java 8.
+     * Builds a client with {@link TlsObserver} installed, runs one query, logs one PQ-TLS line for each completed
+     * handshake, and then checks: the query worked; exactly one TLS connection, and its handshake completed; TLS 1.3;
+     * the offered named groups (Java 20 and later): without {@code onlyGroup}, the JDK default, X25519, and from JDK 27
+     * X25519MLKEM768; with it, only that group, so a client that changes the list fails. A failure gives only the
+     * exception types, because their messages can contain the host name.
      */
-    private static String hybridKexSupport(SSLContext context) {
-        String[] groups;
-        try {
-            groups = (String[]) SSLParameters.class.getMethod("getNamedGroups")
-                    .invoke(context.getDefaultSSLParameters());
-        } catch (NoSuchMethodException e) {
-            return "no:no-named-groups-api";
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(e);
+    private void tlsHandshake(String endpointForm, String onlyGroup) throws Exception {
+        String[] jdkGroups = jdkNamedGroups();
+        String logFields = tlsLogFields(jdkGroups);
+        String connection = (onlyGroup == null ? "the default TLS settings" : "only " + onlyGroup + " offered")
+                + " (" + logFields.trim() + ")";
+        Client.Builder builder = tlsClientBuilder(endpointForm);
+        Client client;
+        List<ObservingContextSpi> contexts;
+        try (TlsObserver observer = new TlsObserver(onlyGroup)) {
+            client = builder.build();
+            contexts = observer.contexts;
         }
-        if (groups != null) {
-            for (String group : groups) {
-                if (HYBRID_KEX_GROUP.equalsIgnoreCase(group)) {
-                    return "yes";
+        String queryFailure = null;
+        List<SSLSocket> sockets;
+        try (Client c = client) {
+            assertEquals(contexts.size(), 1,
+                    "SSL contexts that the client created with SSLContext.getInstance(\"TLS\")");
+            try {
+                assertEquals(c.queryAll("SELECT 1").size(), 1);
+            } catch (Exception e) {
+                StringBuilder causes = new StringBuilder();
+                for (Throwable t = e; t != null; t = t.getCause()) {
+                    causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
                 }
+                queryFailure = causes.toString();
             }
-        }
-        return "no:not-a-default-named-group";
-    }
-
-    /**
-     * Runs a query through the client's HTTP transport with {@code context}, and returns the TLS version of each
-     * completed handshake. With {@code onlyGroup}, each handshake must complete. A failure gives only the exception
-     * types, because their messages can contain the host name, and the log line fields.
-     */
-    private List<String> tlsHandshake(SSLContext context, String onlyGroup, String logFields) {
-        ObservingSocketFactory observer = new ObservingSocketFactory(context, onlyGroup);
-        String connection = onlyGroup == null ? "the default TLS settings" : "only " + onlyGroup + " offered";
-        try (Client client = tlsClientBuilder().setSSLContext(observer.context()).build()) {
-            assertEquals(client.queryAll("SELECT 1").size(), 1);
-            List<String> versions = new ArrayList<>();
+            sockets = new ArrayList<>(contexts.get(0).sockets);
             int failed = 0;
-            for (SSLSocket socket : observer.sockets) {
+            for (SSLSocket socket : sockets) {
                 // A socket whose handshake did not complete has the null session of JSSE (protocol NONE).
                 String protocol = socket.getSession().getProtocol();
                 if ("NONE".equals(protocol)) {
                     failed++;
-                } else {
-                    versions.add(protocol);
+                    continue;
                 }
+                String[] offered = namedGroups(socket);
+                boolean onlyGroupKept = onlyGroup != null && offered != null
+                        && Arrays.equals(offered, new String[]{onlyGroup});
+                LOGGER.info("PQ-TLS protocol=https tls={} group={}{}", protocol,
+                        onlyGroupKept ? onlyGroup : "unknown", logFields);
             }
-            Assert.assertFalse(versions.isEmpty(), "No completed TLS handshake with " + connection);
-            if (failed > 0) {
-                LOGGER.info("{} TLS handshake(s) with {} did not complete, before a completed one", failed, connection);
+            if (queryFailure != null) {
+                fail("Query failed with " + connection + ": " + queryFailure);
             }
-            if (onlyGroup != null) {
-                assertEquals(failed, 0, "TLS handshakes that failed with " + connection);
+            assertEquals(sockets.size(), 1, "TLS connections for one query with " + connection
+                    + ", " + failed + " with a handshake that did not complete");
+            assertEquals(failed, 0, "TLS handshakes that did not complete with " + connection);
+        }
+        SSLSocket socket = sockets.get(0);
+        assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
+        String[] offered = namedGroups(socket);
+        if (offered == null) {
+            return;
+        }
+        if (onlyGroup == null) {
+            assertEquals(offered, jdkGroups, "Named groups that the client offers, compared with the JDK default, with "
+                    + connection);
+            Assert.assertTrue(containsGroup(offered, CLASSICAL_KEX_GROUP),
+                    "The client does not offer " + CLASSICAL_KEX_GROUP + " with " + connection);
+            // JSSE offers the hybrid group by default from JDK 27, so there a list without it fails, also one that is
+            // set for the whole JVM (jdk.tls.namedGroups), which the comparison with the JDK default does not see.
+            if (javaFeatureVersion() >= 27) {
+                Assert.assertTrue(containsGroup(offered, HYBRID_KEX_GROUP),
+                        "The client does not offer " + HYBRID_KEX_GROUP + " with " + connection);
             }
-            return versions;
-        } catch (Exception e) {
-            StringBuilder causes = new StringBuilder();
-            for (Throwable t = e; t != null; t = t.getCause()) {
-                causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
-            }
-            throw new AssertionError("Query failed with " + connection + " (" + logFields.trim() + "): " + causes);
+        } else {
+            assertEquals(offered, new String[]{onlyGroup}, "Named groups that the client offers with " + connection);
         }
     }
 
     /**
-     * Delegates to the socket factory of an SSL context and keeps the sockets that it creates. With a group, each
-     * socket offers only that key exchange group ({@code SSLParameters.setNamedGroups}, Java 20+).
+     * A security provider that is first in the provider list while the test builds a client, so that the
+     * {@code SSLContext.getInstance("TLS")} of the client gives an {@link ObservingContextSpi}: the client's own SSL
+     * context, built from the client's configuration, that keeps the client sockets. The context delegates to the
+     * provider that the JVM uses without this one.
      */
-    private static final class ObservingSocketFactory extends SSLSocketFactory {
+    private static final class TlsObserver extends Provider implements AutoCloseable {
+        private static final String NAME = "ClickHouseTestTlsObserver";
+        private final List<ObservingContextSpi> contexts = new CopyOnWriteArrayList<>();
+
+        @SuppressWarnings("deprecation")
+        TlsObserver(String onlyGroup) throws NoSuchAlgorithmException {
+            super(NAME, 1.0, "Keeps the client sockets of a TLS handshake test");
+            Provider delegate = SSLContext.getInstance("TLS").getProvider();
+            putService(new Service(this, "SSLContext", "TLS", ObservingContextSpi.class.getName(), null, null) {
+                @Override
+                public Object newInstance(Object constructorParameter) throws NoSuchAlgorithmException {
+                    ObservingContextSpi spi = new ObservingContextSpi(SSLContext.getInstance("TLS", delegate),
+                            onlyGroup);
+                    contexts.add(spi);
+                    return spi;
+                }
+            });
+            if (Security.insertProviderAt(this, 1) == -1) {
+                throw new IllegalStateException("The provider " + NAME + " is installed already");
+            }
+        }
+
+        @Override
+        public void close() {
+            Security.removeProvider(NAME);
+        }
+    }
+
+    /**
+     * An SSL context that delegates to {@code delegate}, except that its client sockets come from a factory that
+     * keeps them. With a group, each socket offers only that key exchange group
+     * ({@code SSLParameters.setNamedGroups}, Java 20+).
+     */
+    private static final class ObservingContextSpi extends SSLContextSpi {
         private final SSLContext delegate;
-        private final SSLSocketFactory factory;
         private final String onlyGroup;
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
 
-        ObservingSocketFactory(SSLContext delegate, String onlyGroup) {
+        ObservingContextSpi(SSLContext delegate, String onlyGroup) {
             this.delegate = delegate;
-            this.factory = delegate.getSocketFactory();
             this.onlyGroup = onlyGroup;
         }
 
-        /** An SSL context that is {@code delegate}, except that its client sockets come from this factory. */
-        SSLContext context() {
-            SSLContextSpi spi = new SSLContextSpi() {
-                @Override
-                protected void engineInit(KeyManager[] km, TrustManager[] tm, SecureRandom random) {
-                    throw new UnsupportedOperationException("The delegate context is already initialized");
-                }
+        @Override
+        protected void engineInit(KeyManager[] km, TrustManager[] tm, SecureRandom random)
+                throws KeyManagementException {
+            delegate.init(km, tm, random);
+        }
 
-                @Override
-                protected SSLSocketFactory engineGetSocketFactory() {
-                    return ObservingSocketFactory.this;
-                }
+        @Override
+        protected SSLSocketFactory engineGetSocketFactory() {
+            return new ObservingSocketFactory(this, delegate.getSocketFactory());
+        }
 
-                @Override
-                protected SSLServerSocketFactory engineGetServerSocketFactory() {
-                    return delegate.getServerSocketFactory();
-                }
+        @Override
+        protected SSLServerSocketFactory engineGetServerSocketFactory() {
+            return delegate.getServerSocketFactory();
+        }
 
-                @Override
-                protected SSLEngine engineCreateSSLEngine() {
-                    return delegate.createSSLEngine();
-                }
+        @Override
+        protected SSLEngine engineCreateSSLEngine() {
+            return delegate.createSSLEngine();
+        }
 
-                @Override
-                protected SSLEngine engineCreateSSLEngine(String host, int port) {
-                    return delegate.createSSLEngine(host, port);
-                }
+        @Override
+        protected SSLEngine engineCreateSSLEngine(String host, int port) {
+            return delegate.createSSLEngine(host, port);
+        }
 
-                @Override
-                protected SSLSessionContext engineGetServerSessionContext() {
-                    return delegate.getServerSessionContext();
-                }
+        @Override
+        protected SSLSessionContext engineGetServerSessionContext() {
+            return delegate.getServerSessionContext();
+        }
 
-                @Override
-                protected SSLSessionContext engineGetClientSessionContext() {
-                    return delegate.getClientSessionContext();
-                }
+        @Override
+        protected SSLSessionContext engineGetClientSessionContext() {
+            return delegate.getClientSessionContext();
+        }
 
-                @Override
-                protected SSLParameters engineGetDefaultSSLParameters() {
-                    return delegate.getDefaultSSLParameters();
-                }
+        @Override
+        protected SSLParameters engineGetDefaultSSLParameters() {
+            return delegate.getDefaultSSLParameters();
+        }
 
-                @Override
-                protected SSLParameters engineGetSupportedSSLParameters() {
-                    return delegate.getSupportedSSLParameters();
-                }
-            };
-            return new SSLContext(spi, delegate.getProvider(), delegate.getProtocol()) {
-            };
+        @Override
+        protected SSLParameters engineGetSupportedSSLParameters() {
+            return delegate.getSupportedSSLParameters();
         }
 
         private Socket observe(Socket socket) throws IOException {
@@ -2090,6 +2175,17 @@ public class HttpTransportTests extends BaseIntegrationTest {
             sockets.add(sslSocket);
             return sslSocket;
         }
+    }
+
+    /** Delegates to a socket factory and gives each socket that it creates to {@link ObservingContextSpi#observe}. */
+    private static final class ObservingSocketFactory extends SSLSocketFactory {
+        private final ObservingContextSpi context;
+        private final SSLSocketFactory factory;
+
+        ObservingSocketFactory(ObservingContextSpi context, SSLSocketFactory factory) {
+            this.context = context;
+            this.factory = factory;
+        }
 
         @Override
         public String[] getDefaultCipherSuites() {
@@ -2102,29 +2198,34 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
 
         @Override
+        public Socket createSocket() throws IOException {
+            return context.observe(factory.createSocket());
+        }
+
+        @Override
         public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-            return observe(factory.createSocket(s, host, port, autoClose));
+            return context.observe(factory.createSocket(s, host, port, autoClose));
         }
 
         @Override
         public Socket createSocket(String host, int port) throws IOException {
-            return observe(factory.createSocket(host, port));
+            return context.observe(factory.createSocket(host, port));
         }
 
         @Override
         public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
-            return observe(factory.createSocket(host, port, localHost, localPort));
+            return context.observe(factory.createSocket(host, port, localHost, localPort));
         }
 
         @Override
         public Socket createSocket(InetAddress host, int port) throws IOException {
-            return observe(factory.createSocket(host, port));
+            return context.observe(factory.createSocket(host, port));
         }
 
         @Override
         public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort)
                 throws IOException {
-            return observe(factory.createSocket(address, port, localAddress, localPort));
+            return context.observe(factory.createSocket(address, port, localAddress, localPort));
         }
     }
 
