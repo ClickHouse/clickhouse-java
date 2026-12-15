@@ -35,8 +35,6 @@ jobs:
       TEST_CLICKHOUSE_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
       TEST_CLICKHOUSE_USER: default
       TEST_CLICKHOUSE_PASSWORD: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD }}
-      # 1 = the TLS handshake tests fail unless the key exchange is hybrid post-quantum (empty = off)
-      CH_EXPECT_HYBRID_KEX: ${{ vars.CH_EXPECT_HYBRID_KEX }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -118,7 +116,7 @@ jobs:
             verify
       - name: Install JDK 27
         # Only for the TLS handshake tests of the next step: JDK 27 offers the hybrid post-quantum key exchange
-        # X25519MLKEM768 by default (JEP 527).
+        # X25519MLKEM768 by default (JEP 527). It is the only JDK of the job that runs the hybrid check (JDK 21 skips it).
         id: jdk27
         if: ${{ !cancelled() && matrix.project == 'client-v2' && steps.test.outcome != 'skipped' }}
         uses: actions/setup-java@v4
@@ -132,27 +130,33 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
           JDK27_HOME: ${{ steps.jdk27.outputs.path }}
-        # A test that skipped, or that a change renamed out of the filter (Maven then runs no test and passes), logs
-        # no PQ-TLS line: a warning, and in strict mode a failure. The 3 default cases log one line each, and strict
-        # mode one more.
+        # Each case logs one PQ-TLS line for its one TLS connection. The step fails unless each case logged exactly one
+        # line, with TLS 1.3, and the hybrid-only case with X25519MLKEM768: a test that skipped, that ran again after a
+        # failed attempt, or that a change renamed out of the filter (Maven then runs no test and passes) fails it.
         run: |
           set -o pipefail
           "$JDK27_HOME/bin/java" -version
+          log="$RUNNER_TEMP/tls-handshake-jdk27.log"
           mvn --batch-mode --no-transfer-progress --projects client-v2 -Dprotocol=http -Dmaven.javadoc.skip=true \
             -DskipUTs=true '-Dit.test=HttpTransportTests#testTlsHandshakeWithCloud*' -Dsurefire.reportNameSuffix=jdk27 \
             -Djvm="$JDK27_HOME/bin/java" -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
-            verify 2>&1 | tee "$RUNNER_TEMP/tls-handshake-jdk27.log"
-          expected=3
-          if [ "$CH_EXPECT_HYBRID_KEX" = "1" ]; then
-            expected=4
-          fi
-          lines=$(grep -c 'PQ-TLS protocol=https' "$RUNNER_TEMP/tls-handshake-jdk27.log" || true)
-          if [ "${lines:-0}" -lt "$expected" ]; then
-            echo "::warning::The TLS handshake tests logged ${lines:-0} PQ-TLS lines on JDK 27, expected at least $expected"
-            if [ "$CH_EXPECT_HYBRID_KEX" = "1" ]; then
-              exit 1
+            verify 2>&1 | tee "$log"
+          ok=1
+          for case in options url user-context hybrid-only; do
+            group='[^ ]+'
+            want='TLS 1.3'
+            if [ "$case" = "hybrid-only" ]; then
+              group='X25519MLKEM768'
+              want='TLS 1.3 and X25519MLKEM768'
             fi
-          fi
+            lines=$(grep -Ec "PQ-TLS protocol=https .*case=$case( |$)" "$log" || true)
+            good=$(grep -Ec "PQ-TLS protocol=https tls=TLSv1\.3 group=$group .*case=$case( |$)" "$log" || true)
+            if [ "$lines" != "1" ] || [ "$good" != "1" ]; then
+              echo "::error::TLS handshake case $case on JDK 27: $lines PQ-TLS lines, $good with $want, expected exactly 1"
+              ok=0
+            fi
+          done
+          [ "$ok" = "1" ]
       - name: Publish test report
         if: ${{ !cancelled() }}
         uses: ./.github/actions/publish-test-report
