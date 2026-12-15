@@ -1922,8 +1922,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * secp256r1, or secp256r1, X25519MLKEM768 and x25519. A Cloud endpoint accepts both. The client must use that
      * context, its trust manager and that list (Java 20 and later). {@code cipher-suites}: the cipher-suite option
      * ({@code setSSLCipherSuites}) with the list that the client enables by default, in the reverse order and without
-     * the CBC suites; the client's socket must enable exactly that list. The option makes the client use its other
-     * socket factory.
+     * one TLS 1.2 suite (without its last suite when it has no TLS 1.2 suite); the client's socket must enable exactly
+     * that list. The option makes the client use its other socket factory.
      */
     @Test(groups = {"integration"}, dataProvider = "tlsEndpointForms")
     public void testTlsHandshakeWithCloud(String endpointForm) throws Exception {
@@ -2151,13 +2151,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * connection ({@code tls=none} when its handshake did not complete), and then checks: the query worked; the client
      * created one SSL context (none for the {@code user-context} cases) and no SSL engine, and used the trust manager
      * of the test's context for them; the JVM-wide TLS settings did not change (before the builder, after the query and
-     * after close); the hybrid support table matches the JDK; exactly one TLS connection, through the client's context,
-     * and its handshake completed; TLS 1.3; the algorithm constraints, TLS 1.2, the cipher suites in their order, the
-     * server name, the ALPN protocols and the signature schemes of the client's socket; the offered named groups (Java
-     * 20 and later): without {@code onlyGroup}, the JDK default, X25519, and X25519MLKEM768 on a JDK with hybrid
-     * support or no hybrid group on another JDK; with it, only that group; for the {@code user-context} cases, the list
-     * of the test's context. So a client that changes a list fails. A failure gives only the exception types, because
-     * their messages can contain the host name.
+     * after close); the JDK has default named groups (Java 20 and later) with x25519, and the hybrid support table
+     * matches them; exactly one TLS connection, through the client's context, and its handshake completed; TLS 1.3;
+     * the algorithm constraints, TLS 1.2, the cipher suites in their order, the server name, the ALPN protocols and the
+     * signature schemes of the client's socket; the offered named groups (Java 20 and later): without
+     * {@code onlyGroup}, the JDK default, X25519, and X25519MLKEM768 on a JDK with hybrid support or no hybrid group
+     * on another JDK; with it, only that group; for the {@code user-context} cases, the list of the test's context.
+     * So a client that changes a list fails. A failure gives only the exception types, because their messages can
+     * contain the host name.
      */
     private void tlsHandshake(String endpointForm, String onlyGroup) throws Exception {
         String[] jdkGroups = jdkNamedGroups();
@@ -2168,13 +2169,18 @@ public class HttpTransportTests extends BaseIntegrationTest {
             expectedSuites = TlsCiphers.excludeWeak(jdk.getEnabledCipherSuites());
         }
         if ("cipher-suites".equals(endpointForm)) {
-            // The option gets that list in the reverse order and without the CBC suites (or without its last suite),
-            // so that a client that ignores the option, or adds suites to it, fails.
+            // The option gets that list in the reverse order and without one suite (its first TLS 1.2 suite, else its
+            // last suite), so that a client that ignores the option, adds suites to it or removes suites from it fails.
             List<String> option = new ArrayList<>(Arrays.asList(expectedSuites));
             Collections.reverse(option);
-            if (!option.removeIf(suite -> suite.contains("_CBC_"))) {
-                option.remove(option.size() - 1);
+            int left = option.size() - 1;
+            for (int k = 0; k < option.size(); k++) {
+                if (option.get(k).contains("_WITH_")) {
+                    left = k;
+                    break;
+                }
             }
+            option.remove(left);
             expectedSuites = option.toArray(new String[0]);
         }
         String[] expectedGroups = onlyGroup == null ? null : new String[]{onlyGroup};
