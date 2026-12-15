@@ -108,7 +108,7 @@ jobs:
             --data-binary "SELECT 1"
       - name: Test ${{ matrix.project }}
         id: test
-        # The limit that the job had before client-v2 got the TLS handshake steps below.
+        # With this limit, the job limit also covers the TLS handshake steps below.
         timeout-minutes: 29
         # TestNG verbosity 5 prints each test as it starts and finishes, and the test output goes to the
         # console instead of target/*-reports, so a slow or hanging run shows where it is.
