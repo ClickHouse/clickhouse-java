@@ -144,6 +144,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1913,6 +1915,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /** Socket timeout of the clients of the TLS handshake tests. */
     private static final long TLS_SOCKET_TIMEOUT_MS = 30_000L;
 
+    /**
+     * The time limit of the TLS handshake tests for each query and each handshake of a socket of the JDK. The connect
+     * and socket timeouts are limits for each read, so a server that sends a byte now and then keeps a query alive.
+     * At this limit the test closes the client or the socket, and the failure says that the limit ended it. The limit
+     * is longer than the socket timeout, so that the client ends a query to a server that stops sending with its own
+     * error.
+     */
+    private static final long TLS_TIME_LIMIT_MS = 35_000L;
+
+    /** The start of the failure of a query or a handshake that {@link #TLS_TIME_LIMIT_MS} ended. */
+    private static final String TLS_TIME_LIMIT_ENDED = "the time limit of the test (" + TLS_TIME_LIMIT_MS / 1000
+            + " s) ended it";
+
     /** Security properties that change the TLS handshakes of the whole JVM. The client must not change them. */
     private static final String[] JVM_TLS_SECURITY_PROPERTIES = {"jdk.tls.disabledAlgorithms",
             "jdk.disabled.namedCurves", "jdk.tls.legacyAlgorithms", "jdk.certpath.disabledAlgorithms",
@@ -1938,9 +1953,43 @@ public class HttpTransportTests extends BaseIntegrationTest {
     private static final Map<String, Object> JVM_TLS_SETTINGS_AT_LOAD =
             ClickHouseServerForTest.isCloud() ? jvmTlsSettings() : null;
 
-    /** {@code <id>.<region>.<provider>.clickhouse.cloud} */
-    private static final Pattern CLOUD_HOST =
-            Pattern.compile("^[^.]+\\.([^.]+)\\.([^.]+)\\.clickhouse\\.cloud$", Pattern.CASE_INSENSITIVE);
+    /**
+     * {@code <id>.<region>.<provider>.clickhouse.cloud}. A private endpoint has one more name before the provider:
+     * {@code vpce} (AWS), {@code p} (GCP) or {@code privatelink} (Azure).
+     */
+    private static final Pattern CLOUD_HOST = Pattern.compile(
+            "^[^.]+\\.([a-z0-9-]+)\\.(?:(?:vpce|p|privatelink)\\.)?([a-z0-9-]+)\\.clickhouse\\.cloud\\.?$",
+            Pattern.CASE_INSENSITIVE);
+
+    @DataProvider(name = "cloudLocations")
+    public static Object[][] cloudLocations() {
+        return new Object[][]{
+                {"abc123.us-east-2.aws.clickhouse.cloud", "aws/us-east-2"},
+                {"abc123.us-central1.gcp.clickhouse.cloud", "gcp/us-central1"},
+                {"abc123.westus3.azure.clickhouse.cloud", "azure/westus3"},
+                {"abc123.eu-west-1.vpce.aws.clickhouse.cloud", "aws/eu-west-1"},
+                {"abc123.europe-west4.p.gcp.clickhouse.cloud", "gcp/europe-west4"},
+                {"abc123.eastus2.privatelink.azure.clickhouse.cloud", "azure/eastus2"},
+                {"ABC123.AP-SOUTHEAST-1.AWS.CLICKHOUSE.CLOUD.", "aws/ap-southeast-1"},
+                {"localhost", "unknown"},
+                {"127.0.0.1", "unknown"},
+                {"::1", "unknown"},
+                {"us-east-2.aws.clickhouse.cloud", "unknown"},
+                {"abc123.us-east-2.aws.clickhouse.cloud.example.com", "unknown"},
+                {"abc123.us-east-2.aws.example.com", "unknown"},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "cloudLocations")
+    public void testCloudLocationOfTlsLog(String host, String location) {
+        assertEquals(cloudLocation(host), location);
+    }
+
+    /** The {@code cloud} field of the PQ-TLS log line: {@code <provider>/<region>} of a Cloud host, else unknown. */
+    private static String cloudLocation(String host) {
+        Matcher matcher = CLOUD_HOST.matcher(host);
+        return matcher.matches() ? (matcher.group(2) + "/" + matcher.group(1)).toLowerCase(Locale.ROOT) : "unknown";
+    }
 
     @DataProvider(name = "tlsEndpointForms")
     public static Object[][] tlsEndpointForms() {
@@ -2091,19 +2140,21 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         for (InetAddress address : addresses) {
             try (Socket plain = new Socket()) {
-                plain.connect(new InetSocketAddress(address, node.getPort()), (int) TLS_CONNECT_TIMEOUT_MS);
-                plain.setSoTimeout((int) TLS_CONNECT_TIMEOUT_MS);
-                // Layered with the host name, so that the socket sends it as the server name.
-                try (SSLSocket socket = (SSLSocket) context.getSocketFactory()
-                        .createSocket(plain, node.getHost(), node.getPort(), true)) {
-                    socket.startHandshake();
-                    for (Certificate certificate : socket.getSession().getPeerCertificates()) {
-                        names.add(((X509Certificate) certificate).getSubjectX500Principal());
-                        names.add(((X509Certificate) certificate).getIssuerX500Principal());
+                String handshake = withTimeLimit(plain, () -> {
+                    plain.connect(new InetSocketAddress(address, node.getPort()), (int) TLS_CONNECT_TIMEOUT_MS);
+                    plain.setSoTimeout((int) TLS_CONNECT_TIMEOUT_MS);
+                    // Layered with the host name, so that the socket sends it as the server name.
+                    try (SSLSocket socket = (SSLSocket) context.getSocketFactory()
+                            .createSocket(plain, node.getHost(), node.getPort(), true)) {
+                        socket.startHandshake();
+                        for (Certificate certificate : socket.getSession().getPeerCertificates()) {
+                            names.add(((X509Certificate) certificate).getSubjectX500Principal());
+                            names.add(((X509Certificate) certificate).getIssuerX500Principal());
+                        }
                     }
-                }
-            } catch (IOException e) {
-                failure = e.getClass().getName();
+                    return null;
+                });
+                failure = handshake != null ? handshake : failure;
             }
         }
         if (names.isEmpty()) {
@@ -2135,26 +2186,29 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * The client of the {@code ca-certificate} case with only the CA that the test made for this run, which did not
      * issue the certificate of the endpoint, with {@link TlsObserver} installed: its query must fail, the trust manager
      * of the SSL context that it builds must reject each server certificate that it checks (at least one), and no
-     * handshake may complete. A client that also trusts the JDK default trust store when the CA option does not trust
-     * the server passes the other checks of the case. The client tries each address of the host and reports only the
-     * error of the last one, so the test does not read the result from the exception.
+     * handshake may complete. Each TLS connection of that client must reach the check of the server certificate, and
+     * it may make no SSL engine. A client that also trusts the JDK default trust store when the CA option does not
+     * trust the server passes the other checks of the case, and so does a client that tries again with a connection
+     * that ends before the certificate. The client tries each address of the host and reports only the error of the
+     * last one, so the test does not read the result from the exception.
      */
     private void checkCaOptionRejects(X509Certificate runCa, String connection) throws Exception {
-        boolean failed = false;
-        StringBuilder causes = new StringBuilder();
+        String causes;
         int trustManagers = 0;
         int checks = 0;
         int rejections = 0;
+        int connected = 0;
         int completed = 0;
+        int engines = 0;
         Map<String, Object> settingsBefore = jvmTlsSettings();
         try (TlsObserver observer = new TlsObserver(null)) {
             try (Client client = tlsClientBuilder("ca-certificate", null).setRootCertificate(toPem(runCa)).build()) {
-                client.queryAll("SELECT 1");
+                causes = withTimeLimit(client, () -> {
+                    client.queryAll("SELECT 1");
+                    return null;
+                });
             } catch (Exception e) {
-                failed = true;
-                for (Throwable t = e; t != null; t = t.getCause()) {
-                    causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
-                }
+                causes = causeClasses(e);
             }
             for (ObservingContextSpi context : observer.contexts) {
                 for (TrustCounts counts : context.trust) {
@@ -2165,16 +2219,25 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
             for (ObservingContextSpi context : observer.allContexts(null)) {
                 for (SSLSocket socket : context.sockets) {
-                    completed += completedSession(socket) != null ? 1 : 0;
+                    if (socket.isConnected()) {
+                        connected++;
+                        completed += completedSession(socket) != null ? 1 : 0;
+                    }
                 }
+                engines += context.engines.get();
             }
         }
         List<String> changed = changedSettings(settingsBefore, jvmTlsSettings());
         String client = "with only a CA that did not issue the server certificate, after the case with " + connection;
         Assert.assertTrue(changed.isEmpty(), "JVM-wide TLS settings that changed with a client " + client + ": "
                 + changed);
-        Assert.assertTrue(failed, "The query of a client " + client + " worked");
+        Assert.assertTrue(causes != null, "The query of a client " + client + " worked");
+        Assert.assertFalse(causes.startsWith(TLS_TIME_LIMIT_ENDED), "The query of a client " + client + ": " + causes);
         assertEquals(completed, 0, "TLS handshakes that completed for a client " + client + " (" + causes + ")");
+        assertEquals(engines, 0, "SSL engines that a client built " + client);
+        Assert.assertTrue(connected > 0 && connected <= checks, "A client " + client + " made " + connected
+                + " TLS connections, and its trust manager checked " + checks + " server certificates: each connection"
+                + " must reach the check (" + causes + ")");
         assertEquals(trustManagers, 1, "Trust managers of the SSL context that a client built " + client + " ("
                 + causes + ")");
         Assert.assertTrue(checks > 0 && rejections == checks, "The trust manager of a client " + client + " rejected "
@@ -2370,8 +2433,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * {@code case}: the endpoint form, or {@code hybrid-only}, so that the Cloud job can count the lines of each case.
      */
     private String tlsLogFields(String hybridSupport, String testCase) throws Exception {
-        Matcher host = CLOUD_HOST.matcher(getServer(ClickHouseProtocol.HTTP).getHost());
-        String cloud = host.matches() ? (host.group(2) + "/" + host.group(1)).toLowerCase(Locale.ROOT) : "unknown";
+        String cloud = cloudLocation(getServer(ClickHouseProtocol.HTTP).getHost());
         return " hybrid_support=" + hybridSupport
                 + " stack=JDK " + System.getProperty("java.version") + " "
                 + SSLContext.getInstance("TLS").getProvider().getName()
@@ -2530,18 +2592,12 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     if (query < TLS_HANDSHAKE_QUERIES) {
                         settings.httpHeader(HttpHeaders.CONNECTION, "close");
                     }
-                    try {
+                    String failure = withTimeLimit(client, () -> {
                         int rows = client.queryAll("SELECT 1", settings).size();
-                        if (rows != 1) {
-                            queryFailure = rows + " rows in place of 1 (query " + query + " of "
-                                    + TLS_HANDSHAKE_QUERIES + ")";
-                        }
-                    } catch (Exception e) {
-                        StringBuilder causes = new StringBuilder();
-                        for (Throwable t = e; t != null; t = t.getCause()) {
-                            causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
-                        }
-                        queryFailure = causes.toString() + " (query " + query + " of " + TLS_HANDSHAKE_QUERIES + ")";
+                        return rows == 1 ? null : rows + " rows in place of 1";
+                    });
+                    if (failure != null) {
+                        queryFailure = failure + " (query " + query + " of " + TLS_HANDSHAKE_QUERIES + ")";
                     }
                     for (ObservingContextSpi context : observer.allContexts(userSpi)) {
                         for (SSLSocket socket : context.sockets) {
@@ -2667,6 +2723,43 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     jdkConstraints, expectedProtocols, jdkApplicationProtocols, jdkSignatureSchemes, expectedSuites,
                     expectedServerNames, expectedGroups, jdkGroups, hybridSupport);
         }
+    }
+
+    /** A query or a handshake of the TLS handshake tests: {@code null} when it worked, else its failure. */
+    private interface TlsStep {
+        String run() throws Exception;
+    }
+
+    /**
+     * Runs {@code step} with the time limit {@link #TLS_TIME_LIMIT_MS}: at the limit it closes {@code resource}, which
+     * ends its connections. Returns {@code null} when the step worked, else its failure: the exception types (their
+     * messages can contain the host name), after {@link #TLS_TIME_LIMIT_ENDED} when the limit ended the step.
+     */
+    private static String withTimeLimit(AutoCloseable resource, TlsStep step) throws InterruptedException {
+        ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+        ScheduledFuture<?> limit = timer.schedule(() -> {
+            resource.close();
+            return null;
+        }, TLS_TIME_LIMIT_MS, TimeUnit.MILLISECONDS);
+        String failure;
+        try {
+            failure = step.run();
+        } catch (Exception e) {
+            failure = causeClasses(e);
+        }
+        // A limit that started before this point ended the step: another error keeps its own text.
+        boolean ended = !limit.cancel(false);
+        timer.shutdown();
+        timer.awaitTermination(TLS_TIME_LIMIT_MS, TimeUnit.MILLISECONDS);
+        return ended ? TLS_TIME_LIMIT_ENDED + (failure != null ? " (" + failure + ")" : "") : failure;
+    }
+
+    private static String causeClasses(Throwable throwable) {
+        StringBuilder causes = new StringBuilder();
+        for (Throwable t = throwable; t != null; t = t.getCause()) {
+            causes.append(causes.length() == 0 ? "" : " <- ").append(t.getClass().getName());
+        }
+        return causes.toString();
     }
 
     /** The checks of {@link #tlsHandshake} for one socket of the client. */
