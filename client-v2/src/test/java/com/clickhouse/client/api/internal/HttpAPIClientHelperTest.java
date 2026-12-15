@@ -11,15 +11,21 @@ import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper.CustomSSLConnectionFactory;
+import com.clickhouse.client.api.query.QueryResponse;
+import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
+import com.clickhouse.data.ClickHouseFormat;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.matching.RequestPatternBuilder;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 import net.jpountz.lz4.LZ4Factory;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
@@ -30,10 +36,19 @@ import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpHeaders;
+import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.http.io.entity.InputStreamEntity;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.slf4j.Logger;
@@ -44,32 +59,63 @@ import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.math.BigInteger;
 import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.AlgorithmConstraints;
+import java.security.AlgorithmParameters;
+import java.security.CryptoPrimitive;
+import java.security.Key;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -348,6 +394,64 @@ public class HttpAPIClientHelperTest {
 
         assertEquals(calls.size(), 0, "an empty cipher-suite list must be treated as no restriction "
                 + "(transport defaults), so the plain SSLConnectionSocketFactory is used");
+    }
+
+    /** Connect, socket and query timeout of the clients of {@link #testTlsHandshakeWithLocalServer}. */
+    private static final long LOCAL_TLS_TIMEOUT_MS = 10_000L;
+
+    @DataProvider(name = "testTlsHandshakeWithLocalServerProvider")
+    public static Object[][] testTlsHandshakeWithLocalServerProvider() throws Exception {
+        // {the only TLS version of the server, its only named group or null for its defaults, connection pool,
+        // a JVM option of a new JVM for the case or null}
+        List<Object[]> cases = new ArrayList<>();
+        for (String group : LocalTlsServer.jdkNamedGroups()) {
+            cases.add(new Object[]{"TLSv1.3", group, true, null});
+            cases.add(new Object[]{"TLSv1.3", group, false, null});
+        }
+        for (boolean connectionPool : new boolean[]{true, false}) {
+            cases.add(new Object[]{"TLSv1.2", null, connectionPool, null});
+            cases.add(new Object[]{"TLSv1.2", null, connectionPool, "-Djdk.tls.client.protocols=TLSv1.3"});
+            cases.add(new Object[]{"TLSv1.3", null, connectionPool, "-Djdk.tls.client.protocols=TLSv1.2"});
+        }
+        return cases.toArray(new Object[0][]);
+    }
+
+    /**
+     * The client completes the TLS handshake with a local HTTPS server, and sends its query on that connection, with
+     * one TLS connection. The server accepts one TLS version. For TLS 1.3, the server also accepts only one named
+     * group, in one case for each group that a socket of the JDK offers by default. A group after the key shares of
+     * the client needs a HelloRetryRequest. The client has the default TLS settings and its default retries, trusts
+     * the test CA through {@link Client.Builder#setRootCertificate(String)}, and runs with and without a connection
+     * pool. A case with a JVM option runs in a new JVM that does not enable the TLS version of the server: there the
+     * client must fail the handshake and send no query.
+     */
+    @Test(dataProvider = "testTlsHandshakeWithLocalServerProvider")
+    public void testTlsHandshakeWithLocalServer(String protocol, String group, boolean connectionPool,
+                                                String jvmOption) throws Exception {
+        if (jvmOption == null) {
+            LocalTlsServer.checkClient(protocol, group, connectionPool, false);
+            return;
+        }
+        Path output = Files.createTempFile("local-tls-", ".log");
+        try {
+            String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+            Process process = new ProcessBuilder(java, jvmOption, "-cp", System.getProperty("java.class.path"),
+                    LocalTlsServer.class.getName(), protocol, String.valueOf(group), String.valueOf(connectionPool),
+                    "mustFail")
+                    .redirectErrorStream(true)
+                    .redirectOutput(output.toFile())
+                    .start();
+            boolean exited = process.waitFor(60, TimeUnit.SECONDS);
+            if (!exited) {
+                process.destroyForcibly().waitFor();
+            }
+            if (!exited || process.exitValue() != 0) {
+                Assert.fail("The case failed in a new JVM with " + jvmOption + (exited ? "" : " (timeout)") + ":\n"
+                        + new String(Files.readAllBytes(output), StandardCharsets.UTF_8));
+            }
+        } finally {
+            Files.deleteIfExists(output);
+        }
     }
 
     @Test
@@ -1300,6 +1404,338 @@ public class HttpAPIClientHelperTest {
         @Override
         public InputStream getInputStream() {
             return rest;
+        }
+    }
+
+    /**
+     * A local HTTPS server for {@link #testTlsHandshakeWithLocalServer} that accepts only one TLS version and, when a
+     * group is given, only that named group (through algorithm constraints). It counts the connections when it reads
+     * their first bytes, keeps the body of each request, and answers each request with {@code 1}. Its certificates
+     * for localhost come from a test CA that is made once: RSA, and also EC on a server without a group limit.
+     */
+    static final class LocalTlsServer implements AutoCloseable {
+        /** The default named groups of JDK 11 to 19. */
+        private static final String[] JDK11_NAMED_GROUPS = {"x25519", "secp256r1", "secp384r1", "secp521r1", "x448",
+                "ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192"};
+
+        private static SSLContext rsaServerContext;
+        private static SSLContext rsaAndEcServerContext;
+        private static SSLContext clientContext;
+        private static String caPem;
+
+        final AtomicInteger connections = new AtomicInteger();
+        final List<String> requests = new CopyOnWriteArrayList<>();
+        private final HttpsServer server;
+
+        LocalTlsServer(String protocol, String group, boolean ecCertificate) throws Exception {
+            AlgorithmConstraints onlyGroup = group == null ? null : onlyGroup(group);
+            server = HttpsServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+            server.setHttpsConfigurator(new HttpsConfigurator(serverContext(ecCertificate)) {
+                @Override
+                public void configure(HttpsParameters params) {
+                    // Called for each connection, when the server reads its first bytes.
+                    connections.incrementAndGet();
+                    SSLParameters parameters = new SSLParameters();
+                    parameters.setProtocols(new String[]{protocol});
+                    parameters.setCipherSuites(getSSLContext().getSupportedSSLParameters().getCipherSuites());
+                    if (onlyGroup != null) {
+                        parameters.setAlgorithmConstraints(onlyGroup);
+                    }
+                    params.setSSLParameters(parameters);
+                }
+            });
+            server.createContext("/", exchange -> {
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                try (InputStream in = exchange.getRequestBody()) {
+                    byte[] buffer = new byte[1024];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        body.write(buffer, 0, read);
+                    }
+                }
+                requests.add(body.toString("UTF-8"));
+                byte[] answer = "1\n".getBytes(StandardCharsets.US_ASCII);
+                exchange.getResponseHeaders().add(ClickHouseHttpProto.HEADER_QUERY_ID, UUID.randomUUID().toString());
+                exchange.sendResponseHeaders(HttpStatus.SC_OK, answer.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(answer);
+                }
+            });
+            server.start();
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+
+        /**
+         * Runs one case of {@link #testTlsHandshakeWithLocalServer} in a new JVM whose sockets must fail the handshake:
+         * protocol, group, connection pool.
+         */
+        public static void main(String[] args) {
+            try {
+                checkClient(args[0], "null".equals(args[1]) ? null : args[1], Boolean.parseBoolean(args[2]), true);
+            } catch (Throwable t) {
+                t.printStackTrace();
+                System.exit(1);
+            }
+            System.exit(0);
+        }
+
+        /** One case of {@link #testTlsHandshakeWithLocalServer} in this JVM. */
+        static void checkClient(String protocol, String group, boolean connectionPool, boolean jdkMustFail)
+                throws Exception {
+            String server = "a server with only " + protocol + (group == null ? "" : " and " + group)
+                    + (connectionPool ? "" : ", no connection pool");
+            boolean jdkOffers;
+            try (SSLSocket jdk = jdkSocket()) {
+                jdkOffers = Arrays.asList(jdk.getEnabledProtocols()).contains(protocol)
+                        && (group == null || containsIgnoreCase(jdkNamedGroups(), group));
+            }
+            boolean ecCertificate = group == null;
+            SSLException reference = jdkHandshake(protocol, group, ecCertificate, null);
+            if (reference != null && jdkOffers) {
+                // A JVM setting can disable a group that the JDK offers (jdk.tls.disabledAlgorithms, a DH key size).
+                // Then a socket of the JDK that offers only that group also fails without a group limit of the
+                // server, and the client must fail too.
+                SSLException withoutLimit = jdkHandshake(protocol, null, ecCertificate, null);
+                if (withoutLimit != null) {
+                    throw new AssertionError("A socket of the JDK did not complete the handshake with the test server"
+                            + " without a group limit (" + server + ")", withoutLimit);
+                }
+                if (group == null || jdkHandshake(protocol, null, ecCertificate, onlyGroup(group)) == null) {
+                    throw new AssertionError("The test server rejects " + (group == null ? protocol : group) + " ("
+                            + server + ")", reference);
+                }
+            }
+            boolean jdkCompletes = reference == null;
+            if (jdkCompletes && (!jdkOffers || jdkMustFail)) {
+                throw new AssertionError("A socket of the JDK completed the handshake with " + server + ", but "
+                        + (jdkOffers ? "the JVM option must prevent it" : "it does not offer " + protocol + " or "
+                        + group));
+            }
+            if (jdkCompletes && group != null
+                    && jdkHandshake(protocol, group, ecCertificate, withoutGroup(group)) == null) {
+                throw new AssertionError("A socket of the JDK without " + group + " completed the handshake with "
+                        + server);
+            }
+
+            String answer = null;
+            Exception failure = null;
+            LocalTlsServer localServer = new LocalTlsServer(protocol, group, ecCertificate);
+            // An IP address when the handshake must fail: after a failed handshake, the client tries the next address
+            // of a host name (localhost can have two).
+            String host = jdkCompletes ? "localhost" : "127.0.0.1";
+            try (Client client = new Client.Builder()
+                    .addEndpoint("https://" + host + ":" + localServer.server.getAddress().getPort())
+                    .setUsername("default")
+                    .setPassword("")
+                    .setRootCertificate(caPem)
+                    .enableConnectionPool(connectionPool)
+                    .compressClientRequest(false)
+                    .compressServerResponse(false)
+                    .setConnectTimeout(LOCAL_TLS_TIMEOUT_MS)
+                    .setSocketTimeout(LOCAL_TLS_TIMEOUT_MS)
+                    .build()) {
+                // The query of Client.ping().
+                try (QueryResponse response = client.query("SELECT 1",
+                        new QuerySettings().setFormat(ClickHouseFormat.TabSeparated))
+                        .get(LOCAL_TLS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    ByteArrayOutputStream content = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[128];
+                    int read;
+                    while ((read = response.getInputStream().read(buffer)) != -1) {
+                        content.write(buffer, 0, read);
+                    }
+                    answer = content.toString("UTF-8");
+                } catch (Exception e) {
+                    failure = e;
+                }
+            } finally {
+                localServer.close();
+            }
+
+            boolean handshakeFailure = false;
+            boolean certificateFailure = false;
+            for (Throwable t = failure; t != null; t = t.getCause()) {
+                handshakeFailure |= t instanceof SSLHandshakeException;
+                certificateFailure |= t instanceof SSLPeerUnverifiedException || t instanceof CertificateException;
+            }
+            int connections = localServer.connections.get();
+            List<String> requests = localServer.requests;
+            String problem = null;
+            if (connections != 1) {
+                problem = connections + " TLS connections, expected 1";
+            } else if (jdkCompletes) {
+                if (failure != null) {
+                    problem = "the query failed";
+                } else if (!"1\n".equals(answer) || !requests.equals(Collections.singletonList("SELECT 1"))) {
+                    problem = "the queries " + requests + " and the answer " + answer
+                            + ", expected the query SELECT 1 and the answer 1";
+                }
+            } else if (!handshakeFailure || certificateFailure || !requests.isEmpty()) {
+                problem = "a socket of the JDK did not complete the handshake, but the client did not fail it with an"
+                        + " SSLHandshakeException without a certificate error (queries " + requests + ")";
+            }
+            if (problem != null) {
+                throw new AssertionError(problem + " with " + server, failure);
+            }
+        }
+
+        /**
+         * A TLS handshake of a socket of the JDK that trusts the test CA, with {@code constraints} when they are not
+         * {@code null}, with a new server of {@code protocol} and {@code group}. Returns {@code null} when the
+         * handshake completes, else its exception.
+         */
+        private static SSLException jdkHandshake(String protocol, String group, boolean ecCertificate,
+                                                 AlgorithmConstraints constraints) throws Exception {
+            try (LocalTlsServer reference = new LocalTlsServer(protocol, group, ecCertificate);
+                 SSLSocket socket = (SSLSocket) clientContext.getSocketFactory().createSocket()) {
+                socket.connect(reference.server.getAddress(), (int) LOCAL_TLS_TIMEOUT_MS);
+                socket.setSoTimeout((int) LOCAL_TLS_TIMEOUT_MS);
+                if (constraints != null) {
+                    SSLParameters parameters = socket.getSSLParameters();
+                    parameters.setAlgorithmConstraints(constraints);
+                    socket.setSSLParameters(parameters);
+                }
+                socket.startHandshake();
+                return null;
+            } catch (SSLException e) {
+                return e;
+            }
+        }
+
+        /** An unconnected client socket of a new SSL context of this JDK. */
+        private static SSLSocket jdkSocket() throws Exception {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, null, null);
+            return (SSLSocket) context.getSocketFactory().createSocket();
+        }
+
+        /**
+         * The named groups that {@link #jdkSocket()} offers: {@code SSLParameters.getNamedGroups()} on Java 20 and
+         * later (called by reflection because the module builds for Java 8), else the system property
+         * {@code jdk.tls.namedGroups}, else {@link #JDK11_NAMED_GROUPS}.
+         */
+        static String[] jdkNamedGroups() throws Exception {
+            try (SSLSocket socket = jdkSocket()) {
+                String[] groups = (String[]) SSLParameters.class.getMethod("getNamedGroups")
+                        .invoke(socket.getSSLParameters());
+                if (groups != null) {
+                    return groups;
+                }
+            } catch (NoSuchMethodException e) {
+                // before Java 20
+            }
+            String property = System.getProperty("jdk.tls.namedGroups", "").replace("\"", "").trim();
+            return property.isEmpty() ? JDK11_NAMED_GROUPS.clone() : property.split("\\s*,\\s*");
+        }
+
+        private static synchronized SSLContext serverContext(boolean withEc) throws Exception {
+            if (rsaServerContext == null) {
+                KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
+                rsa.initialize(2048);
+                KeyPair caKeys = rsa.generateKeyPair();
+                X509Certificate ca = certificate("CN=ClickHouse Java Test CA", caKeys.getPublic(), caKeys, true);
+                KeyPair rsaKeys = rsa.generateKeyPair();
+                KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
+                ec.initialize(new ECGenParameterSpec("secp256r1"));
+                KeyPair ecKeys = ec.generateKeyPair();
+                Certificate[] rsaChain = {certificate("CN=localhost", rsaKeys.getPublic(), caKeys, false), ca};
+                Certificate[] ecChain = {certificate("CN=localhost", ecKeys.getPublic(), caKeys, false), ca};
+                rsaServerContext = serverContext(rsaKeys, rsaChain, null, null);
+                rsaAndEcServerContext = serverContext(rsaKeys, rsaChain, ecKeys, ecChain);
+                KeyStore trustStore = KeyStore.getInstance("PKCS12");
+                trustStore.load(null, null);
+                trustStore.setCertificateEntry("ca", ca);
+                TrustManagerFactory trustManagers =
+                        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+                trustManagers.init(trustStore);
+                clientContext = SSLContext.getInstance("TLS");
+                clientContext.init(null, trustManagers.getTrustManagers(), null);
+                caPem = "-----BEGIN CERTIFICATE-----\n"
+                        + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(ca.getEncoded())
+                        + "\n-----END CERTIFICATE-----\n";
+            }
+            return withEc ? rsaAndEcServerContext : rsaServerContext;
+        }
+
+        private static SSLContext serverContext(KeyPair rsaKeys, Certificate[] rsaChain, KeyPair ecKeys,
+                                                Certificate[] ecChain) throws Exception {
+            char[] password = "changeit".toCharArray();
+            KeyStore keyStore = KeyStore.getInstance("PKCS12");
+            keyStore.load(null, null);
+            keyStore.setKeyEntry("rsa", rsaKeys.getPrivate(), password, rsaChain);
+            if (ecKeys != null) {
+                keyStore.setKeyEntry("ec", ecKeys.getPrivate(), password, ecChain);
+            }
+            KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            keyManagers.init(keyStore, password);
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(keyManagers.getKeyManagers(), null, null);
+            return context;
+        }
+
+        /** A certificate signed by {@code issuer}: the CA when {@code ca}, else a server certificate for localhost. */
+        private static X509Certificate certificate(String subject, PublicKey key, KeyPair issuer, boolean ca)
+                throws Exception {
+            long now = System.currentTimeMillis();
+            JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+                    new X500Name("CN=ClickHouse Java Test CA"), BigInteger.valueOf(now).add(BigInteger.valueOf(
+                            new SecureRandom().nextInt(Integer.MAX_VALUE))), new Date(now - 60_000L),
+                    new Date(now + 86_400_000L), new X500Name(subject), key);
+            builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(ca));
+            if (!ca) {
+                builder.addExtension(Extension.subjectAlternativeName, false,
+                        new GeneralNames(new GeneralName(GeneralName.dNSName, "localhost")));
+            }
+            return new JcaX509CertificateConverter().getCertificate(
+                    builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(issuer.getPrivate())));
+        }
+
+        /** Algorithm constraints that permit {@code group} and no other named group. */
+        private static AlgorithmConstraints onlyGroup(String group) throws Exception {
+            List<String> groups = new ArrayList<>(Arrays.asList(jdkNamedGroups()));
+            groups.addAll(Arrays.asList(JDK11_NAMED_GROUPS));
+            String[] known = groups.toArray(new String[0]);
+            return keyAgreementConstraints(name -> name.equalsIgnoreCase(group) || !containsIgnoreCase(known, name));
+        }
+
+        /** Algorithm constraints that do not permit {@code group}. */
+        private static AlgorithmConstraints withoutGroup(String group) {
+            return keyAgreementConstraints(name -> !name.equalsIgnoreCase(group));
+        }
+
+        /** Algorithm constraints that permit a key agreement only when {@code permitted} accepts its name. */
+        private static AlgorithmConstraints keyAgreementConstraints(Predicate<String> permitted) {
+            return new AlgorithmConstraints() {
+                @Override
+                public boolean permits(Set<CryptoPrimitive> primitives, String algorithm,
+                                       AlgorithmParameters parameters) {
+                    return !primitives.contains(CryptoPrimitive.KEY_AGREEMENT) || permitted.test(algorithm);
+                }
+
+                @Override
+                public boolean permits(Set<CryptoPrimitive> primitives, Key key) {
+                    return true;
+                }
+
+                @Override
+                public boolean permits(Set<CryptoPrimitive> primitives, String algorithm, Key key,
+                                       AlgorithmParameters parameters) {
+                    return permits(primitives, algorithm, parameters);
+                }
+            };
+        }
+
+        private static boolean containsIgnoreCase(String[] values, String value) {
+            for (String v : values) {
+                if (v.equalsIgnoreCase(value)) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }
