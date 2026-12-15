@@ -132,9 +132,10 @@ jobs:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
           JDK27_HOME: ${{ steps.jdk27.outputs.path }}
         # Each case logs one PQ-TLS line for its one TLS connection. The step fails unless each case logged exactly one
-        # line, with TLS 1.3, and the hybrid-only case with X25519MLKEM768, and the log has no other PQ-TLS record: a
-        # test that skipped, that ran again after a failed attempt, or that a change renamed out of the filter (Maven
-        # then runs no test and passes) fails it, and so does a record in another form.
+        # line, with TLS 1.3, and the hybrid-only case with X25519MLKEM768, the log has no other PQ-TLS record, and Maven
+        # reports one passed test for each case and no skip: a test that skipped (also after its log line), that ran
+        # again after a failed attempt, or that a change renamed out of the filter (Maven then runs no test and passes)
+        # fails it, and so does a record in another form.
         run: |
           set -o pipefail
           "$JDK27_HOME/bin/java" -version
@@ -164,6 +165,11 @@ jobs:
           expected=$(echo $cases | wc -w)
           if [ "$records" != "$expected" ]; then
             echo "::error::The TLS handshake tests logged $records PQ-TLS records on JDK 27, expected $expected"
+            ok=0
+          fi
+          # Each case is one test run, and none may skip: a skip after the log line passes Maven too.
+          if ! grep -aEq "^\[INFO\] Tests run: $expected, Failures: 0, Errors: 0, Skipped: 0$" "$log"; then
+            echo "::error::The TLS handshake tests on JDK 27 did not report $expected passed tests with no skip"
             ok=0
           fi
           [ "$ok" = "1" ]
