@@ -13,6 +13,7 @@ import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
+import org.bouncycastle.openssl.jcajce.JcaPKCS8Generator;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.testcontainers.containers.BindMode;
@@ -33,6 +34,7 @@ import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Security;
 import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
 import java.util.Date;
 import java.util.stream.Stream;
@@ -55,7 +57,8 @@ public class SecureServerSupport implements AutoCloseable {
 
     private static final int HTTP_PORT = 8123;
     private static final int HTTPS_PORT = 8443;
-    private static final long CERTIFICATE_DAYS_VALID = 365;
+    // The certificates exist only while the example runs, so a short lifetime is enough.
+    private static final long CERTIFICATE_DAYS_VALID = 1;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final String BC_PROVIDER = BouncyCastleProvider.PROVIDER_NAME;
 
@@ -89,6 +92,9 @@ public class SecureServerSupport implements AutoCloseable {
         writeClickHouseSslConfig(sslConfig);
         // The TLS material must be readable by the 'clickhouse' user inside the container,
         // while temp directories are created accessible to the current user only.
+        // The key is made readable by all users only because it is a throwaway key: it is valid
+        // for one day and is deleted when the example stops. Never do this with a real key
+        // (see the README for the manual setup).
         makeReadableByContainer(certDir);
         makeReadableByContainer(confDir);
 
@@ -136,12 +142,12 @@ public class SecureServerSupport implements AutoCloseable {
     }
 
     private static void generatePrivateCaAndServerCertificate(Path outputDir) throws Exception {
-        KeyPair caKeys = generateRsaKeyPair();
+        KeyPair caKeys = generateEcKeyPair();
         X500Name caSubject = new X500Name("CN=ExamplePrivateCA");
         X509Certificate caCertificate = generateCertificate(caSubject, caSubject,
                 caKeys.getPublic(), caKeys.getPrivate(), caKeys.getPublic(), true, null);
 
-        KeyPair serverKeys = generateRsaKeyPair();
+        KeyPair serverKeys = generateEcKeyPair();
         X500Name serverSubject = new X500Name("CN=localhost");
         GeneralNames serverSans = new GeneralNames(new GeneralName[]{
                 new GeneralName(GeneralName.dNSName, "localhost"),
@@ -152,12 +158,14 @@ public class SecureServerSupport implements AutoCloseable {
 
         writePemObject(outputDir.resolve("ca.crt"), caCertificate);
         writePemObject(outputDir.resolve("server.crt"), serverCertificate);
-        writePemObject(outputDir.resolve("server.key"), serverKeys.getPrivate());
+        // Write the key as unencrypted PKCS#8 ("BEGIN PRIVATE KEY"), which OpenSSL reads for every key type.
+        writePemObject(outputDir.resolve("server.key"), new JcaPKCS8Generator(serverKeys.getPrivate(), null));
     }
 
-    private static KeyPair generateRsaKeyPair() throws Exception {
-        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
-        keyPairGenerator.initialize(2048, SECURE_RANDOM);
+    private static KeyPair generateEcKeyPair() throws Exception {
+        // EC P-384 (secp384r1) keys, as recommended for new certificates until ML-DSA is available.
+        KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("EC");
+        keyPairGenerator.initialize(new ECGenParameterSpec("secp384r1"), SECURE_RANDOM);
         return keyPairGenerator.generateKeyPair();
     }
 
@@ -178,7 +186,7 @@ public class SecureServerSupport implements AutoCloseable {
         certBuilder.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCa));
         certBuilder.addExtension(Extension.keyUsage, true, new KeyUsage(isCa
                 ? KeyUsage.keyCertSign | KeyUsage.cRLSign
-                : KeyUsage.digitalSignature | KeyUsage.keyEncipherment));
+                : KeyUsage.digitalSignature));
 
         JcaX509ExtensionUtils extensionUtils = new JcaX509ExtensionUtils();
         certBuilder.addExtension(Extension.subjectKeyIdentifier, false,
@@ -189,7 +197,7 @@ public class SecureServerSupport implements AutoCloseable {
             certBuilder.addExtension(Extension.subjectAlternativeName, false, subjectAlternativeNames);
         }
 
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA")
+        ContentSigner signer = new JcaContentSignerBuilder("SHA384withECDSA")
                 .setProvider(BC_PROVIDER)
                 .build(issuerPrivateKey);
         X509Certificate certificate = new JcaX509CertificateConverter()
@@ -221,7 +229,7 @@ public class SecureServerSupport implements AutoCloseable {
                 + "            <privateKeyFile>/etc/clickhouse-server/certs/server.key</privateKeyFile>\n"
                 + "            <verificationMode>none</verificationMode>\n"
                 + "            <loadDefaultCAFile>true</loadDefaultCAFile>\n"
-                + "            <disableProtocols>sslv2,sslv3</disableProtocols>\n"
+                + "            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>\n"
                 + "            <preferServerCiphers>true</preferServerCiphers>\n"
                 + "        </server>\n"
                 + "    </openSSL>\n"
