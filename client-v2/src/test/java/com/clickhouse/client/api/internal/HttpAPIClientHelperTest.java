@@ -67,7 +67,6 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLPeerUnverifiedException;
-import javax.net.ssl.SSLProtocolException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.ByteArrayInputStream;
@@ -1708,8 +1707,7 @@ public class HttpAPIClientHelperTest {
             boolean handshakeFailure = false;
             boolean certificateFailure = false;
             for (Throwable t = failure; t != null; t = t.getCause()) {
-                handshakeFailure |= t instanceof SSLHandshakeException || t instanceof SSLProtocolException
-                        || t instanceof SocketException && !(t instanceof ConnectException);
+                handshakeFailure |= t instanceof SSLHandshakeException;
                 certificateFailure |= t instanceof SSLPeerUnverifiedException || t instanceof CertificateException;
             }
             int connections = localServer.connections.get();
@@ -1732,8 +1730,7 @@ public class HttpAPIClientHelperTest {
                 }
             } else if (!handshakeFailure || certificateFailure || !requests.isEmpty()) {
                 problem = "a socket of the JDK did not complete the handshake, but the client did not fail it with an"
-                        + " SSLHandshakeException, SSLProtocolException or a reset, without a certificate error"
-                        + " (queries " + requests + ")";
+                        + " SSLHandshakeException without a certificate error (queries " + requests + ")";
             }
             if (problem != null) {
                 throw new AssertionError(problem + " with " + server, failure);
