@@ -1946,11 +1946,21 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * Java 8.
      */
     private static String[] jdkNamedGroups() throws Exception {
-        SSLContext context = SSLContext.getInstance("TLS");
-        context.init(null, null, null);
-        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket()) {
+        try (SSLSocket socket = jdkSocket()) {
             return namedGroups(socket);
         }
+    }
+
+    /** An unconnected socket of a new SSL context of this JDK. */
+    private static SSLSocket jdkSocket() throws Exception {
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(null, null, null);
+        return (SSLSocket) context.getSocketFactory().createSocket();
+    }
+
+    private static String constraintsClass(SSLSocket socket) {
+        Object constraints = socket.getSSLParameters().getAlgorithmConstraints();
+        return constraints == null ? "none" : constraints.getClass().getName();
     }
 
     private static String[] namedGroups(SSLSocket socket) {
@@ -1993,8 +2003,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * Builds a client and runs one query with {@link TlsObserver} installed, logs one PQ-TLS line for each completed
-     * handshake, and then checks: the query worked; the client used one SSL context; exactly one TLS connection, and
-     * its handshake completed; TLS 1.3; the offered named groups (Java 20 and later): without {@code onlyGroup}, the
+     * handshake, and then checks: the query worked; the client created one SSL context (none for {@code user-context})
+     * and no SSL engine; exactly one TLS connection, through the client's context, and its handshake completed;
+     * TLS 1.3; the offered named groups (Java 20 and later): without {@code onlyGroup}, the
      * JDK default, X25519, and from JDK 27 X25519MLKEM768; with it, only that group; for {@code user-context}, the
      * list of the test's context. So a client that changes a list fails. A failure gives only the exception types,
      * because their messages can contain the host name.
@@ -2003,13 +2014,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
         String[] jdkGroups = jdkNamedGroups();
         String[] expectedGroups = onlyGroup == null ? null : new String[]{onlyGroup};
         boolean userContext = "user-context".equals(endpointForm);
-        if (userContext) {
-            if (jdkGroups == null || jdkGroups.length < 2) {
-                throw new SkipException("Needs Java 20 or later (SSLParameters.setNamedGroups)");
-            }
+        if (userContext && jdkGroups != null) {
+            // Before Java 20 the test cannot set a list: the case then checks the rest.
             expectedGroups = jdkGroups.clone();
-            expectedGroups[0] = jdkGroups[1];
-            expectedGroups[1] = jdkGroups[0];
+            if (expectedGroups.length > 1) {
+                expectedGroups[0] = jdkGroups[1];
+                expectedGroups[1] = jdkGroups[0];
+            }
         }
         String logFields = tlsLogFields(jdkGroups);
         String connection = (onlyGroup != null ? "only " + onlyGroup + " offered"
@@ -2020,15 +2031,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
         List<SSLSocket> sockets = new ArrayList<>();
         // The observer stays installed until the query ends, so that a second SSL context of the client also counts.
         try (TlsObserver observer = new TlsObserver(userContext ? null : expectedGroups)) {
-            List<ObservingContextSpi> contexts = new ArrayList<>();
+            ObservingContextSpi userSpi = null;
             if (userContext) {
-                ObservingContextSpi spi = new ObservingContextSpi(
-                        SSLContext.getInstance("TLS", observer.delegate), expectedGroups);
-                SSLContext context = new SSLContext(spi, observer.delegate, "TLS") {
+                userSpi = new ObservingContextSpi(SSLContext.getInstance("TLS", observer.delegate), expectedGroups);
+                SSLContext context = new SSLContext(userSpi, observer.delegate, "TLS") {
                 };
                 context.init(null, null, null);
                 builder.setSSLContext(context);
-                contexts.add(spi);
             }
             try (Client client = builder.build()) {
                 try {
@@ -2040,8 +2049,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     }
                     queryFailure = causes.toString();
                 }
-                contexts.addAll(observer.contexts);
+                List<ObservingContextSpi> contexts = new ArrayList<>(observer.contexts);
+                contexts.add(observer.defaultContext);
+                if (userSpi != null) {
+                    contexts.add(userSpi);
+                }
                 int failed = 0;
+                int engines = 0;
                 for (ObservingContextSpi context : contexts) {
                     for (SSLSocket socket : context.sockets) {
                         sockets.add(socket);
@@ -2057,18 +2071,32 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         LOGGER.info("PQ-TLS protocol=https tls={} group={}{}", protocol,
                                 onlyGroupKept ? onlyGroup : "unknown", logFields);
                     }
+                    engines += context.engines.get();
                 }
                 if (queryFailure != null) {
                     fail("Query failed with " + connection + ": " + queryFailure);
                 }
-                assertEquals(contexts.size(), 1, "SSL contexts that the client used with " + connection);
+                assertEquals(observer.contexts.size(), userContext ? 0 : 1,
+                        "SSL contexts that the client created with " + connection);
+                assertEquals(engines, 0, "SSL engines that the client created with " + connection);
                 assertEquals(sockets.size(), 1, "TLS connections for one query with " + connection
                         + ", " + failed + " with a handshake that did not complete");
                 assertEquals(failed, 0, "TLS handshakes that did not complete with " + connection);
+                ObservingContextSpi expected = userContext ? userSpi : observer.contexts.get(0);
+                assertEquals(expected.sockets.size(), 1, "TLS connections through the SSL context of the client with "
+                        + connection);
             }
         }
         SSLSocket socket = sockets.get(0);
         assertEquals(socket.getSession().getProtocol(), "TLSv1.3", "TLS version with " + connection);
+        // JSSE applies algorithm constraints when it builds the ClientHello, so they can remove an offered group that
+        // getNamedGroups() still lists: the client's socket must have the constraints of a socket of a new SSL context.
+        String jdkConstraints;
+        try (SSLSocket jdk = jdkSocket()) {
+            jdkConstraints = constraintsClass(jdk);
+        }
+        assertEquals(constraintsClass(socket), jdkConstraints,
+                "Algorithm constraints of the client's socket with " + connection);
         String[] offered = namedGroups(socket);
         if (offered == null) {
             return;
@@ -2091,28 +2119,47 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * A security provider that is first in the provider list while the test builds a client and runs its query, so
-     * that an {@code SSLContext.getInstance("TLS")} of the client gives an {@link ObservingContextSpi}: the client's
-     * own SSL context, built from the client's configuration, that keeps the client sockets. The context delegates
-     * to the provider that the JVM uses without this one.
+     * that each {@code SSLContext.getInstance} of the client (for every SSL context name of the JDK provider) gives
+     * an {@link ObservingContextSpi}: the client's own SSL context, built from the client's configuration, that keeps
+     * the client sockets. For the same time, the default SSL context of the JVM ({@code SSLContext.getDefault()})
+     * is a wrapper that keeps its sockets too. The contexts delegate to the provider that the JVM uses without this
+     * one.
      */
     private static final class TlsObserver extends Provider implements AutoCloseable {
         private static final String NAME = "ClickHouseTestTlsObserver";
+        private static final String[] PROTOCOLS = {"TLS", "TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3", "SSL", "SSLv3"};
         private final Provider delegate;
+        private final SSLContext previousDefault;
+        private final ObservingContextSpi defaultContext;
         private final List<ObservingContextSpi> contexts = new CopyOnWriteArrayList<>();
 
         @SuppressWarnings("deprecation")
         TlsObserver(String[] groups) throws NoSuchAlgorithmException {
             super(NAME, 1.0, "Keeps the client sockets of a TLS handshake test");
             delegate = SSLContext.getInstance("TLS").getProvider();
-            putService(new Service(this, "SSLContext", "TLS", ObservingContextSpi.class.getName(), null, null) {
-                @Override
-                public Object newInstance(Object constructorParameter) throws NoSuchAlgorithmException {
-                    ObservingContextSpi spi = new ObservingContextSpi(SSLContext.getInstance("TLS", delegate), groups);
-                    contexts.add(spi);
-                    return spi;
+            for (String protocol : PROTOCOLS) {
+                try {
+                    SSLContext.getInstance(protocol, delegate);
+                } catch (NoSuchAlgorithmException e) {
+                    continue;
                 }
+                putService(new Service(this, "SSLContext", protocol, ObservingContextSpi.class.getName(), null, null) {
+                    @Override
+                    public Object newInstance(Object constructorParameter) throws NoSuchAlgorithmException {
+                        ObservingContextSpi spi = new ObservingContextSpi(SSLContext.getInstance(protocol, delegate),
+                                groups);
+                        contexts.add(spi);
+                        return spi;
+                    }
+                });
+            }
+            previousDefault = SSLContext.getDefault();
+            defaultContext = new ObservingContextSpi(previousDefault, groups);
+            SSLContext.setDefault(new SSLContext(defaultContext, previousDefault.getProvider(),
+                    previousDefault.getProtocol()) {
             });
             if (Security.insertProviderAt(this, 1) == -1) {
+                SSLContext.setDefault(previousDefault);
                 throw new IllegalStateException("The provider " + NAME + " is installed already");
             }
         }
@@ -2120,18 +2167,20 @@ public class HttpTransportTests extends BaseIntegrationTest {
         @Override
         public void close() {
             Security.removeProvider(NAME);
+            SSLContext.setDefault(previousDefault);
         }
     }
 
     /**
      * An SSL context that delegates to {@code delegate}, except that its client sockets come from a factory that
-     * keeps them. With {@code groups}, each socket offers only those key exchange groups
+     * keeps them, and that it counts the SSL engines that it creates. With {@code groups}, each socket offers only those key exchange groups
      * ({@code SSLParameters.setNamedGroups}, Java 20+).
      */
     private static final class ObservingContextSpi extends SSLContextSpi {
         private final SSLContext delegate;
         private final String[] groups;
         private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
+        private final AtomicInteger engines = new AtomicInteger();
 
         ObservingContextSpi(SSLContext delegate, String[] groups) {
             this.delegate = delegate;
@@ -2156,11 +2205,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         @Override
         protected SSLEngine engineCreateSSLEngine() {
+            engines.incrementAndGet();
             return delegate.createSSLEngine();
         }
 
         @Override
         protected SSLEngine engineCreateSSLEngine(String host, int port) {
+            engines.incrementAndGet();
             return delegate.createSSLEngine(host, port);
         }
 
