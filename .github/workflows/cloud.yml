@@ -144,7 +144,8 @@ jobs:
         # host (cloud=), and those of the hybrid-only case with X25519MLKEM768, the log has no other PQ-TLS record, and
         # Maven reports one passed test for each case and no skip: a test that skipped (also after its log lines), that
         # ran again after a failed attempt, or that a change renamed out of the filter (Maven then runs no test and
-        # passes) fails it, and so does a record in another form.
+        # passes) fails it, and so does a record in another form. A record is a whole log line: the prefix of the test's
+        # logger (src/test/resources/simplelogger.properties), the record, and no other field after it.
         run: |
           set -o pipefail
           "$JDK27_HOME/bin/java" -version
@@ -157,6 +158,7 @@ jobs:
           per_case=2
           cases="options url unpooled user-context user-context-hybrid user-context-cipher-suites cipher-suites"
           cases="$cases unpooled-cipher-suites sni ca-certificate hybrid-only"
+          prefix='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}:[0-9]{3} [+-][0-9]{4} \[main\] INFO HttpTransportTests - '
           for case in $cases; do
             group='[^ ]+'
             want='TLS 1.3 and cloud=<provider>/<region>'
@@ -164,8 +166,8 @@ jobs:
               group='X25519MLKEM768'
               want='TLS 1.3, X25519MLKEM768 and cloud=<provider>/<region>'
             fi
-            lines=$(grep -Eac "PQ-TLS protocol=https .* case=$case( |$)" "$log" || true)
-            good=$(grep -Eac "PQ-TLS protocol=https tls=TLSv1\.3 group=$group .* cloud=[a-z0-9-]+/[a-z0-9-]+ strict=1 case=$case( |$)" "$log" || true)
+            lines=$(grep -Eac "${prefix}PQ-TLS protocol=https .* case=${case}\$" "$log" || true)
+            good=$(grep -Eac "${prefix}PQ-TLS protocol=https tls=TLSv1\.3 group=$group .* cloud=[a-z0-9-]+/[a-z0-9-]+ strict=1 case=${case}\$" "$log" || true)
             if [ "$lines" != "$per_case" ] || [ "$good" != "$per_case" ]; then
               echo "::error::TLS handshake case $case on JDK 27: $lines PQ-TLS lines, $good with $want, expected exactly $per_case"
               ok=0
