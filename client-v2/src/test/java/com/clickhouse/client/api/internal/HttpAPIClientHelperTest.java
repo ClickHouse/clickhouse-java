@@ -104,8 +104,6 @@ import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Security;
-import java.security.cert.CertPathBuilderException;
-import java.security.cert.CertPathValidatorException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
@@ -429,8 +427,10 @@ public class HttpAPIClientHelperTest {
             cases.add(new Object[]{"TLSv1.2", null, false, connectionPool, null, false});
             cases.add(new Object[]{"TLSv1.2", null, true, connectionPool, "-Djdk.tls.client.protocols=TLSv1.3", true});
             cases.add(new Object[]{"TLSv1.3", null, true, connectionPool, "-Djdk.tls.client.protocols=TLSv1.2", true});
-            cases.add(new Object[]{"TLSv1.3", "secp384r1", false, connectionPool,
-                    "-Djdk.tls.namedGroups=x25519,secp384r1", false});
+            for (String configured : new String[]{"x25519", "secp384r1"}) {
+                cases.add(new Object[]{"TLSv1.3", configured, false, connectionPool,
+                        "-Djdk.tls.namedGroups=x25519,secp384r1", false});
+            }
             cases.add(new Object[]{"TLSv1.3", laterGroup, false, connectionPool, LocalTlsServer.CLIENT_FIRST, false});
         }
         return cases.toArray(new Object[0][]);
@@ -1447,11 +1447,6 @@ public class HttpAPIClientHelperTest {
         private static final String[] OPTIONS_NOT_FOR_NEW_JVM = {"-javaagent", "-agentlib", "-agentpath", "-Xrunjdwp",
                 "-Dcom.sun.management.jmxremote", "-XX:StartFlightRecording"};
 
-        /** JVM settings that limit the cipher suites or the signature schemes of TLS. */
-        private static final String[] JVM_TLS_ALGORITHM_PROPERTIES = {"jdk.tls.client.cipherSuites",
-                "jdk.tls.server.cipherSuites", "https.cipherSuites", "jdk.tls.client.SignatureSchemes",
-                "jdk.tls.server.SignatureSchemes"};
-
         private enum Expect { COMPLETE, TLS_FAILURE, UNTRUSTED }
 
         private static Map<String, String> jvmStartSettings;
@@ -1613,6 +1608,7 @@ public class HttpAPIClientHelperTest {
                 throws Exception {
             HttpsServer bound = bind();
             LocalTlsServer localServer = clientFirst ? null : new LocalTlsServer(protocol, group, ecCertificate, bound);
+            String providers = Arrays.toString(Security.getProviders());
             String answer = null;
             Exception failure = null;
             try (Client client = newClient(expected == Expect.COMPLETE ? "localhost" : "127.0.0.1",
@@ -1629,7 +1625,7 @@ public class HttpAPIClientHelperTest {
             if (localServer == null) {
                 throw new AssertionError("The client or the server could not be made (" + server + ")", failure);
             }
-            checkResult(localServer, expected, answer, failure, startSettings, defaultContext, server);
+            checkResult(localServer, expected, answer, failure, startSettings, defaultContext, providers, server);
         }
 
         private static String describe(String protocol, String group, boolean ecCertificate, boolean connectionPool) {
@@ -1713,24 +1709,28 @@ public class HttpAPIClientHelperTest {
 
         /**
          * Fails when the query to {@code localServer} did not give the expected result, with one TLS connection, or
-         * when the TLS settings of the JVM (and the default SSL context, when it is not {@code null}) changed.
+         * when the TLS settings of the JVM (and the default SSL context, when it is not {@code null}) changed, or the
+         * security providers differ from {@code providers}, the providers before the client.
          */
         private static void checkResult(LocalTlsServer localServer, Expect expected, String answer,
                                         Exception failure, Map<String, String> startSettings,
-                                        SSLContext defaultContext, String server) throws Exception {
+                                        SSLContext defaultContext, String providers, String server) throws Exception {
             boolean handshakeFailure = false;
-            boolean certificateFailure = false;
-            boolean untrusted = false;
+            boolean peerUnverified = false;
+            boolean certificateError = false;
             for (Throwable t = failure; t != null; t = t.getCause()) {
                 handshakeFailure |= t instanceof SSLHandshakeException;
-                certificateFailure |= t instanceof SSLPeerUnverifiedException || t instanceof CertificateException;
-                untrusted |= t instanceof CertPathBuilderException || t instanceof CertPathValidatorException;
+                peerUnverified |= t instanceof SSLPeerUnverifiedException;
+                certificateError |= t instanceof CertificateException;
             }
             int connections = localServer.connections.get();
             List<String> requests = localServer.requests;
             List<String> changed = changedSettings(startSettings);
             if (defaultContext != null && SSLContext.getDefault() != defaultContext) {
                 changed.add("default SSL context");
+            }
+            if (!Arrays.toString(Security.getProviders()).equals(providers)) {
+                changed.add("security providers since the client was made");
             }
             String problem = null;
             if (!changed.isEmpty()) {
@@ -1744,8 +1744,8 @@ public class HttpAPIClientHelperTest {
                     problem = "the queries " + requests + " and the answer " + answer
                             + ", expected the query SELECT 1 and the answer 1";
                 }
-            } else if (expected == Expect.UNTRUSTED ? !handshakeFailure || !untrusted || !requests.isEmpty()
-                    : !handshakeFailure || certificateFailure || !requests.isEmpty()) {
+            } else if (!handshakeFailure || peerUnverified || !requests.isEmpty()
+                    || certificateError != (expected == Expect.UNTRUSTED)) {
                 problem = "the client did not fail the handshake with an SSLHandshakeException "
                         + (expected == Expect.UNTRUSTED ? "for a certificate that no CA that it trusts signed"
                         : "without a certificate error, as a socket of the JDK did") + " (queries " + requests + ")";
@@ -1817,8 +1817,8 @@ public class HttpAPIClientHelperTest {
 
         /** Whether a JVM setting limits the cipher suites or the signature schemes of TLS. */
         private static boolean tlsAlgorithmsLimited() {
-            for (String name : JVM_TLS_ALGORITHM_PROPERTIES) {
-                if (System.getProperty(name) != null) {
+            for (String name : JVM_TLS_SYSTEM_PROPERTIES) {
+                if (name.matches(".*(cipherSuites|SignatureSchemes)") && System.getProperty(name) != null) {
                     return true;
                 }
             }
