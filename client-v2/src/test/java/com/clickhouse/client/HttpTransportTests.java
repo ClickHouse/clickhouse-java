@@ -1876,8 +1876,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
     /**
      * Strict mode of {@link #testTlsHandshakeWithCloud()} ({@code CH_EXPECT_HYBRID_KEX=1}, for a service that is
      * known to be hybrid): a connection that offers only X25519MLKEM768, so that its handshake completes only with
-     * that group. Each TLS handshake must complete, with no retry. Skipped when strict mode is off, and on a JDK
-     * that does not offer the group by default.
+     * that group. Each TLS handshake must complete, also one that fails before the client tries the next address.
+     * Skipped when strict mode is off, and on a JDK that does not offer the group by default.
      */
     @Test(groups = {"integration"})
     public void testTlsHandshakeWithCloudHybridOnly() {
@@ -1941,23 +1941,19 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     /**
      * Runs a query through the client's HTTP transport with {@code context}, and returns the TLS version of each
-     * completed handshake. With {@code onlyGroup}, the client does not retry and each handshake must complete. A
-     * failure gives only the exception types, because their messages can contain the host name, and the log line
-     * fields.
+     * completed handshake. With {@code onlyGroup}, each handshake must complete. A failure gives only the exception
+     * types, because their messages can contain the host name, and the log line fields.
      */
     private List<String> tlsHandshake(SSLContext context, String onlyGroup, String logFields) {
         ObservingSocketFactory observer = new ObservingSocketFactory(context, onlyGroup);
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         String connection = onlyGroup == null ? "the default TLS settings" : "only " + onlyGroup + " offered";
-        Client.Builder builder = new Client.Builder()
+        try (Client client = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), true)
                 .setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setSSLContext(observer.context());
-        if (onlyGroup != null) {
-            builder.setMaxRetries(0);
-        }
-        try (Client client = builder.build()) {
+                .setSSLContext(observer.context())
+                .build()) {
             assertEquals(client.queryAll("SELECT 1").size(), 1);
             List<String> versions = new ArrayList<>();
             int failed = 0;
@@ -1971,6 +1967,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
             Assert.assertFalse(versions.isEmpty(), "No completed TLS handshake with " + connection);
+            if (failed > 0) {
+                LOGGER.info("{} TLS handshake(s) with {} did not complete, before a completed one", failed, connection);
+            }
             if (onlyGroup != null) {
                 assertEquals(failed, 0, "TLS handshakes that failed with " + connection);
             }
