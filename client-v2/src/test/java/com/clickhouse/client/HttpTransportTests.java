@@ -2089,7 +2089,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     for (SSLSocket socket : context.sockets) {
                         sockets.add(socket);
                         // A socket whose handshake did not complete has the null session of JSSE (protocol NONE).
-                        // Its line makes the line check of the Cloud job fail also when a retry of the test passes.
                         String protocol = socket.getSession().getProtocol();
                         if ("NONE".equals(protocol)) {
                             failed++;
