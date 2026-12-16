@@ -41,13 +41,16 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
+import java.util.function.Predicate;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
@@ -788,47 +791,39 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt");
             Assert.assertTrue(rs.next());
             rs.close();
-            assertMethodsThrowClosedException(rs);
-
-            Calendar cal = Calendar.getInstance();
-            Map<String, Callable<?>> readByIndex = new LinkedHashMap<>();
-            readByIndex.put("getBytes(0)", () -> rs.getBytes(0));
-            readByIndex.put("getBinaryStream(0)", () -> rs.getBinaryStream(0));
-            readByIndex.put("getTimestamp(0, cal)", () -> rs.getTimestamp(0, cal));
-            assertGettersThrowSQLException(readByIndex, "ResultSet is closed.", ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+            Set<String> readsByIndex = new HashSet<>(Arrays.asList("getBytes(int)", "getBinaryStream(int)",
+                    "getTimestamp(int)", "getTimestamp(int,Calendar)", "getCharacterStream(int)"));
+            assertMethodsThrowClosedException(rs, readsByIndex::contains);
         }
     }
 
     /**
-     * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
-     * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an unknown label. With an
-     * index out of range, a method that only calls its label counterpart converts the index first, so each method
-     * throws either the closed error or the index error.
+     * The methods whose first argument is an {@code int} that is not a column index. They check the closed state first.
      */
-    static void assertMethodsThrowClosedException(ResultSet rs) throws Exception {
+    static final Set<String> NO_COLUMN_INDEX_METHODS = new HashSet<>(Arrays.asList("absolute(int)", "relative(int)",
+            "setFetchDirection(int)", "setFetchSize(int)"));
+
+    /**
+     * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
+     * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an unknown label.
+     * With the index {@code 0}, a method that only calls its label counterpart converts the index first and throws the
+     * index error. The other methods check the closed state first: the methods with no column index,
+     * {@link #NO_COLUMN_INDEX_METHODS}, and the index methods that {@code readsByIndex} accepts (they read the column
+     * themselves).
+     */
+    static void assertMethodsThrowClosedException(ResultSet rs, Predicate<String> readsByIndex) throws Exception {
         assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 1), "ResultSet is closed.",
                 ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
         assertGettersThrowSQLException(resultSetMethodCalls(rs, "no_such_column", 1), "ResultSet is closed.",
                 ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
 
-        List<String> failures = new ArrayList<>();
-        resultSetMethodCalls(rs, "txt", 0).forEach((name, call) -> {
-            try {
-                call.call();
-                failures.add(name + " did not throw");
-            } catch (SQLException e) {
-                boolean closedError = "ResultSet is closed.".equals(e.getMessage())
-                        && ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION.equals(e.getSQLState());
-                boolean indexError = "Column index out of range: 0".equals(e.getMessage())
-                        && ExceptionUtils.SQL_STATE_CLIENT_ERROR.equals(e.getSQLState());
-                if (!closedError && !indexError) {
-                    failures.add(name + " threw SQLException: " + e.getMessage() + " (" + e.getSQLState() + ")");
-                }
-            } catch (Exception e) {
-                failures.add(name + " threw " + e);
-            }
-        });
-        Assert.assertTrue(failures.isEmpty(), String.join("\n", failures));
+        Map<String, Callable<?>> closedFirst = new TreeMap<>();
+        Map<String, Callable<?>> indexFirst = new TreeMap<>();
+        resultSetMethodCalls(rs, "txt", 0).forEach((name, call) ->
+                (!name.contains("(int") || NO_COLUMN_INDEX_METHODS.contains(name) || readsByIndex.test(name)
+                        ? closedFirst : indexFirst).put(name, call));
+        assertGettersThrowSQLException(closedFirst, "ResultSet is closed.", ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+        assertGettersThrowSQLException(indexFirst, "Column index out of range: 0", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
     }
 
     /**

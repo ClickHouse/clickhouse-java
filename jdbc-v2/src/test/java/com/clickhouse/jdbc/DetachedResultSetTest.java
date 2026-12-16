@@ -573,7 +573,7 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
             ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1), null);
 
             rs.close();
-            ResultSetImplTest.assertMethodsThrowClosedException(rs);
+            ResultSetImplTest.assertMethodsThrowClosedException(rs, name -> name.startsWith("update"));
         }
     }
 }
