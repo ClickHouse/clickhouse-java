@@ -99,17 +99,23 @@ public abstract class ClientIntegrationTest extends BaseIntegrationTest {
 
     protected void waitForRowCount(String tableName, int expectedRowCount, long timeoutMs)
             throws ClickHouseException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
         try (ClickHouseClient client = getClient()) {
             ClickHouseRequest<?> request = newRequest(client, getServer())
                     .format(ClickHouseFormat.RowBinaryWithNamesAndTypes)
                     .query("select count(1) from " + tableName);
-            int count;
+            int count = -1;
             while (true) {
+                int records = 0;
                 try (ClickHouseResponse response = request.executeAndWait()) {
-                    count = response.firstRecord().getValue(0).asInteger();
+                    for (ClickHouseRecord r : response.records()) {
+                        if (records++ == 0) {
+                            count = r.getValue(0).asInteger();
+                        }
+                    }
                 }
-                if (count == expectedRowCount || System.currentTimeMillis() >= deadline) {
+                Assert.assertEquals(records, 1);
+                if (count == expectedRowCount || System.nanoTime() - deadline >= 0) {
                     break;
                 }
                 Thread.sleep(200L);
