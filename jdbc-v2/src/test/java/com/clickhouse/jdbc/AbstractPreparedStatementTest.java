@@ -3,6 +3,7 @@ package com.clickhouse.jdbc;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.DataTypeUtils;
+import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
@@ -25,6 +26,8 @@ import org.testng.annotations.Test;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
+import javax.sql.rowset.serial.SerialBlob;
+import javax.sql.rowset.serial.SerialClob;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -32,8 +35,12 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
+import java.net.URI;
+import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.Array;
+import java.sql.Blob;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.JDBCType;
@@ -41,10 +48,12 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLType;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -111,11 +120,20 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     private final Set<String> matchedCatalogKnownIssues = ConcurrentHashMap.newKeySet();
 
     /**
-     * ClickHouse versions before 26.7 parse decimal float literals in {@code VALUES} inexactly
-     * (subnormal values can underflow to zero and some values shift by 1 ULP).
+     * The server parses decimal float literals in {@code VALUES} inexactly (subnormal values can underflow to zero and
+     * some values shift by 1 ULP) before 26.7, and from 26.7 when {@code precise_float_parsing} is off for the
+     * connection that inserts the rows. The setting is on by default from 26.7, but a server can turn it off (the
+     * ClickHouse Cloud service of cloud.yml has it off).
      */
-    private boolean hasLegacyFloatLiteralParsing() {
-        return ClickHouseVersion.of(getServerVersion()).check("(,26.7)");
+    private boolean hasLegacyFloatLiteralParsing(Connection conn) throws SQLException {
+        if (ClickHouseVersion.of(getServerVersion()).check("(,26.7)")) {
+            return true;
+        }
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT toUInt8(getSetting('precise_float_parsing'))")) {
+            assertTrue(rs.next());
+            return rs.getInt(1) == 0;
+        }
     }
 
     protected void configureConnectionProperties(Properties properties) {
@@ -210,7 +228,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
                 Client client = conn.unwrap(ConnectionImpl.class).getClient();
                 String actualTsv = readTableAsTsv(client, table, dataSet.getRequiredSettings());
-                assertCatalogTsvRowsEqual(entry.getType(), dataSet.getRows(), expectedTsv, actualTsv);
+                assertCatalogTsvRowsEqual(conn, entry.getType(), dataSet.getRows(), expectedTsv, actualTsv);
                 testedCatalogTypes.add(entry.getType());
             } finally {
                 st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
@@ -326,7 +344,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 for (DataTypeGenerator col : dataSet.getColumns().values()) {
                     columnTypes.add(col.getType());
                 }
-                assertTsvRowsEqual("multi-column dataset", columnTypes, dataSet.getTsv(), actualTsv);
+                assertTsvRowsEqual(conn, "multi-column dataset", columnTypes, dataSet.getTsv(), actualTsv);
             } finally {
                 st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
             }
@@ -492,12 +510,12 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
-    private void assertCatalogTsvRowsEqual(String typeName, List<Object[]> rows,
-                                           String expectedTsv, String actualTsv) {
+    private void assertCatalogTsvRowsEqual(Connection conn, String typeName, List<Object[]> rows,
+                                           String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
-        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing();
+        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing(conn);
         List<String> columnTypes = Arrays.asList("Int32", typeName);
         String[] expectedLines = expectedTsv.split("\n", -1);
         String[] actualLines = actualTsv.split("\n", -1);
@@ -517,12 +535,12 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
-    private void assertTsvRowsEqual(String suiteName, List<String> columnTypes,
-                                    String expectedTsv, String actualTsv) {
+    private void assertTsvRowsEqual(Connection conn, String suiteName, List<String> columnTypes,
+                                    String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
-        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing();
+        boolean legacyFloatParsing = hasLegacyFloatLiteralParsing(conn);
         String[] expectedLines = expectedTsv.split("\n", -1);
         String[] actualLines = actualTsv.split("\n", -1);
         assertEquals(actualLines.length, expectedLines.length, suiteName + ": row count mismatch");
@@ -1298,6 +1316,160 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
+    @DataProvider(name = "objectsSentAsText")
+    Object[][] objectsSentAsText() throws Exception {
+        return new Object[][] {
+                {new StringBuilder("1+1"), "1+1"},
+                {new StringBuffer("(SELECT 1)"), "(SELECT 1)"},
+                {CharBuffer.wrap("version()"), "version()"},
+                {new TextValue("mixed\t'quote'\nand\\backslash"), "mixed\t'quote'\nand\\backslash"},
+                {new StringBuilder("$$text$$"), "$$text$$"},
+                {'a', "a"},
+                {DayOfWeek.MONDAY, "MONDAY"},
+                {new BinaryStreamReader.EnumValue("RED", 1), "RED"},
+                {URI.create("http://example.com/a?b=c"), "http://example.com/a?b=c"},
+                {URI.create("http://example.com/a?b=c").toURL(), "http://example.com/a?b=c"},
+                {new Object() {
+                    @Override
+                    public String toString() {
+                        return "1+1";
+                    }
+                }, "1+1"},
+        };
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "objectsSentAsText")
+    public void testSetObjectSendsTextOfObject(Object value, String expected) throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ?, toTypeName(?)")) {
+            for (Integer targetType : Arrays.asList(null, Types.VARCHAR)) {
+                for (int i = 1; i <= 2; i++) {
+                    if (targetType == null) {
+                        stmt.setObject(i, value);
+                    } else {
+                        stmt.setObject(i, value, targetType);
+                    }
+                }
+                try (ResultSet rs = stmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getString(1), expected);
+                    assertEquals(rs.getString(2), "String");
+                    assertFalse(rs.next());
+                }
+            }
+        }
+    }
+
+    @DataProvider(name = "numberObjects")
+    Object[][] numberObjects() {
+        return new Object[][] {
+                {new java.math.BigInteger("42"), "UInt8"},
+                {new java.util.concurrent.atomic.AtomicLong(-7), "Int8"},
+                {new java.math.BigDecimal("1.5"), "Float64"},
+                {1.5d, "Float64"},
+        };
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "numberObjects")
+    public void testSetObjectSendsNumberAsNumber(Object value, String expectedType) throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT toTypeName(?)")) {
+            stmt.setObject(1, value);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(rs.getString(1), expectedType);
+                assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testInsertCharSequenceValues() throws Exception {
+        String table = tablePrefix() + "char_sequence";
+        Properties properties = new Properties();
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try (Connection conn = getJdbcConnection(properties)) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("DROP TABLE IF EXISTS " + table);
+                stmt.execute("CREATE TABLE " + table
+                        + " (id Int32, v String, a Array(String), m Map(String, String), t Tuple(String, Int32), tail Float64)"
+                        + " ORDER BY id");
+                waitForTableOnAllReplicas(table);
+            }
+
+            try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?, ?)")) {
+                stmt.setInt(1, 1);
+                stmt.setObject(2, new StringBuilder("1+1"));
+                stmt.setObject(3, new Object[] {new StringBuilder("(SELECT 1)")});
+                stmt.setObject(4, Collections.singletonMap(new StringBuilder("k"), new StringBuffer("quote'inside")));
+                stmt.setObject(5, new Tuple(new StringBuilder("1+1"), 1));
+                stmt.setDouble(6, 1.5);
+                stmt.addBatch();
+                stmt.setInt(1, 2);
+                stmt.setObject(2, CharBuffer.wrap("$$text$$"));
+                stmt.setObject(3, Collections.singletonList(new StringBuilder("C:\\temp")));
+                stmt.setObject(4, Collections.singletonMap("k", new TextValue("version()")));
+                stmt.setObject(5, new Tuple(CharBuffer.wrap("(SELECT 1)"), 2));
+                stmt.setDouble(6, 2.5);
+                stmt.addBatch();
+                stmt.executeBatch();
+            }
+
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT id, v, toString(a), toString(m), toString(t), tail FROM " + table + " ORDER BY id")) {
+                List<List<Object>> rows = new ArrayList<>();
+                while (rs.next()) {
+                    rows.add(Arrays.asList(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                            rs.getDouble(6)));
+                }
+                assertEquals(rows, Arrays.asList(
+                        Arrays.asList(1, "1+1", "['(SELECT 1)']", "{'k':'quote\\'inside'}", "('1+1',1)", 1.5),
+                        Arrays.asList(2, "$$text$$", "['C:\\\\temp']", "{'k':'version()'}", "('(SELECT 1)',2)", 2.5)));
+            }
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testSetLobObjectsAreRejected() throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ?")) {
+            Blob blob = new SerialBlob("abc".getBytes(StandardCharsets.UTF_8));
+            Clob clob = new SerialClob("abc".toCharArray());
+            assertThrows(SQLFeatureNotSupportedException.class, () -> stmt.setBlob(1, blob));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> stmt.setClob(1, clob));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> stmt.setObject(1, blob));
+            assertThrows(SQLFeatureNotSupportedException.class, () -> stmt.setObject(1, new Object[] {clob}));
+        }
+    }
+
+    private static final class TextValue implements CharSequence {
+        private final String text;
+
+        TextValue(String text) {
+            this.text = text;
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return text.subSequence(start, end);
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
     @Test(groups = { "integration" })
     public void testSetBytes() throws Exception {
         try (Connection conn = getJdbcConnection()) {
@@ -1811,6 +1983,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v String, tail Float64) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {

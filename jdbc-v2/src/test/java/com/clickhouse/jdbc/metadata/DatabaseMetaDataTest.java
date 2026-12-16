@@ -663,6 +663,9 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
     public void testMetadataPatternIsUsedAsValueNotSql(String method, MetaDataPatternCall call,
                                                        String schemaPattern, String namePattern,
                                                        int expectedRows) throws Exception {
+        if (isCloud()) {
+            throw new SkipException("On Cloud, the metadata can come from a replica that does not have the fixture yet");
+        }
         if ("getFunctions".equals(method) && ClickHouseVersion.of(getServerVersion()).check("(,23.8]")) {
             throw new SkipException("getFunctions is broken before 23.9 - see testGetFunctions");
         }
