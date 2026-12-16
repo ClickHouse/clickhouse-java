@@ -367,7 +367,7 @@ public class DataTypeTests extends BaseIntegrationTest {
                         QBIT_INT8_STRIDE_UNSUPPORTED_VERSIONS},
                 {"QBit(Float64, 24, 8)", "arrayMap(x -> -x - number * 0.5, range(24))", f64StridedRows,
                         QBIT_INT8_STRIDE_UNSUPPORTED_VERSIONS},
-                {"Nullable(QBit(BFloat16, 3))", "if(number = 1, NULL, CAST([number + 1, -2, 0.5] AS QBit(BFloat16, 3)))",
+                {"Nullable(QBit(BFloat16, 3))", "if(number = 1, NULL, CAST([toFloat64(number + 1), -2, 0.5] AS QBit(BFloat16, 3)))",
                         Arrays.asList(Arrays.asList(1f, -2f, 0.5f), null, Arrays.asList(3f, -2f, 0.5f)),
                         QBIT_UNSUPPORTED_VERSIONS},
                 {"Array(QBit(Float32, 3))",
