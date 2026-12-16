@@ -83,26 +83,46 @@ client.updateAccessToken("Bearer new_access_token"); // -> Authorization: Bearer
 
 ---
 
-## 3. Mutual TLS (mTLS) / Client Certificates
+## 3. Mutual TLS (mTLS) and SSL Authentication
 
 ### Overview
-Mutual TLS (mTLS) provides a high level of security by requiring both the server and the client to authenticate each other using SSL/TLS certificates. The client must present a valid client certificate and its corresponding private key to authenticate successfully with the ClickHouse server.
+With mutual TLS (mTLS), the server and the client both present a certificate during the TLS handshake. The client sends its certificate (`setClientCertificate`) and uses its private key (`setClientKey`). There are two ways to use the client certificate:
 
-### Client Configuration
-To use mTLS authentication in the Java client, you need to enable SSL authentication and provide the paths to your client certificate and private key:
+- **mTLS only:** the client certificate secures the connection. The server authenticates the user with another method, for example a username and a password.
+- **SSL authentication:** the server authenticates the user with the client certificate. The client sends no password. Set the username of the ClickHouse user that accepts this certificate.
+
+### mTLS with a username and a password
+
+```java
+Client client = new Client.Builder()
+    .addEndpoint("https://localhost:8443")
+    .setUsername("my_user")
+    .setPassword("my_password")
+    .setClientCertificate("/path/to/client.crt")
+    .setClientKey("/path/to/client.key")
+    // Optionally provide the root CA certificate if the server uses a self-signed cert
+    .setRootCertificate("/path/to/ca.crt")
+    .build();
+```
+
+### SSL authentication
 
 ```java
 Client client = new Client.Builder()
     .addEndpoint("https://localhost:8443")
     .useSSLAuthentication(true)
+    .setUsername("my_user") // the ClickHouse user that accepts the client certificate
     .setClientCertificate("/path/to/client.crt")
     .setClientKey("/path/to/client.key")
     // Optionally provide the root CA certificate if the server uses a self-signed cert
-    .setRootCertificate("/path/to/ca.crt") 
+    .setRootCertificate("/path/to/ca.crt")
     .build();
 ```
 
-*Note: You can also configure a TrustStore using `setSSLTrustStore`, `setSSLTrustStorePassword`, and `setSSLTrustStoreType` instead of raw certificates.*
+With SSL authentication, the client sends the username in the `X-ClickHouse-User` header. Always set the username. SSL authentication needs a client certificate, and you cannot set a password together with it.
+
+### Server certificate verification
+*Note: a trust store (`setSSLTrustStore`, `setSSLTrustStorePassword`, `setSSLTrustStoreType`) replaces `setRootCertificate`: the client uses it only to verify the server certificate. It does not hold the client certificate or key. You cannot set a trust store together with `setClientCertificate`. To use a trust store and a client certificate together, build your own `SSLContext` and set it with `setSSLContext`.*
 
 ---
 
