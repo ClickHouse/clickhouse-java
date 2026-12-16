@@ -43,6 +43,10 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.http.trafficlistener.WiremockNetworkTrafficListener;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsExchange;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 import net.jpountz.lz4.LZ4Factory;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
@@ -69,18 +73,27 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.StringWriter;
 import java.math.BigInteger;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.AlgorithmConstraints;
+import java.security.AlgorithmParameters;
+import java.security.CryptoPrimitive;
+import java.security.Key;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
@@ -95,6 +108,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -103,9 +117,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -114,9 +130,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 
 import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
@@ -2773,6 +2796,172 @@ public class HttpTransportTests extends BaseIntegrationTest {
             pemWriter.writeObject(certificate);
         }
         return stringWriter.toString();
+    }
+
+    private static final String[] JDK11_NAMED_GROUPS = {"x25519", "secp256r1", "secp384r1", "secp521r1", "x448",
+            "ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192"};
+
+    @DataProvider(name = "testTlsHandshakeProvider")
+    public static Object[][] testTlsHandshakeProvider() throws Exception {
+        List<Object[]> cases = new ArrayList<>();
+        for (boolean connectionPool : new boolean[]{true, false}) {
+            cases.add(new Object[]{"TLSv1.2", null, connectionPool});
+            for (String group : jdkNamedGroups()) {
+                cases.add(new Object[]{"TLSv1.3", group, connectionPool});
+            }
+        }
+        return cases.toArray(new Object[0][]);
+    }
+
+    /**
+     * A client with the default TLS settings must complete the handshake with a local server that accepts only
+     * {@code protocol} and, for TLS 1.3, only {@code group}, one of the named groups that the JDK offers by default.
+     * The query must go over this one TLS connection, with and without a connection pool. A server group that is not
+     * in the key shares of the client needs a HelloRetryRequest. As a control, a socket of the JDK that offers all
+     * other groups must fail the handshake with the same server.
+     */
+    @Test(groups = {"integration"}, dataProvider = "testTlsHandshakeProvider")
+    public void testTlsHandshake(String protocol, String group, boolean connectionPool) throws Exception {
+        if (isCloud()) {
+            return; // test uses a local HTTPS server instead of a ClickHouse instance
+        }
+        try (SSLSocket socket = (SSLSocket) SSLContext.getDefault().getSocketFactory().createSocket()) {
+            if (!Arrays.asList(socket.getEnabledProtocols()).contains(protocol)) {
+                throw new SkipException(protocol + " is not enabled for the clients of this JVM");
+            }
+        }
+
+        KeyPair caKeyPair = generateRsaKeyPair();
+        X500Name caSubject = new X500Name("CN=ClickHouse Java Test CA");
+        X509Certificate caCertificate = generateCertificate(caSubject, caSubject, caKeyPair.getPublic(),
+                caKeyPair.getPrivate(), caKeyPair.getPublic(), true, null);
+        KeyPair serverKeyPair = generateRsaKeyPair();
+        X509Certificate serverCertificate = generateCertificate(new X500Name("CN=localhost"), caSubject,
+                serverKeyPair.getPublic(), caKeyPair.getPrivate(), caKeyPair.getPublic(), false,
+                new GeneralNames(new GeneralName(GeneralName.dNSName, "localhost")));
+        char[] password = "changeit".toCharArray();
+        KeyStore keyStore = KeyStore.getInstance("PKCS12");
+        keyStore.load(null, null);
+        keyStore.setKeyEntry("server", serverKeyPair.getPrivate(), password,
+                new Certificate[]{serverCertificate, caCertificate});
+        KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keyManagers.init(keyStore, password);
+        SSLContext serverContext = SSLContext.getInstance("TLS");
+        serverContext.init(keyManagers.getKeyManagers(), null, null);
+
+        Set<String> otherGroups = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (group != null) {
+            otherGroups.addAll(Arrays.asList(jdkNamedGroups()));
+            otherGroups.addAll(Arrays.asList(JDK11_NAMED_GROUPS));
+            otherGroups.remove(group);
+        }
+        AtomicInteger connections = new AtomicInteger();
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpsServer server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(serverContext) {
+            @Override
+            public void configure(HttpsParameters params) {
+                connections.incrementAndGet();
+                SSLParameters parameters = new SSLParameters();
+                parameters.setProtocols(new String[]{protocol});
+                if (group != null) {
+                    parameters.setAlgorithmConstraints(keyAgreementConstraints(name -> !otherGroups.contains(name)));
+                }
+                params.setSSLParameters(parameters);
+            }
+        });
+        server.createContext("/", exchange -> {
+            try (BufferedReader body = new BufferedReader(
+                    new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8))) {
+                requests.add(((HttpsExchange) exchange).getSSLSession().getProtocol() + " " + body.readLine());
+            }
+            byte[] answer = "1\n".getBytes(StandardCharsets.US_ASCII);
+            exchange.getResponseHeaders().add(ClickHouseHttpProto.HEADER_QUERY_ID, UUID.randomUUID().toString());
+            exchange.sendResponseHeaders(HttpStatus.SC_OK, answer.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(answer);
+            }
+        });
+        server.start();
+
+        try {
+            int port = server.getAddress().getPort();
+            try (Client client = new Client.Builder()
+                    .addEndpoint("https://localhost:" + port)
+                    .setUsername("default")
+                    .setPassword("")
+                    .setRootCertificate(toPem(caCertificate))
+                    .enableConnectionPool(connectionPool)
+                    .compressClientRequest(false)
+                    .compressServerResponse(false)
+                    .build();
+                 QueryResponse response = client.query("SELECT 1 FORMAT TabSeparated").get(10, TimeUnit.SECONDS);
+                 BufferedReader result = new BufferedReader(
+                         new InputStreamReader(response.getInputStream(), StandardCharsets.UTF_8))) {
+                Assert.assertEquals(result.readLine(), "1");
+            }
+            Assert.assertEquals(requests, Collections.singletonList(protocol + " SELECT 1 FORMAT TabSeparated"));
+            Assert.assertEquals(connections.get(), 1, "TLS connections");
+
+            if (group != null) {
+                KeyStore trustStore = KeyStore.getInstance("PKCS12");
+                trustStore.load(null, null);
+                trustStore.setCertificateEntry("ca", caCertificate);
+                TrustManagerFactory trustManagers =
+                        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+                trustManagers.init(trustStore);
+                SSLContext jdkContext = SSLContext.getInstance("TLS");
+                jdkContext.init(null, trustManagers.getTrustManagers(), null);
+                try (SSLSocket socket = (SSLSocket) jdkContext.getSocketFactory().createSocket("localhost", port)) {
+                    SSLParameters parameters = socket.getSSLParameters();
+                    parameters.setAlgorithmConstraints(keyAgreementConstraints(name -> !name.equalsIgnoreCase(group)));
+                    socket.setSSLParameters(parameters);
+                    Assert.expectThrows(IOException.class, socket::startHandshake);
+                }
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /**
+     * The named groups that a client socket of the JDK offers by default. {@code SSLParameters.getNamedGroups()} is
+     * a Java 20 API. Before Java 20, the groups are those of the {@code jdk.tls.namedGroups} property, or else the
+     * default groups of JDK 11 to 19.
+     */
+    private static String[] jdkNamedGroups() throws Exception {
+        try (SSLSocket socket = (SSLSocket) SSLContext.getDefault().getSocketFactory().createSocket()) {
+            String[] groups = (String[]) SSLParameters.class.getMethod("getNamedGroups")
+                    .invoke(socket.getSSLParameters());
+            if (groups != null) {
+                return groups;
+            }
+        } catch (NoSuchMethodException e) {
+            // before Java 20
+        }
+        String property = System.getProperty("jdk.tls.namedGroups", "").replace("\"", "").trim();
+        return property.isEmpty() ? JDK11_NAMED_GROUPS : property.split("\\s*,\\s*");
+    }
+
+    /** Algorithm constraints that permit a key agreement only when {@code permitted} accepts its name. */
+    private static AlgorithmConstraints keyAgreementConstraints(Predicate<String> permitted) {
+        return new AlgorithmConstraints() {
+            @Override
+            public boolean permits(Set<CryptoPrimitive> primitives, String algorithm, AlgorithmParameters parameters) {
+                return !primitives.contains(CryptoPrimitive.KEY_AGREEMENT) || permitted.test(algorithm);
+            }
+
+            @Override
+            public boolean permits(Set<CryptoPrimitive> primitives, Key key) {
+                return true;
+            }
+
+            @Override
+            public boolean permits(Set<CryptoPrimitive> primitives, String algorithm, Key key,
+                                   AlgorithmParameters parameters) {
+                return permits(primitives, algorithm, parameters);
+            }
+        };
     }
 
     /**
