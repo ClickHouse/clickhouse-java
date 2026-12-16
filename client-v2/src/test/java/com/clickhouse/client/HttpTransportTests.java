@@ -137,6 +137,7 @@ import java.util.zip.GZIPOutputStream;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
@@ -2805,9 +2806,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
     public static Object[][] testTlsHandshakeProvider() throws Exception {
         List<Object[]> cases = new ArrayList<>();
         for (boolean connectionPool : new boolean[]{true, false}) {
-            cases.add(new Object[]{"TLSv1.2", null, connectionPool});
-            for (String group : jdkNamedGroups()) {
-                cases.add(new Object[]{"TLSv1.3", group, connectionPool});
+            for (String socketSni : new String[]{null, "localhost"}) {
+                cases.add(new Object[]{"TLSv1.2", null, connectionPool, socketSni});
+                for (String group : jdkNamedGroups()) {
+                    cases.add(new Object[]{"TLSv1.3", group, connectionPool, socketSni});
+                }
             }
         }
         return cases.toArray(new Object[0][]);
@@ -2817,14 +2820,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * A client with the default TLS settings must complete the handshake with a local server that accepts only
      * {@code protocol} and, for TLS 1.3, only {@code group}, one of the named groups that the JDK offers by default.
      * The query must go over this one TLS connection, with and without a connection pool. A server group that is not
-     * in the key shares of the client needs a HelloRetryRequest. As a control, a socket of the JDK that offers all
-     * other groups must fail the handshake with the same server.
+     * in the key shares of the client needs a HelloRetryRequest. A {@code socketSni} selects the other TLS socket
+     * factory of the client. As controls, a socket of the JDK must complete the handshake with the same server, and
+     * fail it when it offers all other groups.
      */
     @Test(groups = {"integration"}, dataProvider = "testTlsHandshakeProvider")
-    public void testTlsHandshake(String protocol, String group, boolean connectionPool) throws Exception {
-        if (isCloud()) {
-            return; // test uses a local HTTPS server instead of a ClickHouse instance
-        }
+    public void testTlsHandshake(String protocol, String group, boolean connectionPool, String socketSni)
+            throws Exception {
         try (SSLSocket socket = (SSLSocket) SSLContext.getDefault().getSocketFactory().createSocket()) {
             if (!Arrays.asList(socket.getEnabledProtocols()).contains(protocol)) {
                 throw new SkipException(protocol + " is not enabled for the clients of this JVM");
@@ -2857,7 +2859,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         AtomicInteger connections = new AtomicInteger();
         List<String> requests = new CopyOnWriteArrayList<>();
-        HttpsServer server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        HttpsServer server = HttpsServer.create(new InetSocketAddress(0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(serverContext) {
             @Override
             public void configure(HttpsParameters params) {
@@ -2886,7 +2888,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         try {
             int port = server.getAddress().getPort();
-            try (Client client = new Client.Builder()
+            KeyStore trustStore = KeyStore.getInstance("PKCS12");
+            trustStore.load(null, null);
+            trustStore.setCertificateEntry("ca", caCertificate);
+            jdkHandshake(trustStore, port, null);
+            connections.set(0);
+
+            Client.Builder builder = new Client.Builder()
                     .addEndpoint("https://localhost:" + port)
                     .setUsername("default")
                     .setPassword("")
@@ -2894,30 +2902,24 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     .enableConnectionPool(connectionPool)
                     .compressClientRequest(false)
                     .compressServerResponse(false)
-                    .build();
-                 QueryResponse response = client.query("SELECT 1 FORMAT TabSeparated").get(10, TimeUnit.SECONDS);
+                    .setConnectTimeout(10_000)
+                    .setSocketTimeout(10_000);
+            if (socketSni != null) {
+                builder.sslSocketSNI(socketSni);
+            }
+            try (Client client = builder.build();
+                 QueryResponse response = client.query("SELECT 1",
+                         new QuerySettings().setFormat(ClickHouseFormat.TabSeparated)).get(10, TimeUnit.SECONDS);
                  BufferedReader result = new BufferedReader(
                          new InputStreamReader(response.getInputStream(), StandardCharsets.UTF_8))) {
                 Assert.assertEquals(result.readLine(), "1");
             }
-            Assert.assertEquals(requests, Collections.singletonList(protocol + " SELECT 1 FORMAT TabSeparated"));
+            Assert.assertEquals(requests, Collections.singletonList(protocol + " SELECT 1"));
             Assert.assertEquals(connections.get(), 1, "TLS connections");
 
             if (group != null) {
-                KeyStore trustStore = KeyStore.getInstance("PKCS12");
-                trustStore.load(null, null);
-                trustStore.setCertificateEntry("ca", caCertificate);
-                TrustManagerFactory trustManagers =
-                        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-                trustManagers.init(trustStore);
-                SSLContext jdkContext = SSLContext.getInstance("TLS");
-                jdkContext.init(null, trustManagers.getTrustManagers(), null);
-                try (SSLSocket socket = (SSLSocket) jdkContext.getSocketFactory().createSocket("localhost", port)) {
-                    SSLParameters parameters = socket.getSSLParameters();
-                    parameters.setAlgorithmConstraints(keyAgreementConstraints(name -> !name.equalsIgnoreCase(group)));
-                    socket.setSSLParameters(parameters);
-                    Assert.expectThrows(IOException.class, socket::startHandshake);
-                }
+                Assert.expectThrows(SSLException.class, () -> jdkHandshake(trustStore, port,
+                        keyAgreementConstraints(name -> !name.equalsIgnoreCase(group))));
             }
         } finally {
             server.stop(0);
@@ -2930,7 +2932,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
      * default groups of JDK 11 to 19.
      */
     private static String[] jdkNamedGroups() throws Exception {
-        try (SSLSocket socket = (SSLSocket) SSLContext.getDefault().getSocketFactory().createSocket()) {
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(null, null, null);
+        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket()) {
             String[] groups = (String[]) SSLParameters.class.getMethod("getNamedGroups")
                     .invoke(socket.getSSLParameters());
             if (groups != null) {
@@ -2941,6 +2945,27 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         String property = System.getProperty("jdk.tls.namedGroups", "").replace("\"", "").trim();
         return property.isEmpty() ? JDK11_NAMED_GROUPS : property.split("\\s*,\\s*");
+    }
+
+    /**
+     * A TLS handshake with {@code localhost:port} of a socket of the JDK that trusts the certificates of
+     * {@code trustStore}, with {@code constraints} when they are not {@code null}.
+     */
+    private static void jdkHandshake(KeyStore trustStore, int port, AlgorithmConstraints constraints)
+            throws Exception {
+        TrustManagerFactory trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trustManagers.init(trustStore);
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(null, trustManagers.getTrustManagers(), null);
+        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket("localhost", port)) {
+            socket.setSoTimeout(10_000);
+            if (constraints != null) {
+                SSLParameters parameters = socket.getSSLParameters();
+                parameters.setAlgorithmConstraints(constraints);
+                socket.setSSLParameters(parameters);
+            }
+            socket.startHandshake();
+        }
     }
 
     /** Algorithm constraints that permit a key agreement only when {@code permitted} accepts its name. */
