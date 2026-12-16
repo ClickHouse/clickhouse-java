@@ -124,12 +124,40 @@ public enum ClickHouseFormat {
         if (trimmed.isEmpty()) {
             return null;
         }
+        ClickHouseFormat found = lookup(trimmed);
+        if (found == null) {
+            throw new IllegalArgumentException("No enum constant " + ClickHouseFormat.class.getName() + "." + trimmed);
+        }
+        return found;
+    }
+
+    /**
+     * Resolves a format name reported by the server (for example in the {@code X-ClickHouse-Format} response header).
+     * Unlike {@link #fromString(String)}, which is strict and meant for names supplied by the user, this method never
+     * fails for a name this client does not know: the server may be newer than the client.
+     *
+     * @param format format name reported by the server, can be null or empty
+     * @return ClickHouseFormat, null if format is null or empty, or {@link #Unknown} if the name is not known
+     */
+    public static ClickHouseFormat fromServerFormatName(String format) {
+        if (format == null) {
+            return null;
+        }
+        String trimmed = format.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        ClickHouseFormat found = lookup(trimmed);
+        return found != null ? found : Unknown;
+    }
+
+    private static ClickHouseFormat lookup(String trimmedName) {
         for (ClickHouseFormat f : values()) {
-            if (f.name().equalsIgnoreCase(trimmed)) {
+            if (f.name().equalsIgnoreCase(trimmedName)) {
                 return f;
             }
         }
-        throw new IllegalArgumentException("No enum constant " + ClickHouseFormat.class.getName() + "." + trimmed);
+        return null;
     }
 
     /**

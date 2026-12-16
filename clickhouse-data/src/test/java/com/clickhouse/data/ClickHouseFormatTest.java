@@ -35,4 +35,18 @@ public class ClickHouseFormatTest {
         Assert.assertTrue(hash.isText());
         Assert.assertFalse(hash.hasHeader());
     }
+
+    @Test(groups = { "unit" })
+    public void testFromServerFormatName() {
+        Assert.assertNull(ClickHouseFormat.fromServerFormatName(null));
+        Assert.assertNull(ClickHouseFormat.fromServerFormatName(""));
+        Assert.assertNull(ClickHouseFormat.fromServerFormatName("   "));
+        Assert.assertSame(ClickHouseFormat.fromServerFormatName("RowBinaryWithNamesAndTypes"),
+                ClickHouseFormat.RowBinaryWithNamesAndTypes);
+        Assert.assertSame(ClickHouseFormat.fromServerFormatName("  jsoneachrow "), ClickHouseFormat.JSONEachRow);
+        Assert.assertSame(ClickHouseFormat.fromServerFormatName("Hash"), ClickHouseFormat.Hash);
+        Assert.assertSame(ClickHouseFormat.fromServerFormatName("SomeFutureFormat"), ClickHouseFormat.Unknown);
+        // user supplied names stay strict
+        Assert.expectThrows(IllegalArgumentException.class, () -> ClickHouseFormat.fromString("SomeFutureFormat"));
+    }
 }
