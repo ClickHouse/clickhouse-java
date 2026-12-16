@@ -55,6 +55,8 @@ public class ArrayResultSetTest {
         assertEquals(expectThrows(SQLException.class, () -> rs.setFetchSize(-1)).getMessage(),
                 "Number of rows should be a positive integer");
         assertEquals(rs.getFetchSize(), 10000);
+        rs.setFetchSize(0);
+        assertEquals(rs.getFetchSize(), 0);
         assertEquals(rs.getHoldability(), ResultSet.HOLD_CURSORS_OVER_COMMIT);
         assertFalse(rs.isClosed());
 

@@ -389,7 +389,11 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
                 Assert.assertEquals(rs.getFetchSize(), 1);
                 rs.setFetchSize(10);
                 Assert.assertEquals(rs.getFetchSize(), 10);
-                Assert.expectThrows(SQLException.class, () -> rs.setFetchSize(-10));
+                Assert.assertEquals(Assert.expectThrows(SQLException.class, () -> rs.setFetchSize(-10)).getMessage(),
+                        "Number of rows should be a positive integer");
+                Assert.assertEquals(rs.getFetchSize(), 10);
+                rs.setFetchSize(0);
+                Assert.assertEquals(rs.getFetchSize(), 0);
             }
         }
     }

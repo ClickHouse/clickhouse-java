@@ -265,6 +265,8 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
                 Assert.assertEquals(rs.getFetchSize(), 0);
                 Assert.assertEquals(Assert.expectThrows(SQLException.class, () -> rs.setFetchSize(-10)).getMessage(),
                         "Number of rows should be a positive integer");
+                rs.setFetchSize(0);
+                Assert.assertEquals(rs.getFetchSize(), 0);
             }
         }
     }
