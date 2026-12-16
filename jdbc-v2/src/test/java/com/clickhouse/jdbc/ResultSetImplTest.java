@@ -789,21 +789,46 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             Assert.assertTrue(rs.next());
             rs.close();
             assertMethodsThrowClosedException(rs);
+
+            Calendar cal = Calendar.getInstance();
+            Map<String, Callable<?>> readByIndex = new LinkedHashMap<>();
+            readByIndex.put("getBytes(0)", () -> rs.getBytes(0));
+            readByIndex.put("getBinaryStream(0)", () -> rs.getBinaryStream(0));
+            readByIndex.put("getTimestamp(0, cal)", () -> rs.getTimestamp(0, cal));
+            assertGettersThrowSQLException(readByIndex, "ResultSet is closed.", ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
         }
     }
 
     /**
      * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
      * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an unknown label. With an
-     * index out of range, a method that only calls its label counterpart throws the index error first, so the check
-     * there is only that each method throws an {@link SQLException}.
+     * index out of range, a method that only calls its label counterpart converts the index first, so each method
+     * throws either the closed error or the index error.
      */
     static void assertMethodsThrowClosedException(ResultSet rs) throws Exception {
         assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 1), "ResultSet is closed.",
                 ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
         assertGettersThrowSQLException(resultSetMethodCalls(rs, "no_such_column", 1), "ResultSet is closed.",
                 ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
-        assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 0), null);
+
+        List<String> failures = new ArrayList<>();
+        resultSetMethodCalls(rs, "txt", 0).forEach((name, call) -> {
+            try {
+                call.call();
+                failures.add(name + " did not throw");
+            } catch (SQLException e) {
+                boolean closedError = "ResultSet is closed.".equals(e.getMessage())
+                        && ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION.equals(e.getSQLState());
+                boolean indexError = "Column index out of range: 0".equals(e.getMessage())
+                        && ExceptionUtils.SQL_STATE_CLIENT_ERROR.equals(e.getSQLState());
+                if (!closedError && !indexError) {
+                    failures.add(name + " threw SQLException: " + e.getMessage() + " (" + e.getSQLState() + ")");
+                }
+            } catch (Exception e) {
+                failures.add(name + " threw " + e);
+            }
+        });
+        Assert.assertTrue(failures.isEmpty(), String.join("\n", failures));
     }
 
     /**
