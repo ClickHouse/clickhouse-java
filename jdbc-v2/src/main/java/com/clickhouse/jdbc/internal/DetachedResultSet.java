@@ -20,6 +20,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.RowId;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLWarning;
 import java.sql.SQLXML;
 import java.sql.Statement;
@@ -65,9 +66,13 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     private boolean closed;
 
+    private final boolean ignoreUnsupportedRequests;
+
     private Map<String, Integer> columnMap;
 
-    private DetachedResultSet(List<Map<String, Object>> records, ResultSetMetaData metaData, Calendar defaultCalendar) throws SQLException {
+    private DetachedResultSet(List<Map<String, Object>> records, ResultSetMetaData metaData, Calendar defaultCalendar,
+                              boolean ignoreUnsupportedRequests) throws SQLException {
+        this.ignoreUnsupportedRequests = ignoreUnsupportedRequests;
         this.records = records;
         this.iterator = records.listIterator();
         this.metaData = metaData;
@@ -84,6 +89,12 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     }
 
     public static DetachedResultSet createFromResultSet(ResultSet resultSet, Calendar defaultCalendar, Collection<Consumer<Map<String, Object>>> mutators) throws SQLException {
+        return createFromResultSet(resultSet, defaultCalendar, mutators, false);
+    }
+
+    public static DetachedResultSet createFromResultSet(ResultSet resultSet, Calendar defaultCalendar,
+                                                        Collection<Consumer<Map<String, Object>>> mutators,
+                                                        boolean ignoreUnsupportedRequests) throws SQLException {
         ResultSetMetaData  metaData = resultSet.getMetaData();
         List<Map<String, Object>> records = new ArrayList<>();
         while (resultSet.next()) {
@@ -96,7 +107,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
             }
             records.add(record);
         }
-        return new DetachedResultSet(records, metaData, defaultCalendar);
+        return new DetachedResultSet(records, metaData, defaultCalendar, ignoreUnsupportedRequests);
     }
 
     /**
@@ -110,7 +121,21 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
      */
     public static DetachedResultSet createFromRecords(List<Map<String, Object>> records, List<ClickHouseColumn> columns,
                                                       Calendar defaultCalendar) throws SQLException {
-        return new DetachedResultSet(records, new ResultSetMetaDataImpl(columns, "", "", "", null, null), defaultCalendar);
+        return createFromRecords(records, columns, defaultCalendar, false);
+    }
+
+    public static DetachedResultSet createFromRecords(List<Map<String, Object>> records, List<ClickHouseColumn> columns,
+                                                      Calendar defaultCalendar,
+                                                      boolean ignoreUnsupportedRequests) throws SQLException {
+        return new DetachedResultSet(records, new ResultSetMetaDataImpl(columns, "", "", "", null, null), defaultCalendar,
+                ignoreUnsupportedRequests);
+    }
+
+    private void unsupportedFeatureThrow(String methodName) throws SQLException {
+        if (!ignoreUnsupportedRequests) {
+            throw new SQLFeatureNotSupportedException(methodName + " is not supported.",
+                    ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        }
     }
 
     @Override
@@ -334,6 +359,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public String getCursorName() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("getCursorName");
         return "";
     }
 
@@ -410,22 +436,26 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void beforeFirst() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("beforeFirst");
     }
 
     @Override
     public void afterLast() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("afterLast");
     }
 
     @Override
     public boolean first() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("first");
         return false;
     }
 
     @Override
     public boolean last() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("last");
         return false;
     }
 
@@ -438,18 +468,21 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public boolean absolute(int row) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("absolute");
         return false;
     }
 
     @Override
     public boolean relative(int rows) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("relative");
         return false;
     }
 
     @Override
     public boolean previous() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("previous");
         return false;
     }
 
@@ -493,244 +526,292 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public boolean rowUpdated() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("rowUpdated");
         return false;
     }
 
     @Override
     public boolean rowInserted() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("rowInserted");
         return false;
     }
 
     @Override
     public boolean rowDeleted() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("rowDeleted");
         return false;
     }
 
     @Override
     public void updateNull(int columnIndex) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNull");
     }
 
     @Override
     public void updateBoolean(int columnIndex, boolean x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBoolean");
     }
 
     @Override
     public void updateByte(int columnIndex, byte x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateByte");
     }
 
     @Override
     public void updateShort(int columnIndex, short x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateShort");
     }
 
     @Override
     public void updateInt(int columnIndex, int x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateInt");
     }
 
     @Override
     public void updateLong(int columnIndex, long x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateLong");
     }
 
     @Override
     public void updateFloat(int columnIndex, float x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateFloat");
     }
 
     @Override
     public void updateDouble(int columnIndex, double x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateDouble");
     }
 
     @Override
     public void updateBigDecimal(int columnIndex, BigDecimal x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBigDecimal");
     }
 
     @Override
     public void updateString(int columnIndex, String x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateString");
     }
 
     @Override
     public void updateBytes(int columnIndex, byte[] x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBytes");
     }
 
     @Override
     public void updateDate(int columnIndex, Date x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateDate");
     }
 
     @Override
     public void updateTime(int columnIndex, Time x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateTime");
     }
 
     @Override
     public void updateTimestamp(int columnIndex, Timestamp x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateTimestamp");
     }
 
     @Override
     public void updateAsciiStream(int columnIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateAsciiStream");
     }
 
     @Override
     public void updateBinaryStream(int columnIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBinaryStream");
     }
 
     @Override
     public void updateCharacterStream(int columnIndex, Reader x, int length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateCharacterStream");
     }
 
     @Override
     public void updateObject(int columnIndex, Object x, int scaleOrLength) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateObject");
     }
 
     @Override
     public void updateObject(int columnIndex, Object x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateObject");
     }
 
     @Override
     public void updateNull(String columnLabel) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNull");
     }
 
     @Override
     public void updateBoolean(String columnLabel, boolean x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBoolean");
     }
 
     @Override
     public void updateByte(String columnLabel, byte x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateByte");
     }
 
     @Override
     public void updateShort(String columnLabel, short x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateShort");
     }
 
     @Override
     public void updateInt(String columnLabel, int x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateInt");
     }
 
     @Override
     public void updateLong(String columnLabel, long x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateLong");
     }
 
     @Override
     public void updateFloat(String columnLabel, float x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateFloat");
     }
 
     @Override
     public void updateDouble(String columnLabel, double x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateDouble");
     }
 
     @Override
     public void updateBigDecimal(String columnLabel, BigDecimal x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBigDecimal");
     }
 
     @Override
     public void updateString(String columnLabel, String x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateString");
     }
 
     @Override
     public void updateBytes(String columnLabel, byte[] x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBytes");
     }
 
     @Override
     public void updateDate(String columnLabel, Date x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateDate");
     }
 
     @Override
     public void updateTime(String columnLabel, Time x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateTime");
     }
 
     @Override
     public void updateTimestamp(String columnLabel, Timestamp x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateTimestamp");
     }
 
     @Override
     public void updateAsciiStream(String columnLabel, InputStream x, int length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateAsciiStream");
     }
 
     @Override
     public void updateBinaryStream(String columnLabel, InputStream x, int length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBinaryStream");
     }
 
     @Override
     public void updateCharacterStream(String columnLabel, Reader reader, int length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateCharacterStream");
     }
 
     @Override
     public void updateObject(String columnLabel, Object x, int scaleOrLength) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateObject");
     }
 
     @Override
     public void updateObject(String columnLabel, Object x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateObject");
     }
 
     @Override
     public void insertRow() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("insertRow");
     }
 
     @Override
     public void updateRow() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateRow");
     }
 
     @Override
     public void deleteRow() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("deleteRow");
     }
 
     @Override
     public void refreshRow() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("refreshRow");
     }
 
     @Override
     public void cancelRowUpdates() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("cancelRowUpdates");
     }
 
     @Override
     public void moveToInsertRow() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("moveToInsertRow");
     }
 
     @Override
     public void moveToCurrentRow() throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("moveToCurrentRow");
     }
 
     @Override
@@ -884,41 +965,49 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void updateRef(int columnIndex, Ref x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateRef");
     }
 
     @Override
     public void updateRef(String columnLabel, Ref x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateRef");
     }
 
     @Override
     public void updateBlob(int columnIndex, Blob x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBlob");
     }
 
     @Override
     public void updateBlob(String columnLabel, Blob x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBlob");
     }
 
     @Override
     public void updateClob(int columnIndex, Clob x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateClob");
     }
 
     @Override
     public void updateClob(String columnLabel, Clob x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateClob");
     }
 
     @Override
     public void updateArray(int columnIndex, Array x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateArray");
     }
 
     @Override
     public void updateArray(String columnLabel, Array x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateArray");
     }
 
     @Override
@@ -934,11 +1023,13 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void updateRowId(int columnIndex, RowId x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateRowId");
     }
 
     @Override
     public void updateRowId(String columnLabel, RowId x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateRowId");
     }
 
     @Override
@@ -955,21 +1046,25 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void updateNString(int columnIndex, String nString) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNString");
     }
 
     @Override
     public void updateNString(String columnLabel, String nString) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNString");
     }
 
     @Override
     public void updateNClob(int columnIndex, NClob nClob) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNClob");
     }
 
     @Override
     public void updateNClob(String columnLabel, NClob nClob) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNClob");
     }
 
     @Override
@@ -995,11 +1090,13 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void updateSQLXML(int columnIndex, SQLXML xmlObject) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateSQLXML");
     }
 
     @Override
     public void updateSQLXML(String columnLabel, SQLXML xmlObject) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateSQLXML");
     }
 
     @Override
@@ -1025,141 +1122,169 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void updateNCharacterStream(int columnIndex, Reader x, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNCharacterStream");
     }
 
     @Override
     public void updateNCharacterStream(String columnLabel, Reader reader, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNCharacterStream");
     }
 
     @Override
     public void updateAsciiStream(int columnIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateAsciiStream");
     }
 
     @Override
     public void updateBinaryStream(int columnIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBinaryStream");
     }
 
     @Override
     public void updateCharacterStream(int columnIndex, Reader x, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateCharacterStream");
     }
 
     @Override
     public void updateAsciiStream(String columnLabel, InputStream x, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateAsciiStream");
     }
 
     @Override
     public void updateBinaryStream(String columnLabel, InputStream x, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBinaryStream");
     }
 
     @Override
     public void updateCharacterStream(String columnLabel, Reader reader, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateCharacterStream");
     }
 
     @Override
     public void updateBlob(int columnIndex, InputStream inputStream, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBlob");
     }
 
     @Override
     public void updateBlob(String columnLabel, InputStream inputStream, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBlob");
     }
 
     @Override
     public void updateClob(int columnIndex, Reader reader, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateClob");
     }
 
     @Override
     public void updateClob(String columnLabel, Reader reader, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateClob");
     }
 
     @Override
     public void updateNClob(int columnIndex, Reader reader, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNClob");
     }
 
     @Override
     public void updateNClob(String columnLabel, Reader reader, long length) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNClob");
     }
 
     @Override
     public void updateNCharacterStream(int columnIndex, Reader x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNCharacterStream");
     }
 
     @Override
     public void updateNCharacterStream(String columnLabel, Reader reader) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNCharacterStream");
     }
 
     @Override
     public void updateAsciiStream(int columnIndex, InputStream x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateAsciiStream");
     }
 
     @Override
     public void updateBinaryStream(int columnIndex, InputStream x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBinaryStream");
     }
 
     @Override
     public void updateCharacterStream(int columnIndex, Reader x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateCharacterStream");
     }
 
     @Override
     public void updateAsciiStream(String columnLabel, InputStream x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateAsciiStream");
     }
 
     @Override
     public void updateBinaryStream(String columnLabel, InputStream x) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBinaryStream");
     }
 
     @Override
     public void updateCharacterStream(String columnLabel, Reader reader) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateCharacterStream");
     }
 
     @Override
     public void updateBlob(int columnIndex, InputStream inputStream) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBlob");
     }
 
     @Override
     public void updateBlob(String columnLabel, InputStream inputStream) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateBlob");
     }
 
     @Override
     public void updateClob(int columnIndex, Reader reader) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateClob");
     }
 
     @Override
     public void updateClob(String columnLabel, Reader reader) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateClob");
     }
 
     @Override
     public void updateNClob(int columnIndex, Reader reader) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNClob");
     }
 
     @Override
     public void updateNClob(String columnLabel, Reader reader) throws SQLException {
         ensureOpen();
+        unsupportedFeatureThrow("updateNClob");
     }
 
     @Override
