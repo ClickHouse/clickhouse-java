@@ -881,6 +881,34 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = {"integration"})
+    public void testGetObjectThrowsSQLExceptionForNullType() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            Assert.assertTrue(rs.next());
+            assertGetObjectThrowsSQLExceptionForNullType(rs);
+        }
+    }
+
+    /**
+     * Checks that {@code getObject(column, (Class) null)} throws an {@link SQLException} for the columns {@code txt}
+     * (1, value {@code "abc"}) and {@code nul} (2, SQL NULL), and that {@code getObject(column, Map)} still reads a
+     * column whose type is not in the map.
+     */
+    static void assertGetObjectThrowsSQLExceptionForNullType(ResultSet rs) throws SQLException {
+        Map<String, Callable<?>> getters = new LinkedHashMap<>();
+        putGetter(getters, "getObject(txt, null)", () -> rs.getObject("txt", (Class<?>) null),
+                () -> rs.getObject(1, (Class<?>) null));
+        putGetter(getters, "getObject(nul, null)", () -> rs.getObject("nul", (Class<?>) null),
+                () -> rs.getObject(2, (Class<?>) null));
+        assertGettersThrowSQLException(getters, "Type cannot be null");
+
+        Assert.assertEquals(rs.getObject("txt", Collections.emptyMap()), "abc");
+        Assert.assertEquals(rs.getObject(1, Collections.emptyMap()), "abc");
+        Assert.assertNull(rs.getObject("nul", Collections.emptyMap()));
+        Assert.assertTrue(rs.wasNull());
+    }
+
     /**
      * Returns the getters that read a column, each called once with {@code label} and once with {@code index}.
      */

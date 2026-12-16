@@ -443,7 +443,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public Object getObject(int columnIndex) throws SQLException {
         Class<?> targetType = columnIndex == 1 ? Integer.class : defaultClass;
-        return getObject(columnIndex, targetType);
+        return getValueAsObject(columnIndex, targetType, null);
     }
 
     @Override
@@ -860,7 +860,7 @@ public class ArrayResultSet implements ResultSet {
             }
         }
 
-        return getObject(columnIndex, type);
+        return getValueAsObject(columnIndex, type, null);
     }
 
     @Override
@@ -1270,6 +1270,9 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public <T> T getObject(int columnIndex, Class<T> type) throws SQLException {
+        if (type == null) {
+            throw new SQLException("Type cannot be null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         checkColumnIndex(columnIndex);
         checkRowPosition();
         return (T) getValueAsObject(columnIndex, type, null);

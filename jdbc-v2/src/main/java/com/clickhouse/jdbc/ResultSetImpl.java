@@ -1688,6 +1688,9 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
     @Override
     public <T> T getObject(String columnLabel, Class<T> type) throws SQLException {
         checkClosed();
+        if (type == null) {
+            throw new SQLException("Type cannot be null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         return getObjectImpl(columnLabel, type, Collections.emptyMap());
     }
 

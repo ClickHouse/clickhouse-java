@@ -544,6 +544,16 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = {"integration"})
+    public void testGetObjectThrowsSQLExceptionForNullType() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
+            assertTrue(rs.next());
+            ResultSetImplTest.assertGetObjectThrowsSQLExceptionForNullType(rs);
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testGettersThrowSQLExceptionWithoutCurrentRowOrWhenClosed() throws Exception {
         try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
              ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt")) {

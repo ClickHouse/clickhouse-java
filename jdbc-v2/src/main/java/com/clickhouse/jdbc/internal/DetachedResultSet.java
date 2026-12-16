@@ -796,7 +796,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
         }
 
         String typeName = metaData.getColumnTypeName(columnIndex);
-        return getObject(columnLabel, map.get(typeName));
+        return getObjectImpl(columnLabel, map.get(typeName), null);
     }
 
     @Override
@@ -1200,6 +1200,9 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public <T> T getObject(String columnLabel, Class<T> type) throws SQLException {
         ensureOpen();
+        if (type == null) {
+            throw new SQLException("Type cannot be null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         return (T) getObjectImpl(columnLabel, type, null);
     }
 
