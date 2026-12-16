@@ -3267,6 +3267,23 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     }
 
     @Test
+    public void testInvalidParameterIndex() throws Exception {
+        try (Connection conn = getJdbcConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT ?");
+             PreparedStatement noParams = conn.prepareStatement("INSERT INTO t_idx FORMAT CSV")) {
+            Assert.expectThrows(SQLException.class, () -> stmt.setInt(0, 1));
+            Assert.expectThrows(SQLException.class, () -> stmt.setInt(-1, 1));
+            Assert.expectThrows(SQLException.class, () -> stmt.setObject(2, 1));
+            Assert.expectThrows(SQLException.class, () -> noParams.setString(1, "1,one"));
+
+            ByteArrayInputStream in = new ByteArrayInputStream(new byte[]{1});
+            Assert.expectThrows(SQLException.class, () -> stmt.setBinaryStream(2, in));
+            Assert.assertEquals(in.available(), 1);
+            stmt.setInt(1, 1);
+        }
+    }
+
+    @Test
     public void testParameterCount() throws Exception {
         try (Connection conn = getJdbcConnection()) {
             try (PreparedStatement stmt = conn.prepareStatement("select ?, ? as v1, ? as v2")) {
