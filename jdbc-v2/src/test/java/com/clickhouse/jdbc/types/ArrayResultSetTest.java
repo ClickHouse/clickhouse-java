@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc.types;
 
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.jdbc.internal.ExceptionUtils;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -24,6 +25,7 @@ import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.GregorianCalendar;
 import java.util.Map;
@@ -657,6 +659,16 @@ public class ArrayResultSetTest {
                 "Type cannot be null");
         assertEquals(expectThrows(SQLException.class, () -> rs.getObject("INDEX", (Class<?>) null)).getMessage(),
                 "Type cannot be null");
+        for (SQLException e : Arrays.asList(expectThrows(SQLException.class, () -> rs.findColumn("no_such_column")),
+                expectThrows(SQLException.class, () -> rs.getString("no_such_column")))) {
+            assertEquals(e.getMessage(), "Column \"no_such_column\" does not exist.");
+            assertEquals(e.getSQLState(), ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        for (int index : new int[]{0, 3}) {
+            SQLException e = expectThrows(SQLException.class, () -> rs.getString(index));
+            assertEquals(e.getMessage(), "Column index out of range: " + index);
+            assertEquals(e.getSQLState(), ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         assertEquals(rs.getObject("value"), 1);
         assertEquals(rs.getObject(2, Collections.emptyMap()), 1);
         assertEquals(rs.getObject(2, Collections.singletonMap("Int32", Long.class)), 1L);

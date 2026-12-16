@@ -535,7 +535,7 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
              ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
             ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
             assertTrue(rs.next());
-            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, columnLabel, columnIndex), null);
+            ResultSetImplTest.assertGettersThrowColumnErrors(rs, columnLabel, columnIndex);
 
             assertEquals(rs.getString("txt"), "abc");
             assertFalse(rs.wasNull());

@@ -768,7 +768,7 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
             Assert.assertTrue(rs.next());
-            assertGettersThrowSQLException(columnGetters(rs, columnLabel, columnIndex), null);
+            assertGettersThrowColumnErrors(rs, columnLabel, columnIndex);
 
             Assert.assertEquals(rs.getString("txt"), "abc");
             Assert.assertFalse(rs.wasNull());
@@ -794,13 +794,16 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
 
     /**
      * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
-     * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an invalid column.
+     * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an unknown label. With an
+     * index out of range, a method that only calls its label counterpart throws the index error first, so the check
+     * there is only that each method throws an {@link SQLException}.
      */
     static void assertMethodsThrowClosedException(ResultSet rs) throws Exception {
         assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 1), "ResultSet is closed.",
                 ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
-        assertGettersThrowSQLException(resultSetMethodCalls(rs, "no_such_column", 0), "ResultSet is closed.",
+        assertGettersThrowSQLException(resultSetMethodCalls(rs, "no_such_column", 1), "ResultSet is closed.",
                 ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+        assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 0), null);
     }
 
     /**
@@ -943,6 +946,22 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
                 () -> rs.getObject(index, Collections.emptyMap()));
         putGetter(getters, "getArray", () -> rs.getArray(label), () -> rs.getArray(index));
         return getters;
+    }
+
+    /**
+     * Checks that the getters of {@link #columnGetters} and {@code findColumn} throw the column errors that all jdbc-v2
+     * result sets share: one message for an unknown {@code label}, one for an {@code index} out of range.
+     */
+    static void assertGettersThrowColumnErrors(ResultSet rs, String label, int index) {
+        Map<String, Callable<?>> byLabel = new LinkedHashMap<>();
+        Map<String, Callable<?>> byIndex = new LinkedHashMap<>();
+        columnGetters(rs, label, index).forEach((name, getter) ->
+                (name.endsWith("(label)") ? byLabel : byIndex).put(name, getter));
+        byLabel.put("findColumn", () -> rs.findColumn(label));
+        assertGettersThrowSQLException(byLabel, "Column \"" + label + "\" does not exist.",
+                ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        assertGettersThrowSQLException(byIndex, "Column index out of range: " + index,
+                ExceptionUtils.SQL_STATE_CLIENT_ERROR);
     }
 
     private static void putGetter(Map<String, Callable<?>> getters, String name, Callable<?> byLabel, Callable<?> byIndex) {

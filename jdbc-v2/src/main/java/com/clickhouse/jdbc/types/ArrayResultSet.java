@@ -119,7 +119,7 @@ public class ArrayResultSet implements ResultSet {
 
     private void checkColumnIndex(int columnIndex) throws SQLException {
         if (columnIndex < 1 || columnIndex > columnCount) {
-            throw new SQLException("Invalid column index: " + columnIndex);
+            throw ExceptionUtils.columnIndexOutOfRange(columnIndex);
         }
     }
 
@@ -337,7 +337,7 @@ public class ArrayResultSet implements ResultSet {
             return 2;
         }
 
-        throw new SQLException("Unknown column label `" + columnLabel + "`");
+        throw ExceptionUtils.columnNotFound(columnLabel);
     }
 
     @Override
