@@ -827,14 +827,15 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
     }
 
     /**
-     * Returns a call of each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
-     * {@code isClosed()}. A {@code String} argument is {@code label}, an {@code int} argument is {@code index}, another
-     * primitive argument is its default value, and an object argument is {@code null}.
+     * Returns a call of each {@link ResultSet} method that {@code rs} implements, except {@code close()},
+     * {@code isClosed()} and synthetic methods (a coverage agent adds one to the instrumented interface). A
+     * {@code String} argument is {@code label}, an {@code int} argument is {@code index}, another primitive argument is
+     * its default value, and an object argument is {@code null}.
      */
     private static Map<String, Callable<?>> resultSetMethodCalls(ResultSet rs, String label, int index) throws Exception {
         Map<String, Callable<?>> calls = new TreeMap<>();
         for (Method method : ResultSet.class.getDeclaredMethods()) {
-            if (method.getName().equals("close") || method.getName().equals("isClosed")
+            if (method.isSynthetic() || method.getName().equals("close") || method.getName().equals("isClosed")
                     || rs.getClass().getMethod(method.getName(), method.getParameterTypes()).isDefault()) {
                 continue;
             }
