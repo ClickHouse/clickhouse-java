@@ -582,10 +582,17 @@ public class ConnectionTest extends JdbcIntegrationTest {
                 Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(-1, 1));
                 Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(0, -1));
                 Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(0, 3));
-                Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(1, 2));
+                Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(0, 1));
+                Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(2, 2));
+                Assert.expectThrows(SQLException.class, () -> arrayValue.getArray(3, 1));
 
+                // JDBC array indexes are 1-based: index 1 is the first element.
+                // A locally created array keeps the original Struct instances as elements.
                 Object[] subArray = (Object[]) arrayValue.getArray(1, 1);
                 Assert.assertEquals(subArray.length, 1);
+                Assert.assertSame(subArray[0], tuple1);
+                Assert.assertEquals(((Object[]) arrayValue.getArray(1, 2)).length, 2);
+                Assert.assertSame(((Object[]) arrayValue.getArray(2, 1))[0], tuple2);
 
                 try (PreparedStatement pStmt = conn.prepareStatement("INSERT INTO " + tableName + " (v1) VALUES (?)")) {
                     pStmt.setArray(1, arrayValue);

@@ -85,18 +85,20 @@ public class Array implements java.sql.Array {
     @Override
     public Object getArray(long index, int count) throws SQLException {
         ensureValid();
-        if (index < 0) {
-            throw new SQLException("Index cannot be negative");
+        // JDBC indexes array elements from 1: the first element is at index 1.
+        if (index < 1) {
+            throw new SQLException("Index must be at least 1, but was " + index);
         }
         if (count < 0) {
             throw new SQLException("Count cannot be negative");
         }
-        if (array == null || count > (array.length - index)) {
+        long offset = index - 1;
+        if (array == null || count > (array.length - offset)) {
             throw new SQLException("Not enough elements after index " + index);
         }
 
         Object[] smallerArray = new Object[count];
-        System.arraycopy(array, (int) index, smallerArray, 0, count);
+        System.arraycopy(array, (int) offset, smallerArray, 0, count);
         return smallerArray;
     }
 
@@ -122,7 +124,9 @@ public class Array implements java.sql.Array {
     @Override
     public ResultSet getResultSet(long index, int count) throws SQLException {
         ensureValid();
-        return new ArrayResultSet(getArray(index, count), column, multiDimensionalElementType);
+        // The INDEX column must hold the array index of each element, so the slice
+        // result set is told the (1-based) index of its first element.
+        return new ArrayResultSet(getArray(index, count), column, multiDimensionalElementType, index);
     }
 
     @Override

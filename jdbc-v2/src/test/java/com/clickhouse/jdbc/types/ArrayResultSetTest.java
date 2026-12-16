@@ -629,4 +629,57 @@ public class ArrayResultSetTest {
         assertEquals(rs.getObject(valueColumn, String.class), "2");
         assertEquals(rs.getString(valueColumn), rs.getObject(valueColumn, String.class));
     }
+
+    @Test
+    void testArraySliceIsOneBased() throws SQLException {
+        com.clickhouse.jdbc.types.Array array = new com.clickhouse.jdbc.types.Array(
+                ClickHouseColumn.parse("v Array(Int32)").get(0), new Integer[]{10, 20, 30});
+
+        assertEquals(array.getArray(1, 2), new Object[]{10, 20});
+        assertEquals(array.getArray(2, 2), new Object[]{20, 30});
+        assertEquals(array.getArray(3, 1), new Object[]{30});
+        assertEquals(array.getArray(1, 3), new Object[]{10, 20, 30});
+        assertEquals(array.getArray(1, 0), new Object[0]);
+
+        expectThrows(SQLException.class, () -> array.getArray(0, 1));
+        expectThrows(SQLException.class, () -> array.getArray(-1, 1));
+        expectThrows(SQLException.class, () -> array.getArray(1, -1));
+        expectThrows(SQLException.class, () -> array.getArray(2, 3));
+        expectThrows(SQLException.class, () -> array.getArray(4, 1));
+        expectThrows(SQLException.class, () -> array.getArray(1, 4));
+    }
+
+    @Test
+    void testArraySliceResultSetIndexIsArrayIndex() throws SQLException {
+        com.clickhouse.jdbc.types.Array array = new com.clickhouse.jdbc.types.Array(
+                ClickHouseColumn.parse("v Array(Int32)").get(0), new Integer[]{10, 20, 30});
+
+        try (ResultSet slice = array.getResultSet(2, 2)) {
+            assertTrue(slice.next());
+            assertEquals(slice.getRow(), 1);
+            assertEquals(slice.getInt(1), 2);
+            assertEquals(slice.getLong(1), 2L);
+            assertEquals(slice.getObject(1), 2);
+            assertEquals(slice.getString(1), "2");
+            assertEquals(slice.getInt(2), 20);
+            assertTrue(slice.next());
+            assertEquals(slice.getRow(), 2);
+            assertEquals(slice.getInt(1), 3);
+            assertEquals(slice.getInt(2), 30);
+            assertFalse(slice.next());
+        }
+
+        try (ResultSet slice = array.getResultSet(1, 2)) {
+            assertTrue(slice.next());
+            assertEquals(slice.getInt(1), 1);
+            assertEquals(slice.getInt(2), 10);
+            assertTrue(slice.next());
+            assertEquals(slice.getInt(1), 2);
+            assertEquals(slice.getInt(2), 20);
+            assertFalse(slice.next());
+        }
+
+        expectThrows(SQLException.class, () -> array.getResultSet(0, 1));
+        expectThrows(SQLException.class, () -> array.getResultSet(3, 2));
+    }
 }

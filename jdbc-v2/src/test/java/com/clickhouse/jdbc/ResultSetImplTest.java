@@ -517,8 +517,9 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
                     assertEquals(elements.getString(2), leafValue);
                 } else {
                     Array next = elements.getArray(2);
-                    ResultSet slice = array.getResultSet(0, 1);
+                    ResultSet slice = array.getResultSet(1, 1);
                     assertTrue(slice.next());
+                    assertEquals(slice.getInt(1), 1);
                     assertEquals(slice.getArray(2).getBaseTypeName(), next.getBaseTypeName());
                     array = next;
                 }
