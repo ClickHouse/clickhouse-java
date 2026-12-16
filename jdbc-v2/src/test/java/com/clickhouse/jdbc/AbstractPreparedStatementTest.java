@@ -1385,6 +1385,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 stmt.execute("CREATE TABLE " + table
                         + " (id Int32, v String, a Array(String), m Map(String, String), t Tuple(String, Int32), tail Float64)"
                         + " ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?, ?)")) {
@@ -1973,6 +1974,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute("DROP TABLE IF EXISTS " + table);
                 stmt.execute("CREATE TABLE " + table + " (id Int32, v String, tail Float64) ORDER BY id");
+                waitForTableOnAllReplicas(table);
             }
 
             try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
