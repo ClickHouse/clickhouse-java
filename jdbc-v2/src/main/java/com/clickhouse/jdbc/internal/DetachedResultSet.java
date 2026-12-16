@@ -470,6 +470,9 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void setFetchSize(int rows) throws SQLException {
         ensureOpen();
+        if (rows < 0) {
+            throw new SQLException("Number of rows should be a positive integer");
+        }
     }
 
     @Override
