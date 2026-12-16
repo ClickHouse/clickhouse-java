@@ -785,6 +785,16 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             rs.close();
             assertGettersThrowSQLException(columnGetters(rs, "txt", 1), "ResultSet is closed.");
             assertGettersThrowSQLException(columnGetters(rs, "no_such_column", 0), "ResultSet is closed.");
+
+            Map<String, Callable<?>> updaters = new LinkedHashMap<>();
+            putGetter(updaters, "updateString", () -> {
+                rs.updateString("txt", "x");
+                return null;
+            }, () -> {
+                rs.updateString(1, "x");
+                return null;
+            });
+            assertGettersThrowSQLException(updaters, "ResultSet is closed.");
         }
     }
 

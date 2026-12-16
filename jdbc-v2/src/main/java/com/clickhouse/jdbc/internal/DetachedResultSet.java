@@ -142,82 +142,98 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public String getString(int columnIndex) throws SQLException {
-        return getString(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getString(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public boolean getBoolean(int columnIndex) throws SQLException {
-        return getBoolean(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getBoolean(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public byte getByte(int columnIndex) throws SQLException {
-        return getByte(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getByte(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public short getShort(int columnIndex) throws SQLException {
-        return getShort(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getShort(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public int getInt(int columnIndex) throws SQLException {
-        return getInt(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getInt(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public long getLong(int columnIndex) throws SQLException {
-        return getLong(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getLong(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public float getFloat(int columnIndex) throws SQLException {
-        return getFloat(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getFloat(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public double getDouble(int columnIndex) throws SQLException {
-        return getDouble(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getDouble(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public BigDecimal getBigDecimal(int columnIndex, int scale) throws SQLException {
-        return getBigDecimal(columnIndexToLabel(columnIndex), scale);
+        ensureOpen();
+        return getBigDecimal(metaData.getColumnLabel(columnIndex), scale);
     }
 
     @Override
     public byte[] getBytes(int columnIndex) throws SQLException {
-        return getBytes(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getBytes(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public Date getDate(int columnIndex) throws SQLException {
-        return getDate(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getDate(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public Time getTime(int columnIndex) throws SQLException {
-        return getTime(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getTime(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public Timestamp getTimestamp(int columnIndex) throws SQLException {
-        return getTimestamp(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getTimestamp(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public InputStream getAsciiStream(int columnIndex) throws SQLException {
-        return getAsciiStream(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getAsciiStream(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public InputStream getUnicodeStream(int columnIndex) throws SQLException {
-        return getUnicodeStream(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getUnicodeStream(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public InputStream getBinaryStream(int columnIndex) throws SQLException {
-        return getBinaryStream(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getBinaryStream(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -346,7 +362,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Object getObject(int columnIndex) throws SQLException {
-        return getObject(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getObject(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -357,11 +374,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public int findColumn(String columnLabel) throws SQLException {
         ensureOpen();
-        Integer index = columnMap.get(columnLabel);
-        if (index == null) {
-            throw new SQLException("Column not found: " + columnLabel, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
-        }
-        return index;
+        return columnLabelToIndex(columnLabel);
     }
 
     @Override
@@ -376,7 +389,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public BigDecimal getBigDecimal(int columnIndex) throws SQLException {
-        return getBigDecimal(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getBigDecimal(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -742,27 +756,32 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Object getObject(int columnIndex, Map<String, Class<?>> map) throws SQLException {
-        return getObject(columnIndexToLabel(columnIndex), map);
+        ensureOpen();
+        return getObject(metaData.getColumnLabel(columnIndex), map);
     }
 
     @Override
     public Ref getRef(int columnIndex) throws SQLException {
-        return getRef(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getRef(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public Blob getBlob(int columnIndex) throws SQLException {
-        return getBlob(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getBlob(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public Clob getClob(int columnIndex) throws SQLException {
-        return getClob(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getClob(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
     public Array getArray(int columnIndex) throws SQLException {
-        return getArray(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getArray(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -802,7 +821,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Date getDate(int columnIndex, Calendar cal) throws SQLException {
-        return getDate(columnIndexToLabel(columnIndex), cal);
+        ensureOpen();
+        return getDate(metaData.getColumnLabel(columnIndex), cal);
     }
 
     @Override
@@ -825,7 +845,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Time getTime(int columnIndex, Calendar cal) throws SQLException {
-        return getTime(columnIndexToLabel(columnIndex), cal);
+        ensureOpen();
+        return getTime(metaData.getColumnLabel(columnIndex), cal);
     }
 
     @Override
@@ -848,7 +869,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Timestamp getTimestamp(int columnIndex, Calendar cal) throws SQLException {
-        return getTimestamp(columnIndexToLabel(columnIndex), cal);
+        ensureOpen();
+        return getTimestamp(metaData.getColumnLabel(columnIndex), cal);
     }
 
     @Override
@@ -874,7 +896,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public URL getURL(int columnIndex) throws SQLException {
-        return getURL(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getURL(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -924,7 +947,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public RowId getRowId(int columnIndex) throws SQLException {
-        return getRowId(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getRowId(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -975,7 +999,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public NClob getNClob(int columnIndex) throws SQLException {
-        return getNClob(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getNClob(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -985,7 +1010,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public SQLXML getSQLXML(int columnIndex) throws SQLException {
-        return getSQLXML(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getSQLXML(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -1005,7 +1031,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public String getNString(int columnIndex) throws SQLException {
-        return getNString(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getNString(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -1015,7 +1042,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public Reader getNCharacterStream(int columnIndex) throws SQLException {
-        return getNCharacterStream(columnIndexToLabel(columnIndex));
+        ensureOpen();
+        return getNCharacterStream(metaData.getColumnLabel(columnIndex));
     }
 
     @Override
@@ -1165,7 +1193,8 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
 
     @Override
     public <T> T getObject(int columnIndex, Class<T> type) throws SQLException {
-        return getObject(columnIndexToLabel(columnIndex), type);
+        ensureOpen();
+        return getObject(metaData.getColumnLabel(columnIndex), type);
     }
 
     @Override
@@ -1175,7 +1204,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     }
 
     private Object getObjectImpl(String columnLabel, Class<?> type, Object nullValue) throws SQLException {
-        findColumn(columnLabel);
+        columnLabelToIndex(columnLabel);
         if (record == null) {
             throw new SQLException("No current row", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
@@ -1188,9 +1217,18 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
         return JdbcUtils.convert(value, type);
     }
 
-    private String columnIndexToLabel(int columnIndex) throws SQLException {
-        ensureOpen();
-        return metaData.getColumnLabel(columnIndex);
+    /**
+     * Returns the 1-based index of the column with the given label.
+     * It does not check that the result set is open: call {@link #ensureOpen()} first.
+     *
+     * @throws SQLException if the result set has no column with this label
+     */
+    private int columnLabelToIndex(String columnLabel) throws SQLException {
+        Integer index = columnMap.get(columnLabel);
+        if (index == null) {
+            throw new SQLException("Column not found: " + columnLabel, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        return index;
     }
 
     private void ensureOpen() throws SQLException {
