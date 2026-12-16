@@ -3,6 +3,7 @@ package com.clickhouse.jdbc;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.data_formats.JacksonJsonParserFactory;
 import com.clickhouse.data.ClickHouseVersion;
+import com.clickhouse.jdbc.internal.ExceptionUtils;
 import org.testng.Assert;
 import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
@@ -12,6 +13,8 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -42,6 +45,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Properties;
+import java.util.StringJoiner;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 
 import static org.testng.Assert.assertEquals;
@@ -783,19 +788,55 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt");
             Assert.assertTrue(rs.next());
             rs.close();
-            assertGettersThrowSQLException(columnGetters(rs, "txt", 1), "ResultSet is closed.");
-            assertGettersThrowSQLException(columnGetters(rs, "no_such_column", 0), "ResultSet is closed.");
-
-            Map<String, Callable<?>> updaters = new LinkedHashMap<>();
-            putGetter(updaters, "updateString", () -> {
-                rs.updateString("txt", "x");
-                return null;
-            }, () -> {
-                rs.updateString(1, "x");
-                return null;
-            });
-            assertGettersThrowSQLException(updaters, "ResultSet is closed.");
+            assertMethodsThrowClosedException(rs);
         }
+    }
+
+    /**
+     * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
+     * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an invalid column.
+     */
+    static void assertMethodsThrowClosedException(ResultSet rs) throws Exception {
+        assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 1), "ResultSet is closed.",
+                ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+        assertGettersThrowSQLException(resultSetMethodCalls(rs, "no_such_column", 0), "ResultSet is closed.",
+                ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+    }
+
+    /**
+     * Returns a call of each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
+     * {@code isClosed()}. A {@code String} argument is {@code label}, an {@code int} argument is {@code index}, another
+     * primitive argument is its default value, and an object argument is {@code null}.
+     */
+    private static Map<String, Callable<?>> resultSetMethodCalls(ResultSet rs, String label, int index) throws Exception {
+        Map<String, Callable<?>> calls = new TreeMap<>();
+        for (Method method : ResultSet.class.getDeclaredMethods()) {
+            if (method.getName().equals("close") || method.getName().equals("isClosed")
+                    || rs.getClass().getMethod(method.getName(), method.getParameterTypes()).isDefault()) {
+                continue;
+            }
+            Class<?>[] types = method.getParameterTypes();
+            Object[] args = new Object[types.length];
+            StringJoiner name = new StringJoiner(",", method.getName() + "(", ")");
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] == String.class) {
+                    args[i] = label;
+                } else if (types[i] == int.class) {
+                    args[i] = index;
+                } else if (types[i].isPrimitive()) {
+                    args[i] = java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(types[i], 1), 0);
+                }
+                name.add(types[i].getSimpleName());
+            }
+            calls.put(name.toString(), () -> {
+                try {
+                    return method.invoke(rs, args);
+                } catch (InvocationTargetException e) {
+                    throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
+                }
+            });
+        }
+        return calls;
     }
 
     @Test(groups = {"integration"})
@@ -881,12 +922,17 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
         getters.put(name + "(index)", byIndex);
     }
 
+    static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage) {
+        assertGettersThrowSQLException(getters, expectedMessage, null);
+    }
+
     /**
      * Calls each getter and fails with the list of getters that did not throw an {@link SQLException}, threw one that
-     * wraps an unchecked exception, or threw one with a message other than {@code expectedMessage} (when it is not
-     * {@code null}).
+     * wraps an unchecked exception, or threw one with a message other than {@code expectedMessage} or an SQL state
+     * other than {@code expectedSqlState} (each when it is not {@code null}).
      */
-    static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage) {
+    static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage,
+                                               String expectedSqlState) {
         List<String> failures = new ArrayList<>();
         getters.forEach((name, getter) -> {
             try {
@@ -895,6 +941,9 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
             } catch (SQLException e) {
                 if (expectedMessage != null && !expectedMessage.equals(e.getMessage())) {
                     failures.add(name + " threw SQLException: " + e.getMessage());
+                }
+                if (expectedSqlState != null && !expectedSqlState.equals(e.getSQLState())) {
+                    failures.add(name + " threw SQLException with SQL state " + e.getSQLState());
                 }
                 for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
                     if (cause instanceof RuntimeException) {
