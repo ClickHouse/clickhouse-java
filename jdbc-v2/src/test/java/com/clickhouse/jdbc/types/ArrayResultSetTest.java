@@ -653,13 +653,17 @@ public class ArrayResultSetTest {
         expectThrows(SQLException.class, () -> rs.getObject(2, (Map<String, Class<?>>) null));
         expectThrows(SQLException.class, () -> rs.getObject("VALUE", (Map<String, Class<?>>) null));
         expectThrows(SQLException.class, () -> rs.getArray("VALUE"));
-        expectThrows(SQLException.class, () -> rs.getObject(2, (Class<?>) null));
-        expectThrows(SQLException.class, () -> rs.getObject("INDEX", (Class<?>) null));
+        assertEquals(expectThrows(SQLException.class, () -> rs.getObject(2, (Class<?>) null)).getMessage(),
+                "Type cannot be null");
+        assertEquals(expectThrows(SQLException.class, () -> rs.getObject("INDEX", (Class<?>) null)).getMessage(),
+                "Type cannot be null");
         assertEquals(rs.getObject("value"), 1);
         assertEquals(rs.getObject(2, Collections.emptyMap()), 1);
+        assertEquals(rs.getObject(2, Collections.singletonMap("Int32", Long.class)), 1L);
 
         ArrayResultSet nulls = new ArrayResultSet(new Integer[]{null}, ClickHouseColumn.parse("v Array(Nullable(Int32))").get(0));
         assertTrue(nulls.next());
-        expectThrows(SQLException.class, () -> nulls.getObject("VALUE", (Class<?>) null));
+        assertEquals(expectThrows(SQLException.class, () -> nulls.getObject("VALUE", (Class<?>) null)).getMessage(),
+                "Type cannot be null");
     }
 }

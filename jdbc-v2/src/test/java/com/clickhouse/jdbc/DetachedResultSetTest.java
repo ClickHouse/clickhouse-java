@@ -30,6 +30,7 @@ import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.GregorianCalendar;
+import java.util.Map;
 import java.util.TimeZone;
 
 import static org.testng.Assert.assertEquals;
@@ -546,10 +547,16 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
     @Test(groups = {"integration"})
     public void testGetObjectThrowsSQLExceptionForNullType() throws Exception {
         try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
-             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul, "
+                     + "CAST(7 AS Int32) AS i32")) {
             ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
             assertTrue(rs.next());
             ResultSetImplTest.assertGetObjectThrowsSQLExceptionForNullType(rs);
+
+            Map<String, Class<?>> typeMap = Collections.singletonMap("Int32", Long.class);
+            assertEquals(rs.getObject("i32", typeMap), 7L);
+            assertEquals(rs.getObject(3, typeMap), 7L);
+            assertEquals(rs.getObject("i32", Collections.emptyMap()), 7);
         }
     }
 
