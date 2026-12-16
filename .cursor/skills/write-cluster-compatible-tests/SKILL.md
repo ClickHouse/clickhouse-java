@@ -1,6 +1,6 @@
 ---
 name: write-cluster-compatible-tests
-description: Write and fix ClickHouse integration tests in clickhouse-java so they pass under TEST_CLICKHOUSE_CONTAINER=cluster (3-replica cluster behind nginx with Keeper and a Replicated test database). Use when adding or fixing integration tests in client-v2, jdbc-v2, or clickhouse-client, or when a cluster run fails with ON CLUSTER errors, missing tables, missing rows, missing users/roles, or missing query_log entries, or a ClickHouse Cloud run finds no metadata for a database or table that the test just created.
+description: Write and fix ClickHouse integration tests in clickhouse-java so they pass under TEST_CLICKHOUSE_CONTAINER=cluster (3-replica cluster behind nginx with Keeper and a Replicated test database). Use when adding or fixing integration tests in client-v2, jdbc-v2, or clickhouse-client, or when a cluster run fails with ON CLUSTER errors, missing tables, missing rows, missing users/roles, or missing query_log entries.
 ---
 
 # Write Cluster-Compatible Integration Tests
@@ -54,25 +54,6 @@ stmt.execute("INSERT INTO " + table + " VALUES (1, 'a')");
 ```
 
 The table must be in the client's default database (for `jdbc-v2`: `getDatabase()`), with a replicated engine (the default engine, or an explicit `Replicated*MergeTree`), and not `ON CLUSTER`. Pass the bare table name, without the database and without double quotes (one pair of backquotes is accepted). Otherwise the wait fails the test after about 10 s.
-
-### Reading Metadata Right After DDL on ClickHouse Cloud
-
-On ClickHouse Cloud (`TEST_CLICKHOUSE_SECURE=true`), each request can also go to another replica, and a replica shows a database or table that another replica created or dropped some time later. `select_sequential_consistency=1` (`readYourWritesSettings()`) does not cover this. In `jdbc-v2`, after DDL whose result the next request reads from a system table (for example `DatabaseMetaData`), call `JdbcIntegrationTest.waitForAllCloudReplicas` (it does nothing outside Cloud):
-
-```java
-String db = getDatabase() + "_meta";
-stmt.executeUpdate("DROP DATABASE IF EXISTS " + db + onCluster());
-waitForAllCloudReplicas("databases", "name = " + SQLUtils.enquoteLiteral(db), 0);
-stmt.executeUpdate("CREATE DATABASE " + db + onCluster());
-waitForAllCloudReplicas("databases", "name = " + SQLUtils.enquoteLiteral(db), 1);
-stmt.executeUpdate("CREATE TABLE " + db + ".t" + onCluster() + " (id Int32) ORDER BY id");
-waitForAllCloudReplicas("tables", "database = " + SQLUtils.enquoteLiteral(db) + " AND name = 't'", 1);
-```
-
-- Start the name of a database that the test creates with `getDatabase()`: the Cloud runs share one service, so a fixed name can collide with a concurrent run, and `cloud-cleanup.yml` drops only names that start with `clickhouse_java_`.
-- Wait after `CREATE DATABASE` too: else the `CREATE TABLE` can go to a replica that does not have the database yet.
-- When a test drops and creates the same name again, also wait after the `DROP`: else a replica that has not yet applied the earlier `DROP` still shows the old table, and the wait after `CREATE TABLE` passes too early.
-- The condition is SQL: write each name as a string literal (`SQLUtils.enquoteLiteral`). Every replica of the service must answer the check; the wait fails the test after 100 attempts (at least 10 s) if a replica does not match.
 
 ## Users, Roles, Profiles, and Grants
 

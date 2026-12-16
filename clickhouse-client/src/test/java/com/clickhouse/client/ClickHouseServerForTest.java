@@ -312,37 +312,12 @@ public class ClickHouseServerForTest {
         String sql = "SELECT hostName() AS host, toInt64(countIf(" + condition + ")) AS matching_rows"
                 + " FROM clusterAllReplicas('" + ClusterClickHouseContainerStarter.CLUSTER_NAME + "', system." + table
                 + ") GROUP BY host";
-        waitForReplicaCounts(sql, ClusterClickHouseContainerStarter.NODE_COUNT, table, condition, expectedRows, query);
-    }
-
-    /**
-     * Same check as {@link #waitForAllReplicas(String, String, int, ReplicaQuery)} on the replicas of the ClickHouse
-     * Cloud service (cluster {@code default}). Each replica counts its own rows, so a replica with an empty
-     * {@code system.<table>} returns 0. There is no fixed replica count: {@code clusterAllReplicas} fails when a
-     * replica of the cluster does not answer, and each attempt checks the replicas that the cluster has at that time.
-     * Does nothing outside ClickHouse Cloud.
-     */
-    public static void waitForAllCloudReplicas(String table, String condition, int expectedRows, ReplicaQuery query) {
-        if (!isCloud()) {
-            return;
-        }
-        String sql = "SELECT matching_rows FROM clusterAllReplicas('default', view(SELECT toInt64(countIf("
-                + condition + ")) AS matching_rows FROM system." + table + "))";
-        waitForReplicaCounts(sql, 0, table, condition, expectedRows, query);
-    }
-
-    /**
-     * Runs {@code sql} until each row it returns is {@code expectedRows}, and it returns {@code replicaCount} rows
-     * (0: one row or more).
-     */
-    private static void waitForReplicaCounts(String sql, int replicaCount, String table, String condition,
-            int expectedRows, ReplicaQuery query) {
         String state = "";
         for (int attempt = 1; attempt <= REPLICA_CHECK_ATTEMPTS; attempt++) {
             try {
                 long[] counts = query.matchingRowCounts(sql);
                 state = Arrays.toString(counts);
-                if (hasRowsOnAllReplicas(counts, replicaCount, expectedRows)) {
+                if (hasRowsOnAllReplicas(counts, expectedRows)) {
                     return;
                 }
             } catch (Exception e) {
@@ -356,7 +331,7 @@ public class ClickHouseServerForTest {
             }
         }
         Assert.fail("Expected " + expectedRows + " rows matching [" + condition + "] in system." + table + " on all "
-                + (replicaCount > 0 ? replicaCount + " " : "") + "replicas, but got " + state);
+                + ClusterClickHouseContainerStarter.NODE_COUNT + " replicas, but got " + state);
     }
 
     private static long[] matchingRowCounts(ClickHouseClient client, ClickHouseNode server, String sql)
@@ -374,8 +349,8 @@ public class ClickHouseServerForTest {
         }
     }
 
-    private static boolean hasRowsOnAllReplicas(long[] counts, int replicaCount, int expectedRows) {
-        if (replicaCount > 0 ? counts.length != replicaCount : counts.length == 0) {
+    private static boolean hasRowsOnAllReplicas(long[] counts, int expectedRows) {
+        if (counts.length != ClusterClickHouseContainerStarter.NODE_COUNT) {
             return false;
         }
         for (long count : counts) {
