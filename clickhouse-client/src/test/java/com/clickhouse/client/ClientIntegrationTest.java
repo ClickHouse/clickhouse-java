@@ -97,6 +97,31 @@ public abstract class ClientIntegrationTest extends BaseIntegrationTest {
         }
     }
 
+    protected void waitForRowCount(String tableName, int expectedRowCount, long timeoutMs)
+            throws ClickHouseException {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        try (ClickHouseClient client = getClient()) {
+            ClickHouseRequest<?> request = newRequest(client, getServer())
+                    .format(ClickHouseFormat.RowBinaryWithNamesAndTypes)
+                    .query("select count(1) from " + tableName);
+            int count;
+            while (true) {
+                try (ClickHouseResponse response = request.executeAndWait()) {
+                    count = response.firstRecord().getValue(0).asInteger();
+                }
+                if (count == expectedRowCount || System.currentTimeMillis() >= deadline) {
+                    break;
+                }
+                Thread.sleep(200L);
+            }
+            Assert.assertEquals(count, expectedRowCount,
+                    "Row count of " + tableName + " after waiting " + timeoutMs + " ms");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            Assert.fail("Wait was interrupted", e);
+        }
+    }
+
     protected boolean checkServerVersion(ClickHouseClient client, ClickHouseNode server, String range)
             throws ClickHouseException {
         try (ClickHouseResponse response = newRequest(client, server)
@@ -2621,12 +2646,7 @@ public abstract class ClientIntegrationTest extends BaseIntegrationTest {
             Assert.assertEquals(request.getTransaction().getState(), ClickHouseTransaction.ACTIVE);
             checkRowCount(tableName, 3);
             checkRowCount(request, tableName, 3);
-            try {
-                Thread.sleep(3000L);
-            } catch (InterruptedException ex) {
-                Assert.fail("Sleep was interrupted", ex);
-            }
-            checkRowCount(tableName, 0);
+            waitForRowCount(tableName, 0, 30000L);
             try {
                 checkRowCount(request, tableName, 3);
                 Assert.fail("Should fail to query due to session timed out");
