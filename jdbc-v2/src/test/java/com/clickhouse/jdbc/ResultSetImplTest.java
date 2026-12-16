@@ -806,10 +806,10 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
     /**
      * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
      * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an unknown label.
-     * With the index {@code 0}, a method that only calls its label counterpart converts the index first and throws the
-     * index error. The other methods check the closed state first: the methods with no column index,
-     * {@link #NO_COLUMN_INDEX_METHODS}, and the index methods that {@code readsByIndex} accepts (they read the column
-     * themselves).
+     * With the index {@code 0}, a method that converts the index before any check of its own (directly, or through
+     * another index method) throws the index error. The other methods check the closed state first: the methods with no
+     * column index, {@link #NO_COLUMN_INDEX_METHODS}, and the index methods that {@code readsByIndex} accepts (they
+     * check the closed state themselves, or call an index method that does).
      */
     static void assertMethodsThrowClosedException(ResultSet rs, Predicate<String> readsByIndex) throws Exception {
         assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 1), "ResultSet is closed.",
