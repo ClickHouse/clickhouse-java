@@ -420,18 +420,32 @@ public class HttpAPIClientHelperTest {
 
     @DataProvider(name = "unresolvableEndpointRetryCases")
     public static Object[][] unresolvableEndpointRetryCases() {
+        List<ClientFaultCause> hostNameResolutionOnly =
+                Collections.singletonList(ClientFaultCause.HostNameResolution);
         List<ClientFaultCause> routingOnly = Collections.singletonList(ClientFaultCause.Routing);
-        List<ClientFaultCause> connectTimeoutOnly = Collections.singletonList(ClientFaultCause.ConnectTimeout);
-        List<ClientFaultCause> socketTimeoutOnly = Collections.singletonList(ClientFaultCause.SocketTimeout);
-        return new Object[][]{
-                {routingOnly, new UnknownHostException("unresolvable.invalid"), true},
+        List<ClientFaultCause> connectTimeoutOnly =
+                Collections.singletonList(ClientFaultCause.ConnectTimeout);
+        List<ClientFaultCause> socketTimeoutOnly =
+                Collections.singletonList(ClientFaultCause.SocketTimeout);
+        return new Object[][] {
+                {hostNameResolutionOnly, new UnknownHostException("unresolvable.invalid"), true},
+                {hostNameResolutionOnly,
+                        new RuntimeException("transport failure",
+                                new UnknownHostException("unresolvable.invalid")), true},
+                {hostNameResolutionOnly,
+                        connectExceptionCausedBy(new UnknownHostException("unresolvable.invalid")), true},
                 {routingOnly, new NoRouteToHostException("no route to host"), true},
-                {routingOnly, new RuntimeException("transport failure", new UnknownHostException("unresolvable.invalid")), true},
-                {routingOnly, new RuntimeException("transport failure", new NoRouteToHostException("no route to host")), true},
-                {routingOnly, connectExceptionCausedBy(new NoRouteToHostException("no route to host")), true},
-                {routingOnly, connectExceptionCausedBy(new UnknownHostException("unresolvable.invalid")), true},
-                {connectTimeoutOnly, connectExceptionCausedBy(new NoRouteToHostException("no route to host")), false},
-                {connectTimeoutOnly, connectExceptionCausedBy(new UnknownHostException("unresolvable.invalid")), false},
+                {routingOnly,
+                        new RuntimeException("transport failure",
+                                new NoRouteToHostException("no route to host")), true},
+                {routingOnly,
+                        connectExceptionCausedBy(new NoRouteToHostException("no route to host")), true},
+                {routingOnly, new UnknownHostException("unresolvable.invalid"), false},
+                {hostNameResolutionOnly, new NoRouteToHostException("no route to host"), false},
+                {connectTimeoutOnly,
+                        connectExceptionCausedBy(new NoRouteToHostException("no route to host")), false},
+                {connectTimeoutOnly,
+                        connectExceptionCausedBy(new UnknownHostException("unresolvable.invalid")), false},
                 {connectTimeoutOnly, new UnknownHostException("unresolvable.invalid"), false},
                 {connectTimeoutOnly, new NoRouteToHostException("no route to host"), false},
                 {socketTimeoutOnly, new UnknownHostException("unresolvable.invalid"), false},
@@ -446,10 +460,11 @@ public class HttpAPIClientHelperTest {
     }
 
     /**
-     * {@link HttpAPIClientHelper#shouldRetry} treats an unresolvable host and a host with no route
-     * as routing failures: when Routing is a retry cause, both exceptions (directly
-     * and as the cause of another exception) must retry, so the endpoint gets quarantined.
-     * ConnectTimeout alone must not retry them.
+     * {@link HttpAPIClientHelper#shouldRetry} treats an unresolvable host as a host name
+     * resolution failure and a host with no route as a routing failure: when the matching
+     * cause is a retry cause, each exception (directly and as the cause of another
+     * exception) must retry, so the endpoint gets quarantined. ConnectTimeout alone must
+     * not retry them.
      */
     @Test(dataProvider = "unresolvableEndpointRetryCases")
     public void testShouldRetryUnresolvableEndpoint(List<ClientFaultCause> retryCauses, Throwable ex,

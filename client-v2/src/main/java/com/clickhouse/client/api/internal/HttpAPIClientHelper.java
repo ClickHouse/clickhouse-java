@@ -1192,11 +1192,15 @@ public class HttpAPIClientHelper {
             return retryCauses.contains(ClientFaultCause.NoHttpResponse);
         }
 
-        // Routing is checked before connect timeout: Apache HttpClient wraps routing failures in
-        // HttpHostConnectException, a ConnectException, with the routing failure as its cause.
+        // Host name resolution and routing are checked before connect timeout: Apache HttpClient
+        // wraps these failures in HttpHostConnectException, a ConnectException, with the failure
+        // as its cause.
         if (ex instanceof UnknownHostException
-                || ex instanceof NoRouteToHostException
-                || ex.getCause() instanceof UnknownHostException
+                || ex.getCause() instanceof UnknownHostException) {
+            return retryCauses.contains(ClientFaultCause.HostNameResolution);
+        }
+
+        if (ex instanceof NoRouteToHostException
                 || ex.getCause() instanceof NoRouteToHostException) {
             return retryCauses.contains(ClientFaultCause.Routing);
         }
