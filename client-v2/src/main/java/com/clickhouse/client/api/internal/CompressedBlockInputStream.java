@@ -90,6 +90,17 @@ public class CompressedBlockInputStream extends InputStream {
         return readBytes == 0 ? -1 : readBytes;
     }
 
+    /**
+     * Returns the number of bytes of the current block that are not read yet. A read of not more than this number
+     * of bytes does not read from the underlying stream, so it does not block and does not fail.
+     *
+     * @return number of decompressed bytes that this stream holds
+     */
+    @Override
+    public int available() {
+        return buffer.remaining();
+    }
+
     static final byte MAGIC_LZ4 = (byte) 0x82;
     static final byte MAGIC_ZSTD_3 = (byte) 0x90;
     static final byte MAGIC_NONE = (byte) 0x02;

@@ -806,6 +806,7 @@ Select with `QuerySettings.setFormat(format)` and consume the response stream:
 |--------------|---------|
 | [`NativeFormatReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/NativeFormatReader.java) | `Native` |
 | [`RowBinaryFormatReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/RowBinaryFormatReader.java) | `RowBinary` variants |
+| [`RowBinaryPrimitiveReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/stream/RowBinaryPrimitiveReader.java) | `RowBinaryWithNamesAndTypes`. Returns each value as a Java primitive, with no Java object for a value. The application reads the values in the order of the columns and converts them. |
 | [`JSONEachRowFormatReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/JSONEachRowFormatReader.java) (beta) | `JSONEachRow`. A parser from a `JsonParserFactory` (Jackson or Gson) parses the stream and decides the Java class of each value. The client does not include Jackson or Gson (`provided` scope): add the library of the factory to the application. See [Reading JSONEachRow](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-jsoneachrow) and [client-v2-json-support.md](client-v2-json-support.md). |
 
 **Writers**
@@ -963,6 +964,8 @@ public void streamEvents(Client client) throws Exception {
 ```
 
 > **Reader schema source.** The one-argument `client.newBinaryFormatReader(response)` only works when the format carries its own schema (e.g. `RowBinaryWithNamesAndTypes`, `Native`). For a plain `RowBinary` stream, which has no embedded column names/types, use the two-argument overload `client.newBinaryFormatReader(response, schema)` and pass a `TableSchema`, or the reader cannot decode the rows.
+
+> **Values as primitives.** An application that writes the values into its own row or column format (for example a connector for a query engine) can read a `RowBinaryWithNamesAndTypes` response with `client.createRowBinaryPrimitiveReader(response)`. The returned [`RowBinaryPrimitiveReader`](../client-v2/src/main/java/com/clickhouse/client/api/data_formats/stream/RowBinaryPrimitiveReader.java) returns each value as a Java primitive, as the value is in the stream, with no Java object for a value. The application reads the values in the order of the columns and converts them. See [Reading Values as Primitives](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-primitives).
 
 ### Closing a response before the end
 

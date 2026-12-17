@@ -63,7 +63,9 @@ parser areas (v1 and v2) also have a detail label: `jdbc-metadata` and `sql-pars
   `jdbc-v2/.../jdbc/types/` (`Array`, `Struct`).
 - **Data formats** — `clickhouse-data/.../data/format/` (RowBinary, TSV, JSON
   processors) and `client-v2/.../api/data_formats/` (`RowBinary*FormatReader/Writer`,
-  `NativeFormatReader`). Compression: `clickhouse-data/.../data/compress/`.
+  `NativeFormatReader`, `RowBinaryObjectDecoder`). Wire values as Java primitives, with no
+  Java object for a value: `client-v2/.../api/data_formats/stream/`
+  (`RowBinaryPrimitiveReader`). Compression: `clickhouse-data/.../data/compress/`.
 - **Network** — `client-v2/.../api/transport/` (`Endpoint`, `HttpEndpoint`),
   `api/http/`, connection/config (`ClientConfigProperties`,
   `ConnectionInitiationException`, `ConnectionReuseStrategy`). v1:
