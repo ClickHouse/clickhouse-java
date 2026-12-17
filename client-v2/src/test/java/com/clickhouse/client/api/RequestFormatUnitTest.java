@@ -119,11 +119,21 @@ public class RequestFormatUnitTest {
         }
     }
 
+    @Test(timeOut = 5000)
+    public void testPingLimitsWaitForPooledConnection() throws Exception {
+        try (Client timedClient = newTimedClient();
+             QueryResponse held = timedClient.query("SELECT 1").get()) {
+            Assert.assertFalse(timedClient.ping(300));
+            mockServer.verify(1, WireMock.postRequestedFor(WireMock.anyUrl()));
+        }
+    }
+
     private Client newTimedClient() {
         return new Client.Builder()
                 .addEndpoint("http://localhost:" + mockServer.port())
                 .setUsername("default").setPassword("")
                 .compressServerResponse(false)
+                .setMaxConnections(1)
                 .setExecutionTimeout(300, ChronoUnit.MILLIS)
                 .retryOnFailures(ClientFaultCause.SocketTimeout)
                 .build();

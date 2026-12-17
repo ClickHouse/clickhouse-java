@@ -167,7 +167,7 @@ public enum ClientConfigProperties {
     PROXY_PASSWORD("proxy_password", String.class),
 
     @ConfigDescription("Client-side IO or wait timeout in milliseconds for ping, queryAll and getTableSchema. 0 means "
-            + "no limit. The TCP connect_timeout is separate. For the server execution time limit, use "
+            + "no limit. The TCP connection_timeout is separate. For the server execution time limit, use "
             + "clickhouse_setting_max_execution_time (seconds).")
     MAX_EXECUTION_TIME("max_execution_time", Integer.class,"0"),
 
