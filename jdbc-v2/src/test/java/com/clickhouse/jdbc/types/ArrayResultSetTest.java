@@ -15,6 +15,7 @@ import java.net.InetAddress;
 import java.net.URL;
 import java.sql.Blob;
 import java.sql.Clob;
+import java.sql.Connection;
 import java.sql.Date;
 import java.sql.JDBCType;
 import java.sql.NClob;
@@ -28,6 +29,7 @@ import java.util.GregorianCalendar;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
@@ -628,5 +630,21 @@ public class ArrayResultSetTest {
         assertEquals(rs.getInt(valueColumn), 2);
         assertEquals(rs.getObject(valueColumn, String.class), "2");
         assertEquals(rs.getString(valueColumn), rs.getObject(valueColumn, String.class));
+    }
+
+    @Test
+    void testWrapper() throws SQLException {
+        Integer[] array = {1, 2, 3};
+        ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Int32)").get(0));
+
+        assertTrue(rs.isWrapperFor(ResultSet.class));
+        assertTrue(rs.isWrapperFor(ArrayResultSet.class));
+        assertSame(rs.unwrap(ResultSet.class), rs);
+        assertSame(rs.unwrap(ArrayResultSet.class), rs);
+
+        assertFalse(rs.isWrapperFor(Connection.class));
+        assertThrows(SQLException.class, () -> rs.unwrap(Connection.class));
+        assertFalse(rs.isWrapperFor(null));
+        assertThrows(SQLException.class, () -> rs.unwrap(null));
     }
 }

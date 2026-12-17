@@ -3,6 +3,7 @@ package com.clickhouse.jdbc.types;
 import com.clickhouse.client.api.data_formats.internal.ValueConverters;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
+import com.clickhouse.jdbc.JdbcV2Wrapper;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.JdbcUtils;
 import com.clickhouse.jdbc.metadata.ResultSetMetaDataImpl;
@@ -35,7 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
-public class ArrayResultSet implements ResultSet {
+public class ArrayResultSet implements ResultSet, JdbcV2Wrapper {
 
     private final Object array;
     private final int length;
@@ -1269,15 +1270,5 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public <T> T getObject(String columnLabel, Class<T> type) throws SQLException {
         return getObject(getColumnIndex(columnLabel), type);
-    }
-
-    @Override
-    public <T> T unwrap(Class<T> iface) throws SQLException {
-        return null;
-    }
-
-    @Override
-    public boolean isWrapperFor(Class<?> iface) throws SQLException {
-        return false;
     }
 }
