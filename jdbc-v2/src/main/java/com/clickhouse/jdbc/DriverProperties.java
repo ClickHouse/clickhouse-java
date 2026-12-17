@@ -73,6 +73,15 @@ public enum DriverProperties {
     USE_MAX_RESULT_ROWS("jdbc_use_max_result_rows", String.valueOf(Boolean.FALSE)),
 
     /**
+     * Makes Statement.setQueryTimeout() only store the value. Without it the driver sends the timeout as the server
+     * setting max_execution_time, which a user with a readonly profile cannot change.
+     */
+    @ConfigDescription("Makes Statement.setQueryTimeout() do nothing except store the value for getQueryTimeout(): "
+            + "the driver does not send max_execution_time and does not wait for the query with a timeout. Use it for "
+            + "users with a readonly profile and call Statement.cancel() from your own timer instead.")
+    IGNORE_QUERY_TIMEOUT("jdbc_ignore_query_timeout", String.valueOf(Boolean.FALSE)),
+
+    /**
      * Configures what SQL parser will be used. Choices:
      * <ul>
      *     <li>ANTLR4 - parser extracts required information but PreparedStatement parameters parsed separately.</li>

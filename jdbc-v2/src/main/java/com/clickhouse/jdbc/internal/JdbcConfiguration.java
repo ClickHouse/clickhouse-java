@@ -609,4 +609,8 @@ public class JdbcConfiguration {
     public boolean useMaxResultRows() {
         return isFlagSet(DriverProperties.USE_MAX_RESULT_ROWS);
     }
+
+    public boolean ignoreQueryTimeout() {
+        return isFlagSet(DriverProperties.IGNORE_QUERY_TIMEOUT);
+    }
 }

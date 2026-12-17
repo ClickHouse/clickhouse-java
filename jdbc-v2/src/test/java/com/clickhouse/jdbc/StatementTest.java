@@ -1664,6 +1664,30 @@ public class StatementTest extends JdbcIntegrationTest {
 
 
     @Test(groups = {"integration"})
+    public void testIgnoreQueryTimeout() throws Exception {
+        Properties properties = new Properties();
+        properties.setProperty("jdbc_ignore_query_timeout", "true");
+        try (Connection conn = getJdbcConnection(properties); StatementImpl stmt = (StatementImpl) conn.createStatement()) {
+            stmt.setQueryTimeout(7);
+            Assert.assertEquals(stmt.getQueryTimeout(), 7);
+            Assert.assertNull(stmt.getLocalSettings().getMaxExecutionTime());
+            try (ResultSet rs = stmt.executeQuery("SELECT 1")) {
+                Assert.assertTrue(rs.next());
+            }
+            try {
+                stmt.setQueryTimeout(-1);
+                Assert.fail("negative timeout must be rejected");
+            } catch (SQLException expected) {
+                // expected
+            }
+        }
+        try (Connection conn = getJdbcConnection(); StatementImpl stmt = (StatementImpl) conn.createStatement()) {
+            stmt.setQueryTimeout(7);
+            Assert.assertEquals(stmt.getLocalSettings().getMaxExecutionTime(), Integer.valueOf(7));
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testVariousSimpleMethods() throws Exception {
         try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement()) {
             Assert.assertEquals(stmt.getQueryTimeout(), 0);
