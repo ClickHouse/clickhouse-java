@@ -1137,8 +1137,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         .build()) {
 
                     if (failsWithHeaders) {
-                        Assert.expectThrows(ClientException.class, () ->
+                        ClientException error = Assert.expectThrows(ClientException.class, () ->
                                 client.queryAll("SELECT user()").get(0).getString(1));
+                        ServerException serverException = findServerException(error);
+                        Assert.assertNotNull(serverException, "Expected ServerException in cause chain");
+                        Assert.assertEquals(serverException.getCode(), 516);
                     } else {
                         Assert.assertEquals(client.queryAll("SELECT user()").get(0).getString(1), user);
                     }

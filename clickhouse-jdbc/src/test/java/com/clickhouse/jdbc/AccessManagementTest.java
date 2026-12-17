@@ -251,10 +251,11 @@ public class AccessManagementTest extends JdbcIntegrationTest {
             if (shouldFail) {
                 Assert.fail("Expected authentication to fail");
             }
-        } catch (Exception e) {
+        } catch (SQLException e) {
             if (!shouldFail) {
                 Assert.fail("Failed to authenticate", e);
             }
+            Assert.assertEquals(e.getErrorCode(), 516, "Expected an authentication failure, got: " + e.getMessage());
         }
     }
 
