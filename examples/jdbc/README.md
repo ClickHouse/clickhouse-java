@@ -33,7 +33,7 @@ Addition options can be passed to the application:
 - **Self-signed certificate without verification** - the `ssl_mode=trust` connection property
   (`ssl_mode=none` is accepted as an alias) accepts any server certificate and skips hostname
   verification. The connection is encrypted, but the server identity is not verified - use it only
-  for testing or in fully trusted environments.
+  for testing. The example runs it only in local mode, against the Docker server that it starts.
 
 The example runs in one of two modes.
 
@@ -57,14 +57,15 @@ certificate that signed its server certificate:
 
 ```shell
 mvn exec:java -Dexec.mainClass="com.clickhouse.examples.jdbc.SSLExamples" \
-  -DchUrl="jdbc:clickhouse://clickhouse.example.com:8443/default" \
+  -DchUrl="jdbc:clickhouse:https://clickhouse.example.com:8443/default" \
   -DchUser="default" \
   -DchPassword="secret" \
   -DchRootCert="/path/to/ca.crt"
 ```
 
-`-DchRootCert` must point to the CA certificate in PEM format. When it is omitted, only the
-self-signed (`ssl_mode=trust`) example runs - useful when you do not have the CA certificate at hand.
+`-DchRootCert` must point to the CA certificate in PEM format. Standalone mode always verifies the
+server certificate: without `-DchRootCert`, the example stops and does not connect. It never sends
+the password to a server that is not verified, so it does not run the `ssl_mode=trust` example.
 
 ### Setting up a Docker dev instance with a self-signed certificate manually
 
@@ -74,21 +75,24 @@ The local mode does all of this automatically, but the same setup can be created
 you will connect to, `localhost` in this example):
 
 ```shell
-# Private CA
-openssl req -x509 -newkey rsa:2048 -days 365 -nodes \
+# Private CA with an EC P-384 key, valid for 30 days
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -days 30 -nodes \
   -keyout ca.key -out ca.crt -subj "/CN=ExamplePrivateCA"
 
-# Server key and certificate signing request
-openssl req -newkey rsa:2048 -nodes \
+# Server key (EC P-384) and certificate signing request
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
   -keyout server.key -out server.csr -subj "/CN=localhost"
 
 # Server certificate signed by the CA, with SANs for localhost
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-  -days 365 -out server.crt \
+  -sha384 -days 30 -out server.crt \
   -extfile <(printf "subjectAltName=DNS:localhost,IP:127.0.0.1")
-  
-# Only for demo purpose we make key readable by all. On production should be readable only by owner, not even by group.^M
-chmod a+r server.key
+
+# openssl writes the key readable by its owner only (mode 600). The server in the container
+# runs as the user 'clickhouse' (UID 101), so give the key to that user. Do not make the key
+# readable by all users. This step is for Docker on Linux. If the server cannot read the key,
+# its log shows 'Error loading private key'.
+sudo chown 101:101 server.key
 ```
 
 2. Create a `config.d` overlay enabling the HTTPS interface, e.g. `my_ssl.xml`:
@@ -102,7 +106,7 @@ chmod a+r server.key
             <privateKeyFile>/etc/clickhouse-server/certs/server.key</privateKeyFile>
             <verificationMode>none</verificationMode>
             <loadDefaultCAFile>true</loadDefaultCAFile>
-            <disableProtocols>sslv2,sslv3</disableProtocols>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
             <preferServerCiphers>true</preferServerCiphers>
         </server>
     </openSSL>
@@ -121,7 +125,7 @@ docker run -d --name clickhouse-ssl -p 8443:8443 \
 ```
 
 4. Run the example in standalone mode with
-`-DchUrl="jdbc:clickhouse://localhost:8443/default" -DchRootCert="$PWD/ca.crt"`.
+`-DchUrl="jdbc:clickhouse:https://localhost:8443/default" -DchRootCert="$PWD/ca.crt"`.
 
 ```shell
 mvn exec:java -Dexec.mainClass="com.clickhouse.examples.jdbc.SSLExamples" \

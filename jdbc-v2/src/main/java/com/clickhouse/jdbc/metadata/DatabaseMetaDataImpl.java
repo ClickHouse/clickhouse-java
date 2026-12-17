@@ -1165,7 +1165,7 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
                 "toInt32(0) AS SQL_DATETIME_SUB, " +
                 "character_octet_length::Nullable(Int32) AS CHAR_OCTET_LENGTH, " +
                 "toInt32(system.columns.position) AS ORDINAL_POSITION, " +
-                "position(upper(type), 'NULLABLE') >= 1 ? 'YES' : 'NO' AS IS_NULLABLE," +
+                "CAST(position(upper(type), 'NULLABLE') >= 1 ? 'YES' : 'NO' AS String) AS IS_NULLABLE," +
                 "CAST(NULL as Nullable(String)) AS SCOPE_CATALOG, " +
                 "CAST(NULL as Nullable(String)) AS SCOPE_SCHEMA, " +
                 "CAST(NULL as Nullable(String)) AS SCOPE_TABLE, " +

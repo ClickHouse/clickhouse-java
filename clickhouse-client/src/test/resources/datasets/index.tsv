@@ -74,6 +74,13 @@ map_int8_string	Map(Int8, String)	Map(Int8, String)	storable
 map_string_array_nullable_float64	Map(String, Array(Nullable(Float64)))	Map(String, Array(Nullable(Float64)))	storable
 map_uuid_tuple_int32_string	Map(UUID, Tuple(Int32, String))	Map(UUID, Tuple(Int32, String))	storable
 nested_id_uint32_name_string	Nested(id UInt32, name String)	Nested(`id` UInt32, `name` String)	storable
+qbit_float32_8	QBit(Float32, 8)	QBit(Float32, 8)	storable
+qbit_float64_3	QBit(Float64, 3)	QBit(Float64, 3)	storable
+qbit_bfloat16_16	QBit(BFloat16, 16)	QBit(BFloat16, 16)	storable
+qbit_int8_5	QBit(Int8, 5)	QBit(Int8, 5)	storable
+qbit_float32_16_8	QBit(Float32, 16, 8)	QBit(Float32, 16, 8)	storable
+nullable_qbit_float64_3	Nullable(QBit(Float64, 3))	Nullable(QBit(Float64, 3))	storable
+array_qbit_float32_3	Array(QBit(Float32, 3))	Array(QBit(Float32, 3))	storable
 variant_bool_int8_string_date_uuid_point_array_int32	Variant(Bool, Int8, String, Date, UUID, Point, Array(Int32))	Variant(Bool, Int8, String, Date, UUID, Point, Array(Int32))	storable
 variant_uint8_fixed_string_16_date32_ipv6_ring_tuple_int32_string	Variant(UInt8, FixedString(16), Date32, IPv6, Ring, Tuple(Int32, String))	Variant(UInt8, FixedString(16), Date32, IPv6, Ring, Tuple(Int32, String))	storable
 variant_int32_fixed_string_1_date_time_utc_polygon_map_string_int32	Variant(Int32, FixedString(1), DateTime('UTC'), Polygon, Map(String, Int32))	Variant(Int32, FixedString(1), DateTime('UTC'), Polygon, Map(String, Int32))	storable

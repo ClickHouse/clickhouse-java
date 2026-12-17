@@ -46,6 +46,9 @@ public class GenerateTestDataSetTest {
                 {"Variant(Int8, Array(String), Tuple(a Int32, b String))",
                         "Variant(Int8, Array(String), Tuple(`a` Int32, `b` String))"},
                 {"AmbiguousVariant(Int32, Int64)", "Variant(Int32, Int64)"},
+                {"QBit(BFloat16,8)", "QBit(BFloat16, 8)"},
+                {"QBit(Int8, 16, 8)", "QBit(Int8, 16, 8)"},
+                {"Array(Nullable(QBit(Float64, 3)))", "Array(Nullable(QBit(Float64, 3)))"},
         };
     }
 
@@ -58,7 +61,9 @@ public class GenerateTestDataSetTest {
     public Object[][] invalidTypes() {
         return new Object[][] {{"Foo"}, {"Int8(1)"}, {"Array()"}, {"Array(Int8"}, {"Map(String)"},
                 {"Decimal(x)"}, {"DateTime(UTC)"}, {"Tuple(a Int8, Int8)"}, {"Enum8('a')"}, {"IntervalCentury"},
-                {"Variant()"}, {"Variant(Nullable(Int8))"}, {"Map(String, Variant(Int8, String))"}};
+                {"Variant()"}, {"Variant(Nullable(Int8))"}, {"Map(String, Variant(Int8, String))"},
+                {"QBit(Int16, 3)"}, {"QBit(Float32)"}, {"QBit(Float32, 0)"}, {"QBit(Float32, 16, 8, 1)"},
+                {"QBit(Float32, 4, 2)"}, {"QBit(Int8, 8, 0)"}, {"QBit(Float64, 24, 16)"}, {"QBit(Float32, 8, 16)"}};
     }
 
     @Test(dataProvider = "invalidTypes", expectedExceptions = IllegalArgumentException.class)
@@ -83,6 +88,26 @@ public class GenerateTestDataSetTest {
     public void testDatasetName(String type, String expected) {
         Assert.assertEquals(GenerateTestDataSet.datasetName(type), expected);
         Assert.assertTrue(expected.length() <= 100, expected);
+    }
+
+    @DataProvider
+    public Object[][] qbitMinServerVersions() {
+        return new Object[][] {
+                {"Array(Int32)", null},
+                {"QBit(Float32, 8)", "25.10"},
+                {"Nullable(QBit(BFloat16, 16))", "25.10"},
+                {"QBit(Int8, 5)", "26.7"},
+                {"Array(QBit(Float32, 16, 8))", "26.7"},
+                {"Tuple(QBit(Float32, 3), QBit(Int8, 3))", "26.7"},
+                {"QBit(Int8,5)", "26.7"},
+                {"Map(String, QBit(BFloat16, 8, 8))", "26.7"},
+                {"Tuple(`QBit(Int8, 5)` String)", null},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "qbitMinServerVersions")
+    public void testGetQBitMinServerVersion(String type, String expected) {
+        Assert.assertEquals(GenerateTestDataSet.getQBitMinServerVersion(type), expected);
     }
 
     @Test

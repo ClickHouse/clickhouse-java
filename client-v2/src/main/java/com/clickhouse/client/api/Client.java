@@ -46,6 +46,7 @@ import com.clickhouse.client.api.serde.DataSerializationException;
 import com.clickhouse.client.api.serde.POJOFieldDeserializer;
 import com.clickhouse.client.api.serde.POJOFieldSerializer;
 import com.clickhouse.client.api.serde.POJOSerDe;
+import com.clickhouse.client.api.sql.SQLUtils;
 import com.clickhouse.client.api.transport.ClientNodeSelector;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
@@ -327,6 +328,9 @@ public class Client implements AutoCloseable {
                 ClientConfigProperties.CA_CERTIFICATE,
                 ClientConfigProperties.SSL_CERTIFICATE,
         };
+        // 1 MiB matches the ClickHouse HTTP response compression buffer (DBMS_DEFAULT_BUFFER_SIZE).
+        private static final int MIN_COMPRESSION_BLOCK_SIZE = 1024 * 1024;
+        private static final int MAX_COMPRESSION_BLOCK_SIZE = 0x40000000;
 
         public Builder() {
             this.endpoints = new LinkedHashSet<>();
@@ -707,6 +711,22 @@ public class Client implements AutoCloseable {
         }
 
         /**
+         * Sets the maximum uncompressed native block size that the client will accept while reading.
+         * The compressed block size is bounded by the codec worst-case expansion for this limit
+         * (capped at the 1 GiB ClickHouse protocol limit). The default is 64 MiB. Allowed values
+         * are 1 MiB through 1 GiB.
+         *
+         * @param size maximum uncompressed block size in bytes
+         * @return this builder
+         */
+        public Builder setMaxCompressionBlockSize(int size) {
+            ValidationUtils.checkRange(size, MIN_COMPRESSION_BLOCK_SIZE, MAX_COMPRESSION_BLOCK_SIZE,
+                    ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
+            this.configuration.put(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey(), String.valueOf(size));
+            return this;
+        }
+
+        /**
          * Disable native compression. If set to true then native compression will be disabled.
          * If from some reason the native compressor is not working then it can be disabled.
          * @param disable
@@ -971,6 +991,9 @@ public class Client implements AutoCloseable {
          * Sets list of causes that should be retried on.
          * Default {@code [NoHttpResponse, ConnectTimeout, ConnectionRequestTimeout, ServerRetryable]}
          * Use {@link ClientFaultCause#None} to disable retries.
+         * A retry can run a write statement two times, because the server can have run the first request (for
+         * example after {@link ClientFaultCause#NoHttpResponse}). The settings of one operation can turn off its
+         * retries: see {@link ClientFaultCause#NoHttpResponse}.
          *
          * @param causes - list of causes
          * @return
@@ -1391,6 +1414,14 @@ public class Client implements AutoCloseable {
                 throw new IllegalArgumentException("At least one endpoint is required");
             }
 
+            String maxCompressionBlockSize =
+                    configuration.get(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
+            if (maxCompressionBlockSize != null) {
+                ValidationUtils.checkRange(Integer.parseInt(maxCompressionBlockSize),
+                        MIN_COMPRESSION_BLOCK_SIZE, MAX_COMPRESSION_BLOCK_SIZE,
+                        ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
+            }
+
             CredentialsManager cManager = new CredentialsManager(this.configuration);
 
             // A textual 'ssl_context' can never be a live context (also rejected in setOption).
@@ -1543,6 +1574,9 @@ public class Client implements AutoCloseable {
      * }
      * </pre>
      *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
+     *
      * @param tableName - destination table name
      * @param data  - data stream to insert
      * @return {@code CompletableFuture<InsertResponse>} - a promise to insert response
@@ -1563,6 +1597,9 @@ public class Client implements AutoCloseable {
      * Future<InsertResponse> response = client.insert(tableName, simplePOJOs, settings);
      * }
      * </pre>
+     *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
      *
      * @param tableName - destination table name
      * @param data  - data stream to insert
@@ -1757,7 +1794,14 @@ public class Client implements AutoCloseable {
      * mark at the start of the data (a {@link java.io.ByteArrayInputStream} has one by default). If
      * {@code reset()} throws an {@link java.io.IOException}, the operation fails with a {@link ClientException}. For a
      * stream that cannot be reset, use {@link #insert(String, List, DataStreamWriter, ClickHouseFormat, InsertSettings)},
-     * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to {@link ClientFaultCause#None}.</p>
+     * or set {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE} to
+     * {@code Collections.singletonList(ClientFaultCause.None)} in {@code settings}.</p>
+     *
+     * <p>The server can have stored the data already, for example after {@link ClientFaultCause#NoHttpResponse} (in
+     * the default retry causes), so a retry can store the rows two times. To prevent this, set an
+     * {@code insert_deduplication_token} on a table with deduplication (it drops a block only while the first one is
+     * in the deduplication window of the table), or turn off all retries in {@code settings}
+     * (see {@link ClientFaultCause#NoHttpResponse}).</p>
      *
      * @param tableName - destination table name
      * @param columnNames - list of column names to insert data into. If null or empty, all columns will be used.
@@ -1802,6 +1846,9 @@ public class Client implements AutoCloseable {
     /**
      * Does an insert request to a server. Data is pushed when a {@link DataStreamWriter#onOutput(OutputStream)} is called.
      *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
+     *
      * @param tableName - target table name
      * @param writer - {@link DataStreamWriter} implementation
      * @param format - source format
@@ -1817,6 +1864,9 @@ public class Client implements AutoCloseable {
 
     /**
      * Does an insert request to a server. Data is pushed when a {@link DataStreamWriter#onOutput(OutputStream)} is called.
+     *
+     * <p>A retry can store the rows two times: see
+     * {@link #insert(String, List, InputStream, ClickHouseFormat, InsertSettings)}.</p>
      *
      * @param tableName - target table name
      * @param columnNames - list of column names to insert data into. If null or empty, all columns will be used.
@@ -1950,7 +2000,8 @@ public class Client implements AutoCloseable {
     }
 
     /**
-     * Sends SQL query to server. Default settings are applied.
+     * Sends SQL query to server. Default settings are applied. A retry can run a write statement two times: see
+     * {@link #query(String, QuerySettings)}.
      * @param sqlQuery - complete SQL query.
      * @return {@code CompletableFuture<QueryResponse>} - a promise to query response.
      */
@@ -1965,6 +2016,12 @@ public class Client implements AutoCloseable {
      * <li>Server response format should be specified thru `settings` and not with a FORMAT clause in the SQL query.</li>
      * <li>If specified in both, the format that wins depends on the server version: a server before v26.8 uses the
      * format from the `sqlQuery`, a server since v26.8 uses the format from the `settings`.</li>
+     * <li>After a failure in {@link ClientConfigProperties#CLIENT_RETRY_ON_FAILURE}, the client sends the statement
+     * again. The server can have run the statement already, for example after {@link ClientFaultCause#NoHttpResponse}
+     * (in the default list), so a write statement (for example {@code INSERT} or {@code ALTER TABLE ... UPDATE}) can
+     * run two times. For a statement that must not run two times, turn off all retries in {@code settings}:
+     * {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+     * Collections.singletonList(ClientFaultCause.None))}.</li>
      * </ul>
      * @param sqlQuery - complete SQL query.
      * @param settings - query operation settings.
@@ -1997,6 +2054,7 @@ public class Client implements AutoCloseable {
      * SQL query.</li>
      * <li>If specified in both, the format that wins depends on the server version: a server before v26.8 uses the
      * format from the {@code sqlQuery}, a server since v26.8 uses the format from the {@code settings}.</li>
+     * <li>A retry can run a write statement two times: see {@link #query(String, QuerySettings)}.</li>
      * </ul>
      *
      * @param sqlQuery - complete SQL query.
@@ -2030,7 +2088,8 @@ public class Client implements AutoCloseable {
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
      * Use this when the SQL request body is large (for example a batched {@code INSERT ... VALUES} statement) to avoid
-     * building the full SQL text as one {@link String} in memory.
+     * building the full SQL text as one {@link String} in memory. A retry sends the body again, so it can run a write
+     * statement two times: see {@link #query(String, QuerySettings)}.
      *
      * @param sqlWriter writer that emits the UTF-8 SQL request body
      * @param settings  query operation settings (optional)
@@ -2042,6 +2101,8 @@ public class Client implements AutoCloseable {
 
     /**
      * Sends a SQL request whose body is written directly to the HTTP output stream through {@link DataStreamWriter}.
+     * A retry sends the body again, so it can run a write statement two times: see
+     * {@link #query(String, QuerySettings)}.
      *
      * @param queryDescription optional short SQL template or description for diagnostics and spans
      * @param sqlWriter        writer that emits the UTF-8 SQL request body
@@ -2212,6 +2273,14 @@ public class Client implements AutoCloseable {
         }
     }
 
+    /**
+     * Sends SQL query to server with parameters. Default settings are applied. A retry can run a write statement two
+     * times: see {@link #query(String, QuerySettings)}.
+     *
+     * @param sqlQuery - complete SQL query.
+     * @param queryParams - query parameters that are sent to the server.
+     * @return {@code CompletableFuture<QueryResponse>} - a promise to query response.
+     */
     public CompletableFuture<QueryResponse> query(String sqlQuery, Map<String, Object> queryParams) {
         return query(sqlQuery, queryParams, null);
     }
@@ -2272,12 +2341,28 @@ public class Client implements AutoCloseable {
 
         return query(sqlQuery, params, requestSettings).thenApply(response -> {
             try {
-
                 return new Records(response, newBinaryFormatReader(response));
             } catch (Exception e) {
-                throw new ClientException("Failed to get query response", e);
+                ClientException wrapped = new ClientException("Failed to get query response", e);
+                closeOnFailure(response, wrapped);
+                throw wrapped;
+            } catch (Throwable t) {
+                closeOnFailure(response, t);
+                throw t;
             }
         });
+    }
+
+    private static void closeOnFailure(AutoCloseable resource, Throwable primary) {
+        if (resource != null) {
+            try {
+                resource.close();
+            } catch (Throwable closeException) {
+                if (closeException != primary) {
+                    primary.addSuppressed(closeException);
+                }
+            }
+        }
     }
 
     public CompletableFuture<Records> queryRecords(String sqlQuery, Map<String, Object> params) {
@@ -2486,6 +2571,12 @@ public class Client implements AutoCloseable {
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
      *
+     * <p>A retry can run a command two times (for example an {@code INSERT} or an {@code ALTER TABLE ... UPDATE}):
+     * the server can have run the command already, for example after {@link ClientFaultCause#NoHttpResponse} (in the
+     * default retry causes). For a command that must not run two times, turn off all retries in {@code settings}:
+     * {@code settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+     * Collections.singletonList(ClientFaultCause.None))}.</p>
+     *
      * @param sql      - SQL command
      * @param settings - execution settings
      * @return {@code CompletableFuture<CommandResponse>} - a promise to command response
@@ -2504,6 +2595,8 @@ public class Client implements AutoCloseable {
     /**
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
+     *
+     * <p>A retry can run a command two times: see {@link #execute(String, CommandSettings)}.</p>
      *
      * @param sql      - SQL command
      * @param params   - query parameters
@@ -2524,6 +2617,8 @@ public class Client implements AutoCloseable {
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
      *
+     * <p>A retry can run a command two times: see {@link #execute(String, CommandSettings)}.</p>
+     *
      * @param sql      - SQL command
      * @param params   - query parameters
      * @param settings  - execution settings
@@ -2543,6 +2638,8 @@ public class Client implements AutoCloseable {
     /**
      * <p>Executes a SQL command and doesn't care response. Useful for DDL statements, like `CREATE`, `DROP`, `ALTER`.
      * Method however returns execution errors from a server or summary in case of successful execution. </p>
+     *
+     * <p>A retry can run a command two times: see {@link #execute(String, CommandSettings)}.</p>
      *
      * @param sql - SQL command
      * @return {@code CompletableFuture<CommandResponse>} - a promise to command response
@@ -2811,6 +2908,58 @@ public class Client implements AutoCloseable {
         TransportRequest req = ongoingRequests.get(queryId);
         if (req != null) {
             req.cancel();
+        }
+    }
+
+    /**
+     * Kills a query on the server: sends {@code KILL QUERY WHERE query_id = '<queryId>'}.
+     * See {@link #killQuery(String, String)}.
+     *
+     * @param queryId - ID of the query to kill, for example {@link QueryResponse#getQueryId()}
+     */
+    public void killQuery(String queryId) {
+        killQuery(queryId, null);
+    }
+
+    /**
+     * Kills a query on the server: sends {@code KILL QUERY WHERE query_id = '<queryId>'}.
+     * The cluster name is needed to form {@code KILL QUERY ON CLUSTER <clusterName>}, which goes to all servers of
+     * the cluster: use it when the requests of the client can go to different servers, for example through a load
+     * balancer or on ClickHouse Cloud. Use this method to stop a long query, for example from another thread while
+     * {@link QueryResponse#close()} reads the rest of a result that the application does not need.
+     *
+     * @param queryId - ID of the query to kill, for example {@link QueryResponse#getQueryId()}
+     * @param clusterName - name of the cluster, or {@code null} for a {@code KILL QUERY} without {@code ON CLUSTER}
+     * @throws ServerException if the server rejects the {@code KILL QUERY}, for example for an unknown cluster
+     * @throws ClickHouseException if the client cannot send the {@code KILL QUERY}
+     */
+    public void killQuery(String queryId, String clusterName) {
+        Objects.requireNonNull(queryId, "queryId should be not null");
+        String sql = "KILL QUERY"
+                + (clusterName == null ? "" : " ON CLUSTER " + SQLUtils.enquoteIdentifier(clusterName))
+                + " WHERE query_id = " + SQLUtils.enquoteLiteral(queryId);
+        // Not on the operation executor: the caller can be a task of that executor, and the KILL QUERY would wait
+        // for it. Not with the query ID generator: it can give the ID of the query to stop. A distributed (ON CLUSTER)
+        // KILL QUERY sends a status row for each server: with wait_end_of_query, the error of a server comes in the
+        // HTTP status, and it is not lost when the response closes unread.
+        QuerySettings settings = new QuerySettings()
+                .clearSession()
+                .setQueryId(UUID.randomUUID().toString())
+                .waitEndOfQuery(true)
+                .setOption(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), false);
+        try (QueryResponse response = query(sql, settings).get()) {
+            // nothing to read: the server stops the query
+        } catch (ServerException e) {
+            if (e.getCode() == ServerException.NOTHING_TO_KILL) {
+                // The query is not running (it ended or did not start): there is nothing to stop.
+                LOG.debug("Query was not killed because it is not running");
+                return;
+            }
+            throw e;
+        } catch (ClickHouseException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ClientException("Failed to kill query", e);
         }
     }
 

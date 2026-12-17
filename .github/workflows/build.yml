@@ -31,6 +31,11 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/scripts/**"
 
+  schedule:
+    # Every day on main, so that a failure on main shows within a day, also when nobody pushes.
+    # Not at minute 0, when GitHub delays or drops the most scheduled runs.
+    - cron: "47 1 * * *"
+
   workflow_dispatch:
     inputs:
       pr:

@@ -101,9 +101,6 @@ final class ReaderKnownIssues {
                     .types(FLOATS + "|" + FRACTION_DECIMALS + "|DateTime.*|IPv[46]|" + TIME + "|Map\\(.*")),
             inVariant(KnownIssue.of(WRONG_VALUE, "getBigInteger of a Variant converts large values through long")
                     .accessors(BIG_INTEGER).types(FLOATS + "|Decimal\\(38, 0\\)")),
-            inVariant(KnownIssue.of(WRONG_VALUE, "negative Time64 values with a fraction in a Variant add the "
-                    + "fraction to the negative seconds").accessors(DURATION, TEMPORAL_AMOUNT, INSTANT, LOCAL_DATE_TIME)
-                    .types("Time64\\(\\d\\)")),
             inVariant(KnownIssue.of(WRONG_VALUE, "IPv4-mapped IPv6 values in a Variant are read as 4 byte IPv4 "
                     + "addresses").accessors(BYTE_ARRAY).types("IPv6").readersOnly()),
 
@@ -141,8 +138,6 @@ final class ReaderKnownIssues {
             // valid conversions return wrong values
             KnownIssue.of(WRONG_VALUE, "getBigInteger converts large values through long")
                     .accessors(BIG_INTEGER).types(FLOATS + "|Decimal\\(38, 0\\)"),
-            KnownIssue.of(WRONG_VALUE, "negative Time64 values with a fraction are one second off")
-                    .accessors(DURATION, TEMPORAL_AMOUNT, INSTANT, LOCAL_DATE_TIME).types("Time64\\(\\d\\)"),
             KnownIssue.of(WRONG_VALUE, "IPv4-mapped IPv6 values are read as 4 byte IPv4 addresses")
                     .accessors(BYTE_ARRAY).types("IPv6").readersOnly(),
             KnownIssue.of(UNEXPECTED_EXCEPTION, "getBigDecimal parses the enum name as a number")
@@ -152,6 +147,8 @@ final class ReaderKnownIssues {
             KnownIssue.of(UNEXPECTED_EXCEPTION, "getStringArray rejects arrays of nullable strings")
                     .throwing(ClientException.class).accessors(STRING_ARRAY)
                     .types("Array\\(Nullable\\(String\\)\\)"),
+            KnownIssue.of(MISSING_EXCEPTION, "an empty Array(QBit) is read as an empty double[], the primitive class "
+                    + "of the QBit data type").accessors(DOUBLE_ARRAY).types("Array\\(QBit\\(.*"),
 
             // getString differs from the text ClickHouse writes
             KnownIssue.of(WRONG_VALUE, "getString formats floats with Double.toString, for example 0.0 and 1.0E-7")
@@ -166,6 +163,8 @@ final class ReaderKnownIssues {
                     .accessors(STRING).types("IPv6"),
             KnownIssue.of(WRONG_VALUE, "getString separates array elements with ', '")
                     .accessors(STRING).types("Array\\(.*"),
+            KnownIssue.of(WRONG_VALUE, "getString of a QBit vector separates the elements with ', ' and formats "
+                    + "floats with Double.toString").accessors(STRING).types("(Nullable\\()?QBit\\(.*"),
             KnownIssue.of(WRONG_VALUE, "getString of Tuple, Map and Nested values is Java toString()")
                     .accessors(STRING).types("Tuple\\(.*|Map\\(.*|Nested\\(.*"),
 
