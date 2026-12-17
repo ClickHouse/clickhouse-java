@@ -35,6 +35,7 @@ import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
 import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
+import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
@@ -1097,7 +1098,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     @Test(groups = { "integration" }, dataProvider = "testPasswordAuthenticationProvider", dataProviderClass = HttpTransportTests.class)
-    public void testPasswordAuthentication(String identifyWith, String identifyBy, boolean failsWithHeaders) throws Exception {
+    public void testPasswordAuthentication(String identifyWith, String identifyBy, String failsWithHeadersOnVersions) throws Exception {
         if (isCloud()) {
             return; // Current test is working only with local server because of self-signed certificates.
         }
@@ -1127,19 +1128,22 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     Assert.fail("Failed to authenticate", e);
                 }
 
-                if (failsWithHeaders) {
-                    try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost",server.getPort(), false)
-                            .setUsername(user)
-                            .setPassword(identifyBy)
-                            .useHTTPBasicAuth(false)
-                            .build()) {
+                String serverVersion = adminClient.queryAll("SELECT version()").get(0).getString(1);
+                boolean failsWithHeaders = ClickHouseVersion.of(serverVersion).check(failsWithHeadersOnVersions);
+                try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost",server.getPort(), false)
+                        .setUsername(user)
+                        .setPassword(identifyBy)
+                        .useHTTPBasicAuth(false)
+                        .build()) {
 
+                    if (failsWithHeaders) {
                         Assert.expectThrows(ClientException.class, () ->
                                 client.queryAll("SELECT user()").get(0).getString(1));
-
-                    } catch (Exception e) {
-                        Assert.fail("Unexpected exception", e);
+                    } else {
+                        Assert.assertEquals(client.queryAll("SELECT user()").get(0).getString(1), user);
                     }
+                } catch (Exception e) {
+                    Assert.fail("Unexpected exception", e);
                 }
             } finally {
                 adminClient.execute("DROP USER IF EXISTS " + user).get().close();
@@ -1150,14 +1154,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "testPasswordAuthenticationProvider")
     public static Object[][] testPasswordAuthenticationProvider() {
         return new Object[][] {
-                { "plaintext_password", "password", false},
-                { "plaintext_password", "", false },
-                { "plaintext_password", "S3Cr=?t", true},
-                { "plaintext_password", "123§", true },
-                { "sha256_password", "password", false },
-                { "sha256_password", "123§", true },
-                { "sha256_password", "S3Cr=?t", true},
-                { "sha256_password", "S3Cr?=t", false},
+                { "plaintext_password", "password", null },
+                { "plaintext_password", "", null },
+                { "plaintext_password", "S3Cr=?t", "(,27.1)" },
+                { "plaintext_password", "123§", "(,)" },
+                { "sha256_password", "password", null },
+                { "sha256_password", "123§", "(,)" },
+                { "sha256_password", "S3Cr=?t", "(,27.1)" },
+                { "sha256_password", "S3Cr?=t", null },
         };
     }
 
