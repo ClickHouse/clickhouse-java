@@ -13,6 +13,6 @@ public interface JdbcV2Wrapper extends Wrapper {
         if (isWrapperFor(iface)) {
             return iface.cast(this);
         }
-        throw new SQLException("Cannot unwrap to " + iface.getName());
+        throw new SQLException("Cannot unwrap to " + (iface == null ? "null" : iface.getName()));
     }
 }

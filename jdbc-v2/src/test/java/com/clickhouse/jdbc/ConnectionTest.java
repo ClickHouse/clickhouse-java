@@ -1300,6 +1300,8 @@ public class ConnectionTest extends JdbcIntegrationTest {
         Assert.assertEquals(conn.unwrap(JdbcV2Wrapper.class), conn);
         Assert.assertEquals(conn.unwrap(ConnectionImpl.class), conn);
         assertThrows(SQLException.class, () -> conn.unwrap(ResultSet.class));
+        Assert.assertFalse(conn.isWrapperFor(null));
+        assertThrows(SQLException.class, () -> conn.unwrap(null));
     }
 
     @Test(groups = { "integration" })
