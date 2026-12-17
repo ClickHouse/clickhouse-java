@@ -764,8 +764,11 @@ public class Client implements AutoCloseable {
         }
 
         /**
-         * Sets the maximum time for operation to complete. By default, it is unlimited.
-         * Value is saved in milliseconds always.
+         * Sets the client-side timeout for {@code ping}, {@code queryAll} and {@code getTableSchema}.
+         * The client stores it in milliseconds. Zero means no limit. Synchronous calls limit the wait for a
+         * pooled connection and for data. Asynchronous calls limit the wait for the future.
+         * The TCP connect timeout and the server setting {@code clickhouse_setting_max_execution_time}
+         * (seconds) are separate.
          *
          * @param timeout value of the timeout
          * @param timeUnit time unit of the timeout value
@@ -1516,16 +1519,18 @@ public class Client implements AutoCloseable {
     }
 
     /**
-     * Pings the server to check if it is alive. Maximum timeout is 10 minutes.
+     * Pings the server to check if it is alive. The timeout limits client-side waits for a pooled connection
+     * and for data, or the wait for the future in async mode. It does not set the TCP connect timeout or
+     * the server's execution time limit.
      *
-     * @param timeout timeout in milliseconds
+     * @param timeout timeout in milliseconds, or zero for no operation timeout
      * @return true if the server is alive, false otherwise
      */
     public boolean ping(long timeout) {
         long startTime = System.nanoTime();
         try {
             CompletableFuture<QueryResponse> future =
-                    query("SELECT 1", new QuerySettings().setFormat(ClickHouseFormat.TabSeparated));
+                    query("SELECT 1", null, new QuerySettings().setFormat(ClickHouseFormat.TabSeparated), timeout);
             try (QueryResponse response = timeout > 0 ? future.get(timeout, TimeUnit.MILLISECONDS) : future.get()) {
                 return true;
             }
@@ -2063,6 +2068,11 @@ public class Client implements AutoCloseable {
      * @return {@code CompletableFuture<QueryResponse>} - a promise to query response.
      */
     public CompletableFuture<QueryResponse> query(String sqlQuery, Map<String, Object> queryParams, QuerySettings settings) {
+        return query(sqlQuery, queryParams, settings, 0);
+    }
+
+    private CompletableFuture<QueryResponse> query(String sqlQuery, Map<String, Object> queryParams,
+                                                   QuerySettings settings, long timeout) {
         if (settings == null) {
             settings = new QuerySettings();
         }
@@ -2080,9 +2090,16 @@ public class Client implements AutoCloseable {
             requestSettings.setOption(HttpAPIClientHelper.KEY_STATEMENT_PARAMS, formattedParams);
         }
 
+        // A synchronous query completes its HTTP request before the caller can wait on the future.
+        long ioTimeout = timeout > 0 && !MapUtils.getFlag(requestSettings.getAllSettings(), configuration,
+                ClientConfigProperties.ASYNC_OPERATIONS.getKey()) ? timeout : 0;
+        if (ioTimeout > 0) {
+            boolean explicitSocketTimeout = settings.getOption(ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.getKey()) != null;
+            applyIoTimeout(requestSettings, ioTimeout, explicitSocketTimeout);
+        }
         return queryInternal(sqlQuery, requestSettings,
                 endpoint -> httpClientHelper.createRequest(endpoint, requestSettings.getAllSettings(), sqlQuery),
-                null);
+                null, ioTimeout);
     }
 
     /**
@@ -2121,13 +2138,26 @@ public class Client implements AutoCloseable {
                     sqlWriter.onOutput(out);
                     out.close();
                 }),
-                sqlWriter);
+                sqlWriter, 0);
+    }
+
+    private static void applyIoTimeout(QuerySettings settings, long timeout, boolean explicitSocketTimeout) {
+        if (!explicitSocketTimeout) {
+            settings.setNetworkTimeout(cappedTimeout(settings.getNetworkTimeout(), timeout), ChronoUnit.MILLIS);
+        }
+        ClientConfigProperties poolTimeout = ClientConfigProperties.CONNECTION_REQUEST_TIMEOUT;
+        Number configured = poolTimeout.getOrDefault(settings.getAllSettings());
+        settings.setOption(poolTimeout.getKey(), cappedTimeout(configured.longValue(), timeout));
+    }
+
+    private static long cappedTimeout(long configured, long limit) {
+        return configured > 0 ? Math.min(configured, limit) : limit;
     }
 
     private CompletableFuture<QueryResponse> queryInternal(String sqlForSpan,
                                                            QuerySettings requestSettings,
                                                            Function<Endpoint, TransportRequest> requestFactory,
-                                                           DataStreamWriter retryCallback) {
+                                                           DataStreamWriter retryCallback, long timeout) {
         applyFormatSpecificSettings(requestSettings);
         ClientStatisticsHolder clientStats = new ClientStatisticsHolder();
         // Origin of the duration of a failed operation. Taken where the client starts OP_DURATION, which is
@@ -2153,6 +2183,13 @@ public class Client implements AutoCloseable {
                 try {
                     for (int i = 0; i <= maxAttempts; i++) {
                         failIfCancelled(queryId, i, lastException);
+                        if (i > 0 && timeout > 0) {
+                            long remaining = timeout - durationSince(startTime).toMillis();
+                            if (remaining <= 0) {
+                                throw lastException;
+                            }
+                            applyIoTimeout(requestSettings, remaining, false);
+                        }
                         TransportRequest request = requestFactory.apply(selectedEndpoint);
                         registerTransportReq(queryId, request);
                         TransportResponse transportResp = null;
@@ -2386,11 +2423,11 @@ public class Client implements AutoCloseable {
         }
         try {
             int operationTimeout = getOperationTimeout();
-            final QuerySettings requestSettings = new QuerySettings(buildRequestSettings(settings.getAllSettings()));
+            final QuerySettings requestSettings = new QuerySettings(settings.getAllSettings());
             requestSettings.setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes);
             requestSettings.waitEndOfQuery(true);
 
-            CompletableFuture<QueryResponse> f = query(sqlQuery, params, requestSettings);
+            CompletableFuture<QueryResponse> f = query(sqlQuery, params, requestSettings, operationTimeout);
             try (QueryResponse response = operationTimeout == 0 ? f.get() : f.get(operationTimeout, TimeUnit.MILLISECONDS)) {
                 List<GenericRecord> records = new ArrayList<>();
                 RowBinaryWithNamesAndTypesFormatReader reader =
@@ -2455,7 +2492,7 @@ public class Client implements AutoCloseable {
         try {
             int operationTimeout = getOperationTimeout();
             QuerySettings settings = new QuerySettings().setFormat(ClickHouseFormat.RowBinaryWithNamesAndTypes);
-            CompletableFuture<QueryResponse> f = query(sqlQuery, settings);
+            CompletableFuture<QueryResponse> f = query(sqlQuery, null, settings, operationTimeout);
             try (QueryResponse response = operationTimeout == 0 ? f.get() : f.get(operationTimeout, TimeUnit.MILLISECONDS)) {
                 List<T> records = new ArrayList<>();
                 RowBinaryWithNamesAndTypesFormatReader reader =
@@ -2554,7 +2591,7 @@ public class Client implements AutoCloseable {
         QuerySettings settings = new QuerySettings().setDatabase(database).setFormat(ClickHouseFormat.TSKV);
         try (QueryResponse response = operationTimeout == 0
                 ? query(describeQuery, queryParams, settings).get()
-                : query(describeQuery, queryParams, settings).get(operationTimeout, TimeUnit.MILLISECONDS)) {
+                : query(describeQuery, queryParams, settings, operationTimeout).get(operationTimeout, TimeUnit.MILLISECONDS)) {
             return TableSchemaParser.readTSKV(response.getInputStream(), name, originalQuery, database);
         } catch (TimeoutException e) {
             throw new ClientException("Operation has likely timed out after " + getOperationTimeout() + " milliseconds.", e);

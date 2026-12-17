@@ -1,5 +1,6 @@
 package com.clickhouse.client.api;
 
+import com.clickhouse.client.api.internal.ClientUtils;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseFormat;
@@ -13,6 +14,8 @@ import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.net.SocketTimeoutException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -81,6 +84,54 @@ public class RequestFormatUnitTest {
                         new QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)),
                         "SELECT 3", ClickHouseFormat.JSONEachRow},
         };
+    }
+
+    @DataProvider
+    public static Object[][] blockingOperations() {
+        return new Object[][]{
+                {(Consumer<Client>) c -> Assert.assertFalse(c.ping(300)), "SELECT 1"},
+                {(Consumer<Client>) c -> Assert.assertFalse(c.ping()), "SELECT 1"},
+                {(Consumer<Client>) c -> assertSocketTimeout(() -> c.queryAll("SELECT 2")), "SELECT 2"},
+                {(Consumer<Client>) c -> assertSocketTimeout(() -> c.getTableSchema("test_table")), "DESCRIBE TABLE test_table"},
+        };
+    }
+
+    @Test(dataProvider = "blockingOperations", timeOut = 10000)
+    public void testBlockingOperationTimeout(Consumer<Client> operation, String statement) {
+        mockServer.stubFor(WireMock.post(WireMock.anyUrl())
+                .willReturn(WireMock.ok().withFixedDelay(2000).withBody(TSKV_RESPONSE)));
+
+        try (Client timedClient = newTimedClient()) {
+            operation.accept(timedClient);
+            Assert.assertFalse(findRequest(statement).queryParameter("max_execution_time").isPresent());
+            mockServer.verify(1, WireMock.postRequestedFor(WireMock.anyUrl()));
+        }
+    }
+
+    @Test(timeOut = 10000)
+    public void testQueryAllKeepsExplicitSocketTimeout() {
+        mockServer.stubFor(WireMock.post(WireMock.anyUrl())
+                .willReturn(WireMock.ok().withFixedDelay(600)));
+        QuerySettings settings = new QuerySettings();
+        settings.setNetworkTimeout(3000, ChronoUnit.MILLIS);
+        try (Client timedClient = newTimedClient()) {
+            Assert.assertTrue(timedClient.queryAll("SELECT 1 WHERE 0", settings).isEmpty());
+        }
+    }
+
+    private Client newTimedClient() {
+        return new Client.Builder()
+                .addEndpoint("http://localhost:" + mockServer.port())
+                .setUsername("default").setPassword("")
+                .compressServerResponse(false)
+                .setExecutionTimeout(300, ChronoUnit.MILLIS)
+                .retryOnFailures(ClientFaultCause.SocketTimeout)
+                .build();
+    }
+
+    private static void assertSocketTimeout(Runnable operation) {
+        ClientException error = Assert.expectThrows(ClientException.class, operation::run);
+        Assert.assertEquals(ClientUtils.rootCauseClassName(error), SocketTimeoutException.class.getName());
     }
 
     private static void runQuery(Client client, String sql, QuerySettings settings) {
