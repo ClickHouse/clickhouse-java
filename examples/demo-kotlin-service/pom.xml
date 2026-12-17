@@ -55,7 +55,9 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <maven.compiler.release>17</maven.compiler.release>
 
-        <clickhouse-java.version>0.12.0-SNAPSHOT</clickhouse-java.version>
+        <!-- 0.0.0-SNAPSHOT is a local build: run `mvn install -DskipTests` in the repository root first.
+             Replace it with the version you want to try out, such as a release from Maven Central. -->
+        <clickhouse-java.version>0.0.0-SNAPSHOT</clickhouse-java.version>
         <clickhouse-packages.classifier>all</clickhouse-packages.classifier>
 
         <kotlin.version>2.4.10</kotlin.version>

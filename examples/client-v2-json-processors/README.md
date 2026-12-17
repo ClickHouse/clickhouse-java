@@ -78,7 +78,7 @@ in the client docs.
 
 ## How to Run
 
-Install the library from the repository root. A local build is versioned `0.0.0-SNAPSHOT`:
+Install the library from the repository root:
 
 ```shell
 mvn install -DskipTests
@@ -87,7 +87,7 @@ mvn install -DskipTests
 Then, from this directory:
 
 ```shell
-mvn compile exec:java -Dclickhouse-java.version=0.0.0-SNAPSHOT
+mvn compile exec:java
 ```
 
 Connection properties can be supplied as system properties:
@@ -101,7 +101,6 @@ Example with custom connection properties:
 
 ```shell
 mvn compile exec:java \
-  -Dclickhouse-java.version=0.0.0-SNAPSHOT \
   -DchEndpoint=http://localhost:8123 \
   -DchUser=default \
   -DchPassword=secret \
