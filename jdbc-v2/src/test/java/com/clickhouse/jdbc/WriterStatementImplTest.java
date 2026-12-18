@@ -37,6 +37,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Time;
 import java.sql.Types;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -1832,6 +1833,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, nanos, JDBCType.TIME), "13:14:15.123"},
                 {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, 47_655_123L), "13:14:15.123"},
                 {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, timeWithMillis), "13:14:15.000"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, Instant.ofEpochSecond(47_655, 123_456_789)), "13:14:15.123"},
+                {"Time64(3)", (ValueBinder) (s, i) -> s.setObject(i, Instant.ofEpochSecond(-47_656, 876_543_211)), "-13:14:15.123"},
                 {"Nullable(Time64(6))", (ValueBinder) (s, i) -> s.setObject(i, time), "13:14:15.000000"},
                 {"Time64(9)", (ValueBinder) (s, i) -> s.setObject(i, nanos), "13:14:15.123456789"},
                 {"String", (ValueBinder) (s, i) -> s.setTime(i, time), "13:14:15"},
