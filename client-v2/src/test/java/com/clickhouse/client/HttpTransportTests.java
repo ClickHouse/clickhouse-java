@@ -108,6 +108,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -438,28 +439,44 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
         SSLContext context = new SslContextProvider().builder()
                 .rootCertificate("containers/clickhouse-server/certs/localhost.crt").build();
+        HybridGroupOnlyContextSpi hybridOnly = new HybridGroupOnlyContextSpi(context);
         ClickHouseNode secureServer = getSecureServer(ClickHouseProtocol.HTTP);
         try (Client client = new Client.Builder()
                 .addEndpoint("https://localhost:" + secureServer.getPort())
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setSSLContext(new SSLContext(new HybridGroupOnlyContextSpi(context), context.getProvider(),
-                        context.getProtocol()) { })
+                .setSSLContext(new SSLContext(hybridOnly, context.getProvider(), context.getProtocol()) { })
                 .build()) {
-            List<GenericRecord> records = client.queryAll("SELECT timezone()");
-            Assert.assertEquals(records.get(0).getString(1), "UTC");
+            List<GenericRecord> records;
+            try {
+                records = client.queryAll("SELECT 1");
+            } catch (ClientException e) {
+                throw new AssertionError("The server did not accept a TLS 1.3 connection that offers only "
+                        + HYBRID_GROUP, e);
+            }
+            Assert.assertEquals(records.get(0).getString(1), "1");
+            Assert.assertFalse(hybridOnly.sockets.isEmpty(), "The client made no TLS socket");
+            for (SSLSocket socket : hybridOnly.sockets) {
+                Assert.assertEquals(socket.getSession().getProtocol(), "TLSv1.3");
+                Assert.assertEquals((String[]) SSLParameters.class.getMethod("getNamedGroups")
+                        .invoke(socket.getSSLParameters()), new String[]{HYBRID_GROUP});
+            }
         }
     }
 
-    /** Delegates to an SSL context. Each client socket offers only TLS 1.3 and {@link #HYBRID_GROUP}. */
+    /**
+     * Delegates to an SSL context. Each client socket offers only TLS 1.3 and {@link #HYBRID_GROUP}, and is kept in
+     * {@link #sockets}.
+     */
     private static final class HybridGroupOnlyContextSpi extends SSLContextSpi {
         private final SSLContext delegate;
+        private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
 
         HybridGroupOnlyContextSpi(SSLContext delegate) {
             this.delegate = delegate;
         }
 
-        private static Socket limit(Socket socket) throws IOException {
+        private Socket limit(Socket socket) throws IOException {
             SSLSocket sslSocket = (SSLSocket) socket;
             SSLParameters parameters = sslSocket.getSSLParameters();
             parameters.setProtocols(new String[]{"TLSv1.3"});
@@ -470,6 +487,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 throw new IOException("Cannot limit the named groups", e);
             }
             sslSocket.setSSLParameters(parameters);
+            sockets.add(sslSocket);
             return sslSocket;
         }
 
