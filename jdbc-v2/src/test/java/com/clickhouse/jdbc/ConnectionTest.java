@@ -1476,9 +1476,15 @@ public class ConnectionTest extends JdbcIntegrationTest {
 
             conn.setClientInfo(new Properties());
             assertNull(conn.getClientInfo(ClientInfoProperties.APPLICATION_NAME.getKey()));
+            assertEquals(conn.getClientInfo(), new Properties());
 
             conn.setClientInfo(ClientInfoProperties.APPLICATION_NAME.getKey(), "test 2");
             assertEquals(conn.getClientInfo(ClientInfoProperties.APPLICATION_NAME.getKey()),  "test 2");
+            assertEquals(conn.getClientInfo().getProperty(ClientInfoProperties.APPLICATION_NAME.getKey()), "test 2");
+
+            conn.setClientInfo(ClientInfoProperties.APPLICATION_NAME.getKey(), null);
+            assertNull(conn.getClientInfo(ClientInfoProperties.APPLICATION_NAME.getKey()));
+            assertEquals(conn.getClientInfo(), new Properties());
 
             assertNull(conn.getClientInfo("unknown"));
         }
