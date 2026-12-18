@@ -44,7 +44,7 @@ public class DataSourceImpl implements DataSource, JdbcV2Wrapper {
 
     @Override
     public Connection getConnection() throws SQLException {
-        return driver.connect(this.url, this.info);
+        return connect(this.info);
     }
 
     @Override
@@ -53,7 +53,20 @@ public class DataSourceImpl implements DataSource, JdbcV2Wrapper {
         info.setProperty("user", username);
         info.setProperty("password", password);
 
-        return driver.connect(this.url, info);
+        return connect(info);
+    }
+
+    /**
+     * Opens a connection with the driver. {@link Driver#connect(String, Properties)} returns {@code null} for a URL
+     * that is not for this driver, but a data source must return a connection or throw.
+     */
+    private Connection connect(Properties info) throws SQLException {
+        Connection connection = driver.connect(this.url, info);
+        if (connection == null) {
+            throw new SQLException("Data source URL must start with jdbc:clickhouse: or jdbc:ch:",
+                    ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+        }
+        return connection;
     }
 
     @Override
