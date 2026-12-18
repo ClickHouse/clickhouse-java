@@ -43,6 +43,9 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.http.trafficlistener.WiremockNetworkTrafficListener;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 import net.jpountz.lz4.LZ4Factory;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
@@ -73,8 +76,10 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
@@ -117,6 +122,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 
 import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
@@ -2773,6 +2785,119 @@ public class HttpTransportTests extends BaseIntegrationTest {
             pemWriter.writeObject(certificate);
         }
         return stringWriter.toString();
+    }
+
+    /**
+     * When the JDK offers the hybrid post-quantum group X25519MLKEM768 by default, a client with the default TLS
+     * settings must complete a query with a local server that accepts only TLS 1.3 and this group. As a control, a
+     * TLS 1.3 socket of the JDK must complete the handshake with that server when it offers only this group, and
+     * fail when it offers the other default groups.
+     */
+    @Test(groups = {"integration"})
+    public void testHybridPostQuantumKeyExchange() throws Exception {
+        String hybridGroup = "X25519MLKEM768";
+        SSLParameters defaults = SSLContext.getDefault().getDefaultSSLParameters();
+        String[] defaultGroups = null;
+        try {
+            defaultGroups = (String[]) SSLParameters.class.getMethod("getNamedGroups").invoke(defaults);
+        } catch (NoSuchMethodException e) {
+            // Java 8 to 19: SSLParameters has no named groups
+        }
+        if (defaultGroups == null || defaults.getProtocols() == null
+                || !Arrays.asList(defaultGroups).contains(hybridGroup)
+                || !Arrays.asList(defaults.getProtocols()).contains("TLSv1.3")) {
+            throw new SkipException(hybridGroup + " with TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
+        }
+        Method setNamedGroups = SSLParameters.class.getMethod("setNamedGroups", String[].class);
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        String host = loopback.getHostAddress();
+
+        KeyPair caKeyPair = generateRsaKeyPair();
+        X500Name caSubject = new X500Name("CN=ClickHouse Java Test CA");
+        X509Certificate caCertificate = generateCertificate(caSubject, caSubject, caKeyPair.getPublic(),
+                caKeyPair.getPrivate(), caKeyPair.getPublic(), true, null);
+        KeyPair serverKeyPair = generateRsaKeyPair();
+        X509Certificate serverCertificate = generateCertificate(new X500Name("CN=" + host), caSubject,
+                serverKeyPair.getPublic(), caKeyPair.getPrivate(), caKeyPair.getPublic(), false,
+                new GeneralNames(new GeneralName(GeneralName.iPAddress, host)));
+        char[] password = "changeit".toCharArray();
+        KeyStore keyStore = KeyStore.getInstance("PKCS12");
+        keyStore.load(null, null);
+        keyStore.setKeyEntry("server", serverKeyPair.getPrivate(), password,
+                new Certificate[]{serverCertificate, caCertificate});
+        KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keyManagers.init(keyStore, password);
+        SSLContext serverContext = SSLContext.getInstance("TLS");
+        serverContext.init(keyManagers.getKeyManagers(), null, null);
+        SSLParameters serverParameters = new SSLParameters();
+        serverParameters.setProtocols(new String[]{"TLSv1.3"});
+        setNamedGroups.invoke(serverParameters, (Object) new String[]{hybridGroup});
+
+        HttpsServer server = HttpsServer.create(new InetSocketAddress(loopback, 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(serverContext) {
+            @Override
+            public void configure(HttpsParameters params) {
+                params.setSSLParameters(serverParameters);
+            }
+        });
+        server.createContext("/", exchange -> {
+            InputStream requestBody = exchange.getRequestBody();
+            while (requestBody.read() >= 0) {
+                // read the whole request before the answer
+            }
+            byte[] answer = "1\n".getBytes(StandardCharsets.US_ASCII);
+            exchange.getResponseHeaders().add(ClickHouseHttpProto.HEADER_QUERY_ID, UUID.randomUUID().toString());
+            exchange.sendResponseHeaders(HttpStatus.SC_OK, answer.length);
+            exchange.getResponseBody().write(answer);
+            exchange.close();
+        });
+        server.start();
+        try {
+            try (Client client = new Client.Builder()
+                    .addEndpoint("https://" + (host.contains(":") ? "[" + host + "]" : host) + ":"
+                            + server.getAddress().getPort())
+                    .setUsername("default")
+                    .setPassword("")
+                    .setRootCertificate(toPem(caCertificate))
+                    .compressServerResponse(false)
+                    .setSocketTimeout(10_000)
+                    .build();
+                 QueryResponse response = client.query("SELECT 1",
+                         new QuerySettings().setFormat(ClickHouseFormat.TabSeparated)).get(10, TimeUnit.SECONDS)) {
+                Assert.assertEquals(new String(readAllBytes(response.getInputStream()), StandardCharsets.US_ASCII),
+                        "1\n");
+            }
+
+            KeyStore trustStore = KeyStore.getInstance("PKCS12");
+            trustStore.load(null, null);
+            trustStore.setCertificateEntry("ca", caCertificate);
+            TrustManagerFactory trustManagers =
+                    TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            trustManagers.init(trustStore);
+            SSLContext controlContext = SSLContext.getInstance("TLS");
+            controlContext.init(null, trustManagers.getTrustManagers(), null);
+            List<String> classicalGroups = new ArrayList<>(Arrays.asList(defaultGroups));
+            classicalGroups.remove(hybridGroup);
+            jdkHandshake(controlContext, server.getAddress(), setNamedGroups, hybridGroup);
+            Assert.expectThrows(SSLException.class, () -> jdkHandshake(controlContext, server.getAddress(),
+                    setNamedGroups, classicalGroups.toArray(new String[0])));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void jdkHandshake(SSLContext context, InetSocketAddress address, Method setNamedGroups,
+                                     String... groups) throws Exception {
+        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(address.getAddress(),
+                address.getPort())) {
+            socket.setSoTimeout(10_000);
+            SSLParameters parameters = socket.getSSLParameters();
+            parameters.setProtocols(new String[]{"TLSv1.3"});
+            setNamedGroups.invoke(parameters, (Object) groups);
+            socket.setSSLParameters(parameters);
+            socket.startHandshake();
+        }
     }
 
     /**
