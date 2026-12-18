@@ -86,7 +86,7 @@ Client client = new Client.Builder()
 SSL Authentication may be hard to troubleshoot on production because many errors from SSL libraries provide not enough information. For example, if client certificate and key don't match then server will terminate connection immediately (in case of HTTP it will be connection initiation stage where no HTTP requests are send so no response is sent).
 
 Please use tools like [openssl](https://docs.openssl.org/master/man1/openssl/) to verify certificates and keys:
-- check key integrity: `openssl rsa -in [key-file.key] -check -noout`
+- check key integrity: `openssl pkey -in [key-file.key] -check -noout`
 - check client certificate has matching CN for a user:
     - get CN from an user certificate - `openssl x509 -noout -subject -in [user.cert]`
     - verify same value is set in database `select name, auth_type, auth_params from system.users where auth_type = 'ssl_certificate'` (query will output `auth_params` with something like ` {"common_names":["some_user"]}`)
@@ -202,13 +202,16 @@ Configuration is defined during client creation. See `com.clickhouse.client.api.
 
 | Method | Arguments | Description | Default | Key |
 |--------|-----------|-------------|---------|-----|
-| `setSSLTrustStore(String path)` | `path` - file path on local system | Sets if client should use SSL truststore for server host validation. | - | `trust_store` |
+| `setSSLTrustStore(String path)` | `path` - file path on local system | Sets if client should use SSL truststore for server host validation. It replaces `setRootCertificate`. It cannot be set together with `setClientCertificate`: to use both, set your own `SSLContext` with `setSSLContext`. | - | `trust_store` |
 | `setSSLTrustStorePassword(String password)` | `password` - secret value | Sets password to be used to unlock SSL truststore specified by `setSSLTrustStore` | - | `key_store_password` |
 | `setSSLTrustStoreType(String type)` | `type` - truststore type name | Sets type of the truststore specified by `setSSLTrustStore`. | - | `key_store_type` |
-| `setRootCertificate(String path)` | `path` - file path on local system | Sets if client should use specified root (CA) certificate for server host to validation. | - | `sslrootcert` |
-| `setClientCertificate(String path)` | `path` - file path on local system | Sets client certificate path to be used while initiating SSL connection and to be used by SSL authentication. | - | `sslcert` |
-| `setClientKey(String path)` | `path` - file path on local system | Sets client private key to be used for encrypting SSL communication with a server. | - | `ssl_key` |
-| `sslSocketSNI(String sni)` | `sni` - server name string | Sets server name to be used for SNI (Server Name Indication) in SSL/TLS connection. | - | `ssl_socket_sni` |
+| `setRootCertificate(String path)` | `path` - file path on local system, or PEM content | Sets if client should use specified root (CA) certificate for server host to validation. | - | `sslrootcert` |
+| `setClientCertificate(String path)` | `path` - file path on local system, or PEM content | Sets the client certificate. The client uses it for mutual TLS and for SSL authentication. | - | `sslcert` |
+| `setClientKey(String path)` | `path` - file path on local system, or PEM content | Sets the private key of the client certificate (`setClientCertificate`). The client uses it for mutual TLS and for SSL authentication. The key must be an unencrypted RSA key in PKCS#8 PEM format (`BEGIN PRIVATE KEY`). | - | `ssl_key` |
+| `sslSocketSNI(String sni)` | `sni` - server name string | Sets server name to be used for SNI (Server Name Indication) in SSL/TLS connection. When it is set, the client also sends this name in the `Host` header and does not verify the host name in the server certificate, also with `SSLMode.STRICT`. The client still verifies the certificate chain, except with `SSLMode.TRUST`. | - | `ssl_socket_sni` |
+| `setSSLMode(SSLMode sslMode)` | `sslMode` - `STRICT`, `VERIFY_CA`, `TRUST` or `DISABLED` | Sets how the client verifies the server on secure connections. `STRICT` verifies the certificate chain and the host name. `VERIFY_CA` verifies the certificate chain only. `TRUST` accepts any server certificate: use it only for testing. `DISABLED` is reserved and does not work with `https://` endpoints. | `STRICT` | `ssl_mode` |
+| `setSSLCipherSuites(String... cipherSuites)` | `cipherSuites` - JSSE cipher suite names | Sets the TLS cipher suites that the client can use, for example `TLS_AES_256_GCM_SHA384`. When it is not set, the client uses the default cipher suites of the transport. The cipher suites do not select the key-exchange group: the JVM selects it. | - | `ssl_cipher_suites` |
+| `setSSLContext(SSLContext sslContext)` | `sslContext` - a configured `javax.net.ssl.SSLContext` | Sets an `SSLContext` that the client uses as is. It cannot be set together with the trust store (`trust_store`, `key_store_type`, `key_store_password`), CA certificate, client certificate, or client key options. `ssl_mode` then controls only the host name check. `ssl_socket_sni` and `ssl_cipher_suites` still apply: `ssl_socket_sni` also turns off the host name check, also with `SSLMode.STRICT`. In the client, set it only with this method: `setOption("ssl_context", ...)` is rejected. In JDBC, put the object in the connection `Properties` with `Properties.put()`. | - | `ssl_context` |
 
 </Tab>
 
@@ -1582,8 +1585,8 @@ Table below shows what old options are supported in the new client and their new
 | `ClickHouseDefaults#SSL_KEY_ALGORITHM` | ✗ | |
 | `ClickHouseDefaults#SSL_PROTOCOL` | ✗ | |
 | `ClickHouseClientOption#SSL` | ✗ | See `Client.Builder#addEndpoint` |
-| `ClickHouseClientOption#SSL_MODE` | ✗ | |
-| `ClickHouseClientOption#SSL_ROOT_CERTIFICATE` | `Client.Builder#setRootCertificate` | SSL Auth should be enabled by `useSSLAuthentication` |
+| `ClickHouseClientOption#SSL_MODE` | `Client.Builder#setSSLMode` | V2 values: `STRICT`, `VERIFY_CA`, `TRUST`, `DISABLED` |
+| `ClickHouseClientOption#SSL_ROOT_CERTIFICATE` | `Client.Builder#setRootCertificate` | The CA certificate that the client uses to verify the server certificate |
 | `ClickHouseClientOption#SSL_CERTIFICATE` | `Client.Builder#setClientCertificate` | |
 | `ClickHouseClientOption#SSL_KEY` | `Client.Builder#setClientKey` | |
 | `ClickHouseClientOption#KEY_STORE_TYPE` | `Client.Builder#setSSLTrustStoreType` | |

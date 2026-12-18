@@ -125,11 +125,17 @@ in the client docs.
 
 - JDK 17 or newer
 - A running ClickHouse server reachable from the machine running the example
-- A locally installed `jdbc-v2` snapshot from this repository
+- The `jdbc-v2` snapshot built from this repository and installed locally (see below)
 
 ## How to Run
 
-From this directory:
+Install the library from the repository root:
+
+```shell
+mvn install -DskipTests
+```
+
+Then, from this directory:
 
 ```shell
 mvn compile exec:java

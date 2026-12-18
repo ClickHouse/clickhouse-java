@@ -17,7 +17,7 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- The version of the clickhouse-java modules of this repository. scripts/build.sh installs them from the
              current source and sets this property to the <revision> of the root pom.xml. -->
-        <clickhouse-java.version>0.12.0-rc1-SNAPSHOT</clickhouse-java.version>
+        <clickhouse-java.version>0.0.0-SNAPSHOT</clickhouse-java.version>
         <main.class>com.clickhouse.client.cli.Main</main.class>
     </properties>
 
