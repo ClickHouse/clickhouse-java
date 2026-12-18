@@ -106,7 +106,7 @@
         <antlr4.version>4.13.2</antlr4.version>
         <snappy.version>1.1.10.12</snappy.version>
         <xz.version>1.9</xz.version>
-        <zstd-jni.version>1.5.7-23</zstd-jni.version>
+        <zstd-jni.version>1.6.0-2</zstd-jni.version>
         <testcontainers.version>2.0.2</testcontainers.version>
         <testcontainers.toxiproxy.version>1.21.3</testcontainers.toxiproxy.version>
         <!-- stay 7.5 for JDK 8 support -->
@@ -147,7 +147,7 @@
         <versions-plugin.version>2.18.0</versions-plugin.version>
         <resource-plugin.version>3.3.1</resource-plugin.version>
         <jmh.version>1.37</jmh.version>
-        <guava.version>33.7.2-jre</guava.version>
+        <guava.version>33.8.0-jre</guava.version>
         <sonar.publish-pluing.version>0.8.0</sonar.publish-pluing.version>
         <jackson.version>2.22.4</jackson.version>
         <jackson.version.annotations>2.22</jackson.version.annotations>
