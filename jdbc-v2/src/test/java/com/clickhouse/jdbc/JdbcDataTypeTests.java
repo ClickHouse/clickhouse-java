@@ -1967,6 +1967,46 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "quotedNestedElementNames")
+    public Object[][] quotedNestedElementNames() {
+        return new Object[][] { { "a b" }, { "x Int8, y" } };
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "quotedNestedElementNames")
+    public void testNestedResultSetWithQuotedElementNames(String elementName) throws SQLException {
+        String table = "test_nested_quoted_names_jdbc";
+        try (Connection conn = getJdbcConnection();
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS " + table);
+            try {
+                stmt.execute("CREATE TABLE " + table + " (id Int32, n Nested(`" + elementName
+                        + "` Int8, c String), tail Int32) ORDER BY id SETTINGS flatten_nested = 0");
+                waitForTableOnAllReplicas(table);
+                stmt.execute("INSERT INTO " + table + " VALUES (1, [(1, 'x'), (2, 'y')], 99)");
+
+                try (ResultSet rs = stmt.executeQuery("SELECT id, n, tail FROM " + table)) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getInt("id"), 1);
+                    try (ResultSet nestedRows = rs.getArray("n").getResultSet()) {
+                        assertEquals(nestedRows.getMetaData().getColumnTypeName(2),
+                                "Tuple(`" + elementName + "` Int8, c String)");
+                        assertTrue(nestedRows.next());
+                        assertEquals(nestedRows.getInt(1), 1);
+                        assertEquals((Object[]) nestedRows.getObject(2), new Object[] { (byte) 1, "x" });
+                        assertTrue(nestedRows.next());
+                        assertEquals(nestedRows.getInt(1), 2);
+                        assertEquals((Object[]) nestedRows.getObject(2), new Object[] { (byte) 2, "y" });
+                        assertFalse(nestedRows.next());
+                    }
+                    assertEquals(rs.getInt("tail"), 99);
+                    assertFalse(rs.next());
+                }
+            } finally {
+                stmt.execute("DROP TABLE IF EXISTS " + table);
+            }
+        }
+    }
+
     private static void assertNestedEquals(Array nestedColumn, Tuple[] expected) throws SQLException {
         // getArray() yields one element per nested row, each an Object[] of the tuple field values.
         Object[] rows = (Object[]) nestedColumn.getArray();

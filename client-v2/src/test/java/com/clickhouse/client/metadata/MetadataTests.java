@@ -5,6 +5,7 @@ import com.clickhouse.client.ClickHouseNode;
 import com.clickhouse.client.ClickHouseProtocol;
 import com.clickhouse.client.ClickHouseServerForTest;
 import com.clickhouse.client.api.Client;
+import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.internal.ServerSettings;
@@ -21,9 +22,13 @@ import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 
 public class MetadataTests extends BaseIntegrationTest {
 
@@ -48,6 +53,130 @@ public class MetadataTests extends BaseIntegrationTest {
         List<ClickHouseColumn> columns = schema.getColumns();
         Assert.assertEquals(columns.get(0).getColumnName(), "param1");
         Assert.assertEquals(columns.get(0).getDataType().name(), "UInt32");
+    }
+
+    private static Object[][] defaultColumnDefinitions() {
+        return new Object[][] {
+                { "id", "UInt32", null, null, null },
+                { "base", "String", ClickHouseColumn.DefaultValue.DEFAULT, "'AbC'", "'AbC'" },
+                { "inc", "Int32", ClickHouseColumn.DefaultValue.DEFAULT, "2 + 3", "2 + 3" },
+                { "stamp", "DateTime", ClickHouseColumn.DefaultValue.DEFAULT, "now()", "now()" },
+                { "nullable_value", "Nullable(Int16)", ClickHouseColumn.DefaultValue.DEFAULT, "NULL", "NULL" },
+                { "tags", "Array(String)", ClickHouseColumn.DefaultValue.DEFAULT, "['x', 'y']", "['x', 'y']" },
+                { "amount", "Decimal(10, 2)", ClickHouseColumn.DefaultValue.DEFAULT,
+                        "toDecimal64(1.25, 2)", "toDecimal64(1.25, 2)" },
+                { "today_date", "Date", ClickHouseColumn.DefaultValue.DEFAULT, "today()", "today()" },
+                { "uid", "UUID", ClickHouseColumn.DefaultValue.DEFAULT, "generateUUIDv4()", "generateUUIDv4()" },
+                { "calc", "Int32", ClickHouseColumn.DefaultValue.MATERIALIZED,
+                        "toInt32(id) * 2", "toInt32(id) * 2" },
+                { "lower_base", "String", ClickHouseColumn.DefaultValue.MATERIALIZED,
+                        "lower(base)", "lower(base)" },
+                { "alias_text", "String", ClickHouseColumn.DefaultValue.ALIAS,
+                        "concat(base, '!')", "concat(base, '!')" },
+                { "alias_int", "Int32", ClickHouseColumn.DefaultValue.ALIAS, "calc + 1", "calc + 1" },
+                { "ephemeral_input", "String", ClickHouseColumn.DefaultValue.EPHEMERAL,
+                        null, "defaultValueOfTypeName('String')" },
+                { "ephemeral_computed", "String", ClickHouseColumn.DefaultValue.EPHEMERAL,
+                        "upper(base)", "upper(base)" },
+        };
+    }
+
+    @Test(groups = { "integration" })
+    public void testGetTableSchemaDefaultKindsAndExpressions() throws Exception {
+        String table = "test_default_column_metadata";
+        StringBuilder create = new StringBuilder("CREATE TABLE ").append(table).append(" (");
+        Object[][] definitions = defaultColumnDefinitions();
+        for (int i = 0; i < definitions.length; i++) {
+            Object[] row = definitions[i];
+            if (i > 0) {
+                create.append(", ");
+            }
+            create.append(row[0]).append(' ').append(row[1]);
+            ClickHouseColumn.DefaultValue kind = (ClickHouseColumn.DefaultValue) row[2];
+            if (kind != null) {
+                create.append(' ').append(kind.name());
+                if (row[3] != null) {
+                    create.append(' ').append(row[3]);
+                }
+            }
+        }
+        create.append(") ORDER BY id");
+
+        client.execute("DROP TABLE IF EXISTS " + table + " SYNC").get().close();
+        try {
+            client.execute(create.toString()).get().close();
+            waitForTableOnAllReplicas(client, table);
+            TableSchema schema = client.getTableSchema(table);
+            Assert.assertEquals(schema.getColumns().size(), definitions.length);
+            for (Object[] row : definitions) {
+                ClickHouseColumn column = schema.getColumnByName((String) row[0]);
+                Assert.assertNotNull(column, (String) row[0]);
+                Assert.assertEquals(column.getOriginalTypeName(), row[1], (String) row[0]);
+                Assert.assertEquals(column.hasDefault(), row[2] != null, (String) row[0]);
+                Assert.assertEquals(column.getDefaultValue(), row[2], (String) row[0]);
+                Assert.assertEquals(column.getDefaultExpression(), row[4], (String) row[0]);
+            }
+        } finally {
+            client.execute("DROP TABLE IF EXISTS " + table + " SYNC").get().close();
+        }
+    }
+
+    @DataProvider(name = "invalidDefaultExpressions")
+    private static Object[][] invalidDefaultExpressions() {
+        return new Object[][] {
+                { "default_unknown_function", ClickHouseColumn.DefaultValue.DEFAULT, "noSuchFunction(id)",
+                        46, "UNKNOWN_FUNCTION", "noSuchFunction" },
+                { "materialized_unknown_function", ClickHouseColumn.DefaultValue.MATERIALIZED, "noSuchFunction(id)",
+                        46, "UNKNOWN_FUNCTION", "noSuchFunction" },
+                { "alias_unknown_function", ClickHouseColumn.DefaultValue.ALIAS, "noSuchFunction(id)",
+                        46, "UNKNOWN_FUNCTION", "noSuchFunction" },
+                { "ephemeral_unknown_function", ClickHouseColumn.DefaultValue.EPHEMERAL, "noSuchFunction(id)",
+                        46, "UNKNOWN_FUNCTION", "noSuchFunction" },
+                { "default_missing_column", ClickHouseColumn.DefaultValue.DEFAULT, "missing + 1",
+                        47, "UNKNOWN_IDENTIFIER", "missing" },
+                { "materialized_missing_column", ClickHouseColumn.DefaultValue.MATERIALIZED, "missing + 1",
+                        47, "UNKNOWN_IDENTIFIER", "missing" },
+                { "alias_missing_column", ClickHouseColumn.DefaultValue.ALIAS, "missing + 1",
+                        47, "UNKNOWN_IDENTIFIER", "missing" },
+                { "ephemeral_missing_column", ClickHouseColumn.DefaultValue.EPHEMERAL, "missing + 1",
+                        47, "UNKNOWN_IDENTIFIER", "missing" },
+                { "default_invalid_value", ClickHouseColumn.DefaultValue.DEFAULT, "'not_an_int'",
+                        6, "CANNOT_PARSE_TEXT", "not_an_int" },
+                { "default_missing_expression", ClickHouseColumn.DefaultValue.DEFAULT, null,
+                        62, "SYNTAX_ERROR", "Syntax error" },
+                { "materialized_missing_expression", ClickHouseColumn.DefaultValue.MATERIALIZED, null,
+                        62, "SYNTAX_ERROR", "Syntax error" },
+                { "alias_missing_expression", ClickHouseColumn.DefaultValue.ALIAS, null,
+                        62, "SYNTAX_ERROR", "Syntax error" },
+        };
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "invalidDefaultExpressions")
+    public void testInvalidDefaultExpression(String suffix, ClickHouseColumn.DefaultValue kind,
+            String expression, int errorCode, String errorCategory, String offendingText) throws Exception {
+        String table = "test_invalid_default_" + suffix;
+        String statement = "CREATE TABLE " + table + " (id Int32, v Int32 " + kind.name()
+                + (expression == null ? "" : " " + expression) + ") ORDER BY id";
+        client.execute("DROP TABLE IF EXISTS " + table + " SYNC").get().close();
+        try {
+            try {
+                client.execute(statement).get().close();
+                Assert.fail("Expected ClickHouse to reject " + statement);
+            } catch (Exception e) {
+                Throwable cause = e;
+                while (cause.getCause() != null) {
+                    cause = cause.getCause();
+                }
+                Assert.assertTrue(cause instanceof ServerException, "Unexpected failure: " + e);
+                ServerException serverError = (ServerException) cause;
+                Assert.assertEquals(serverError.getCode(), errorCode, statement);
+                Assert.assertTrue(serverError.getMessage().contains("(" + errorCategory + ")"),
+                        serverError.getMessage());
+                Assert.assertTrue(serverError.getMessage().contains(offendingText), serverError.getMessage());
+            }
+        } finally {
+            client.execute("DROP TABLE IF EXISTS " + table + " SYNC").get().close();
+        }
     }
 
     @Test(groups = { "integration" })
@@ -85,6 +214,81 @@ public class MetadataTests extends BaseIntegrationTest {
         methodName = DefaultColumnToMethodMatchingStrategy.INSTANCE.normalizeMethodName(methodName);
         columnName = DefaultColumnToMethodMatchingStrategy.INSTANCE.normalizeColumnName(columnName);
         Assert.assertEquals(methodName, columnName, "Method name: " + methodName + " Column name: " + columnName);
+    }
+
+    @Test(groups = { "integration" })
+    public void testServerDataTypeAliases() {
+        List<GenericRecord> aliases = client.queryAll(
+                "SELECT name, alias_to, case_insensitive FROM system.data_type_families "
+                        + "WHERE alias_to != '' ORDER BY name");
+        Assert.assertFalse(aliases.isEmpty(), "Server did not report any data type aliases");
+
+        List<String> mismatches = new ArrayList<>();
+        for (GenericRecord row : aliases) {
+            String alias = row.getString("name");
+            String canonical = row.getString("alias_to");
+            String arguments = aliasArguments(canonical);
+            ClickHouseDataType expectedType;
+            try {
+                expectedType = "Enum".equals(canonical) ? ClickHouseDataType.Enum8
+                        : ClickHouseDataType.valueOf(canonical);
+            } catch (IllegalArgumentException e) {
+                mismatches.add(alias + " targets unknown type " + canonical);
+                continue;
+            }
+
+            verifyAlias(alias + arguments, expectedType, mismatches);
+            String lowercaseAlias = alias.toLowerCase(Locale.ROOT);
+            if (!lowercaseAlias.equals(alias)) {
+                if (((Number) row.getObject("case_insensitive")).intValue() != 0) {
+                    verifyAlias(lowercaseAlias + arguments, expectedType, mismatches);
+                } else {
+                    try {
+                        ClickHouseColumn.of("v", lowercaseAlias + arguments);
+                        mismatches.add(lowercaseAlias + arguments + " should be case-sensitive");
+                    } catch (IllegalArgumentException expected) {
+                        // Only the exact spelling is a server alias.
+                    }
+                }
+            }
+        }
+        Assert.assertTrue(mismatches.isEmpty(), "Server data type alias mismatches: " + mismatches);
+    }
+
+    private static String aliasArguments(String canonical) {
+        switch (canonical) {
+            case "FixedString":
+                return "(4)";
+            case "Decimal":
+                return "(10, 2)";
+            case "Enum":
+                return "('a' = 1, 'b' = 2)";
+            default:
+                return "";
+        }
+    }
+
+    private static void verifyAlias(String definition, ClickHouseDataType expectedType, List<String> mismatches) {
+        try {
+            ClickHouseColumn column = ClickHouseColumn.of("v", definition);
+            if (column.getDataType() != expectedType || column.getValueDataType() != expectedType
+                    || !definition.equals(column.getOriginalTypeName())) {
+                mismatches.add(definition + " parsed as " + column);
+            }
+            if (expectedType == ClickHouseDataType.FixedString && column.getPrecision() != 4) {
+                mismatches.add(definition + " has length " + column.getPrecision());
+            } else if (expectedType == ClickHouseDataType.Decimal
+                    && (column.getPrecision() != 10 || column.getScale() != 2)) {
+                mismatches.add(definition + " has precision/scale " + column.getPrecision() + "/"
+                        + column.getScale());
+            } else if (expectedType == ClickHouseDataType.Enum8
+                    && (!java.util.Arrays.equals(column.getEnumConstants().getNames(), new String[] { "a", "b" })
+                            || !java.util.Arrays.equals(column.getEnumConstants().getValues(), new int[] { 1, 2 }))) {
+                mismatches.add(definition + " has incorrect enum members");
+            }
+        } catch (IllegalArgumentException e) {
+            mismatches.add(definition + ": " + e.getMessage());
+        }
     }
 
     @DataProvider(name = "testMatchingNormalizationData")

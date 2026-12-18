@@ -1,44 +1,9 @@
 package com.clickhouse.data;
 
-import com.clickhouse.data.value.ClickHouseArrayValue;
-import com.clickhouse.data.value.ClickHouseBigDecimalValue;
-import com.clickhouse.data.value.ClickHouseBigIntegerValue;
-import com.clickhouse.data.value.ClickHouseBitmapValue;
-import com.clickhouse.data.value.ClickHouseBoolValue;
-import com.clickhouse.data.value.ClickHouseByteValue;
-import com.clickhouse.data.value.ClickHouseDateTimeValue;
-import com.clickhouse.data.value.ClickHouseDateValue;
-import com.clickhouse.data.value.ClickHouseDoubleValue;
-import com.clickhouse.data.value.ClickHouseEmptyValue;
-import com.clickhouse.data.value.ClickHouseEnumValue;
-import com.clickhouse.data.value.ClickHouseFloatValue;
-import com.clickhouse.data.value.ClickHouseGeoMultiPolygonValue;
-import com.clickhouse.data.value.ClickHouseGeoPointValue;
-import com.clickhouse.data.value.ClickHouseGeoPolygonValue;
-import com.clickhouse.data.value.ClickHouseGeoRingValue;
-import com.clickhouse.data.value.ClickHouseIntegerValue;
-import com.clickhouse.data.value.ClickHouseIpv4Value;
-import com.clickhouse.data.value.ClickHouseIpv6Value;
-import com.clickhouse.data.value.ClickHouseLongValue;
-import com.clickhouse.data.value.ClickHouseMapValue;
-import com.clickhouse.data.value.ClickHouseNestedValue;
-import com.clickhouse.data.value.ClickHouseOffsetDateTimeValue;
-import com.clickhouse.data.value.ClickHouseShortValue;
-import com.clickhouse.data.value.ClickHouseStringValue;
-import com.clickhouse.data.value.ClickHouseTupleValue;
-import com.clickhouse.data.value.ClickHouseUuidValue;
-import com.clickhouse.data.value.array.ClickHouseBoolArrayValue;
-import com.clickhouse.data.value.array.ClickHouseByteArrayValue;
-import com.clickhouse.data.value.array.ClickHouseDoubleArrayValue;
-import com.clickhouse.data.value.array.ClickHouseFloatArrayValue;
-import com.clickhouse.data.value.array.ClickHouseIntArrayValue;
-import com.clickhouse.data.value.array.ClickHouseLongArrayValue;
-import com.clickhouse.data.value.array.ClickHouseShortArrayValue;
 import com.clickhouse.logging.Logger;
 import com.clickhouse.logging.LoggerFactory;
 
 import java.io.Serializable;
-import java.lang.reflect.Array;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -64,29 +29,9 @@ public final class ClickHouseColumn implements Serializable {
 
     private static final long serialVersionUID = 8228660689532259640L;
 
-    private static final String ERROR_MISSING_NESTED_TYPE = "Missing nested data type";
-    private static final String KEYWORD_NULLABLE = "Nullable";
-    private static final String KEYWORD_LOW_CARDINALITY = "LowCardinality";
-    private static final String KEYWORD_AGGREGATE_FUNCTION = ClickHouseDataType.AggregateFunction.name();
-    private static final String KEYWORD_SIMPLE_AGGREGATE_FUNCTION = ClickHouseDataType.SimpleAggregateFunction.name();
-    private static final String KEYWORD_ARRAY = ClickHouseDataType.Array.name();
-    private static final String KEYWORD_TUPLE = ClickHouseDataType.Tuple.name();
-    private static final String KEYWORD_OBJECT = ClickHouseDataType.Object.name();
-    private static final String KEYWORD_MAP = ClickHouseDataType.Map.name();
-    private static final String KEYWORD_NESTED = ClickHouseDataType.Nested.name();
-    private static final String KEYWORD_VARIANT = ClickHouseDataType.Variant.name();
-    private static final String KEYWORD_JSON = ClickHouseDataType.JSON.name();
-    private static final String KEYWORD_QBIT = ClickHouseDataType.QBit.name();
 
     private static final Logger log = LoggerFactory.getLogger(ClickHouseColumn.class);
 
-    // Element types documented for QBit(element_type, dimension[, stride]).
-    // See https://clickhouse.com/docs/sql-reference/data-types/qbit . This is a soft (warning-only)
-    // allow-list: a newer server may add element types, and parsing such a type is not a client
-    // error, so an unlisted element type is warned about rather than rejected.
-    private static final Set<ClickHouseDataType> QBIT_ELEMENT_TYPES = Collections.unmodifiableSet(
-            EnumSet.of(ClickHouseDataType.Int8, ClickHouseDataType.BFloat16,
-                    ClickHouseDataType.Float32, ClickHouseDataType.Float64));
 
     private int columnCount;
     private int columnIndex;
@@ -98,6 +43,8 @@ public final class ClickHouseColumn implements Serializable {
     private ClickHouseDataType valueDataType; // in case of Simple Aggregate function it is first argument datatype
     private boolean nullable;
     private boolean hasDefault;
+    private DefaultValue defaultValue;
+    private String defaultExpression;
     private boolean lowCardinality;
     private boolean lowCardinalityDisabled;
     private TimeZone timeZone;
@@ -138,8 +85,6 @@ public final class ClickHouseColumn implements Serializable {
         }
     }
 
-    private DefaultValue defaultValue;
-    private String defaultExpression;
 
     private static ClickHouseColumn update(ClickHouseColumn column) {
         column.enumConstants = ClickHouseEnum.EMPTY;
@@ -171,9 +116,6 @@ public final class ClickHouseColumn implements Serializable {
                     column.precision = Integer.parseInt(column.parameters.get(1).trim());
                 }
                 break;
-            case Bool:
-                column.template = ClickHouseBoolValue.ofNull();
-                break;
             case Enum:
             case Enum8:
             case Enum16:
@@ -188,75 +130,27 @@ public final class ClickHouseColumn implements Serializable {
                         column.estimatedByteLength += column.dataType.getByteLength();
                     }
                 }
-                column.template = ClickHouseEnumValue.ofNull(column.enumConstants);
-                break;
-            case Int8:
-                column.template = ClickHouseByteValue.ofNull();
-                break;
-            case Int16:
-                column.template = ClickHouseShortValue.ofNull();
-                break;
-            case Int32:
-                column.template = ClickHouseIntegerValue.ofNull();
-                break;
-            case IntervalYear:
-            case IntervalQuarter:
-            case IntervalMonth:
-            case IntervalWeek:
-            case IntervalDay:
-            case IntervalHour:
-            case IntervalMinute:
-            case IntervalSecond:
-            case IntervalMicrosecond:
-            case IntervalMillisecond:
-            case IntervalNanosecond:
-            case Int64:
-                column.template = ClickHouseLongValue.ofNull(false);
-                break;
-            case UInt64:
-                column.template = ClickHouseLongValue.ofUnsignedNull();
-                break;
-            case Int128:
-            case UInt128:
-            case Int256:
-            case UInt256:
-                column.template = ClickHouseBigIntegerValue.ofNull();
-                break;
-            case Float32:
-                column.template = ClickHouseFloatValue.ofNull();
-                break;
-            case Float64:
-                column.template = ClickHouseDoubleValue.ofNull();
-                break;
-            case Date:
-            case Date32:
-                column.template = ClickHouseDateValue.ofNull();
                 break;
             case DateTime:
                 if (size >= 2) { // same as DateTime64
                     if (!column.nullable) {
                         column.estimatedByteLength += ClickHouseDataType.DateTime64.getByteLength();
                     }
-                    column.template = ClickHouseOffsetDateTimeValue.ofNull(
-                            column.scale = Integer.parseInt(column.parameters.get(0)),
-                            column.timeZone = TimeZone.getTimeZone(column.parameters.get(1).replace("'", "")));
+                    column.scale = Integer.parseInt(column.parameters.get(0));
+                    column.timeZone = TimeZone.getTimeZone(column.parameters.get(1).replace("'", ""));
                 } else if (size == 1) { // same as DateTime32
                     if (!column.nullable) {
                         column.estimatedByteLength += ClickHouseDataType.DateTime32.getByteLength();
                     }
-                    column.template = ClickHouseOffsetDateTimeValue.ofNull(
-                            column.scale,
-                            // unfortunately this will fall back to GMT if the time zone cannot be resolved
-                            column.timeZone = TimeZone.getTimeZone(column.parameters.get(0).replace("'", "")));
+                    // unfortunately this will fall back to GMT if the time zone cannot be resolved
+                    column.timeZone = TimeZone.getTimeZone(column.parameters.get(0).replace("'", ""));
                 }
                 break;
             case DateTime32:
             case Time:
                 if (size > 0) {
-                    column.template = ClickHouseOffsetDateTimeValue.ofNull(
-                            column.scale,
-                            // unfortunately this will fall back to GMT if the time zone cannot be resolved
-                            column.timeZone = TimeZone.getTimeZone(column.parameters.get(0).replace("'", "")));
+                    // unfortunately this will fall back to GMT if the time zone cannot be resolved
+                    column.timeZone = TimeZone.getTimeZone(column.parameters.get(0).replace("'", ""));
                 }
                 break;
             case DateTime64:
@@ -265,9 +159,7 @@ public final class ClickHouseColumn implements Serializable {
                     column.scale = Integer.parseInt(column.parameters.get(0));
                 }
                 if (size > 1) {
-                    column.template = ClickHouseOffsetDateTimeValue.ofNull(
-                            column.scale,
-                            column.timeZone = TimeZone.getTimeZone(column.parameters.get(1).replace("'", "")));
+                    column.timeZone = TimeZone.getTimeZone(column.parameters.get(1).replace("'", ""));
                 }
                 break;
             case Decimal:
@@ -287,7 +179,6 @@ public final class ClickHouseColumn implements Serializable {
                         }
                     }
                 }
-                column.template = ClickHouseBigDecimalValue.ofNull();
                 break;
             case Decimal32:
             case Decimal64:
@@ -296,13 +187,6 @@ public final class ClickHouseColumn implements Serializable {
                 if (size > 0) {
                     column.scale = Integer.parseInt(column.parameters.get(0));
                 }
-                column.template = ClickHouseBigDecimalValue.ofNull();
-                break;
-            case IPv4:
-                column.template = ClickHouseIpv4Value.ofNull();
-                break;
-            case IPv6:
-                column.template = ClickHouseIpv6Value.ofNull();
                 break;
             case FixedString:
                 if (size > 0) {
@@ -311,7 +195,6 @@ public final class ClickHouseColumn implements Serializable {
                         column.estimatedByteLength += column.precision;
                     }
                 }
-                column.template = ClickHouseStringValue.ofNull();
                 break;
             case Object:
             case JSON:
@@ -320,35 +203,9 @@ public final class ClickHouseColumn implements Serializable {
                 if (!column.nullable) {
                     column.estimatedByteLength += 1;
                 }
-                column.template = ClickHouseStringValue.ofNull();
-                break;
-            case UUID:
-                column.template = ClickHouseUuidValue.ofNull();
-                break;
-            case Point:
-                column.template = ClickHouseGeoPointValue.ofOrigin();
-                break;
-            case Ring:
-                column.template = ClickHouseGeoRingValue.ofEmpty();
-                break;
-            case LineString:
-                column.template = ClickHouseGeoRingValue.ofEmpty();
-                break;
-            case MultiPoint:
-                column.template = ClickHouseGeoRingValue.ofEmpty();
-                break;
-            case Polygon:
-                column.template = ClickHouseGeoPolygonValue.ofEmpty();
-                break;
-            case MultiLineString:
-                column.template = ClickHouseGeoPolygonValue.ofEmpty();
-                break;
-            case MultiPolygon:
-                column.template = ClickHouseGeoMultiPolygonValue.ofEmpty();
                 break;
             case Geometry:
                 ClickHouseColumn geometryVariantHelper = GEOMETRY_VARIANT_COLUMN;
-                column.template = ClickHouseTupleValue.of();
                 column.nested = geometryVariantHelper.nested;
                 column.classToVariantOrdNumMap = geometryVariantHelper.classToVariantOrdNumMap;
                 column.arrayToVariantOrdNumMap = geometryVariantHelper.arrayToVariantOrdNumMap;
@@ -356,22 +213,11 @@ public final class ClickHouseColumn implements Serializable {
                 column.mapKeyToVariantOrdNumMap = geometryVariantHelper.mapKeyToVariantOrdNumMap;
                 column.mapValueToVariantOrdNumMap = geometryVariantHelper.mapValueToVariantOrdNumMap;
                 break;
-            case Nested:
-                column.template = ClickHouseNestedValue.ofEmpty(column.nested);
-                break;
-            case Tuple:
-                column.template = ClickHouseTupleValue.of();
-                break;
-            case Nothing:
-                column.template = ClickHouseEmptyValue.INSTANCE;
-                break;
-            case Variant:
-                column.template = ClickHouseTupleValue.of();
-                break;
             default:
                 break;
         }
 
+        column.template = ClickHouseValueFactory.newTemplate(column);
         return column;
     }
 
@@ -425,6 +271,33 @@ public final class ClickHouseColumn implements Serializable {
         throw new IllegalArgumentException("Missing nested geometry type: " + dataType);
     }
 
+    public static final class OldColumnParser {
+
+        private static final String ERROR_MISSING_NESTED_TYPE = "Missing nested data type";
+        private static final String KEYWORD_NULLABLE = "Nullable";
+        private static final String KEYWORD_LOW_CARDINALITY = "LowCardinality";
+        private static final String KEYWORD_AGGREGATE_FUNCTION = ClickHouseDataType.AggregateFunction.name();
+        private static final String KEYWORD_SIMPLE_AGGREGATE_FUNCTION = ClickHouseDataType.SimpleAggregateFunction.name();
+        private static final String KEYWORD_ARRAY = ClickHouseDataType.Array.name();
+        private static final String KEYWORD_TUPLE = ClickHouseDataType.Tuple.name();
+        private static final String KEYWORD_OBJECT = ClickHouseDataType.Object.name();
+        private static final String KEYWORD_MAP = ClickHouseDataType.Map.name();
+        private static final String KEYWORD_NESTED = ClickHouseDataType.Nested.name();
+        private static final String KEYWORD_VARIANT = ClickHouseDataType.Variant.name();
+        private static final String KEYWORD_JSON = ClickHouseDataType.JSON.name();
+        private static final String KEYWORD_QBIT = ClickHouseDataType.QBit.name();
+
+        // Element types documented for QBit(element_type, dimension[, stride]).
+        // See https://clickhouse.com/docs/sql-reference/data-types/qbit . This is a soft (warning-only)
+        // allow-list: a newer server may add element types, and parsing such a type is not a client
+        // error, so an unlisted element type is warned about rather than rejected.
+        private static final Set<ClickHouseDataType> QBIT_ELEMENT_TYPES = Collections.unmodifiableSet(
+                EnumSet.of(ClickHouseDataType.Int8, ClickHouseDataType.BFloat16,
+                        ClickHouseDataType.Float32, ClickHouseDataType.Float64));
+
+        public static final String JSON_MAX_PATHS_PARAM = "max_dynamic_paths";
+        public static final String JSON_MAX_DYN_TYPES_PARAM = "max_dynamic_types";
+        public static final String JSON_SKIP_MARKER = "SKIP";
     protected static int readColumn(String args, int startIndex, int len, String name, List<ClickHouseColumn> list) {
         ClickHouseColumn column = null;
 
@@ -753,74 +626,6 @@ public final class ClickHouseColumn implements Serializable {
         return i;
     }
 
-    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable, int precision,
-            int scale) {
-        ClickHouseColumn column = new ClickHouseColumn(dataType, columnName, null, nullable, false, null, null);
-        column.precision = precision;
-        column.scale = scale;
-        return column;
-    }
-
-    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
-            boolean lowCardinality, String... parameters) {
-        return update(new ClickHouseColumn(dataType, columnName, null, nullable, lowCardinality,
-                Arrays.asList(parameters), null));
-    }
-
-    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
-            ClickHouseColumn... nestedColumns) {
-        return update(
-                new ClickHouseColumn(dataType, columnName, null, nullable, false, null, Arrays.asList(nestedColumns)));
-    }
-
-    public static ClickHouseColumn of(String columnName, String columnType) {
-        if (columnName == null || columnType == null) {
-            throw new IllegalArgumentException("Non-null columnName and columnType are required");
-        }
-
-        List<ClickHouseColumn> list = new ArrayList<>(1);
-        readColumn(columnType, 0, columnType.length(), columnName, list);
-        if (list.size() != 1) { // should not happen
-            throw new IllegalArgumentException("Failed to parse given column");
-        }
-        return list.get(0);
-    }
-
-    public static ClickHouseColumn of(ClickHouseDataType dataType) {
-        return ClickHouseColumn.of(dataType, false);
-    }
-
-    public static ClickHouseColumn of(ClickHouseDataType dataType, boolean nullable) {
-        return ClickHouseColumn.of("", dataType, nullable);
-    }
-
-    public static ClickHouseColumn nullable(ClickHouseDataType dataType) {
-        return ClickHouseColumn.of(dataType, true);
-    }
-
-    public static ClickHouseColumn string(boolean nullable) {
-        return ClickHouseColumn.of(ClickHouseDataType.String, nullable);
-    }
-
-    public static ClickHouseColumn string() {
-        return ClickHouseColumn.of(ClickHouseDataType.String, false);
-    }
-
-    public static ClickHouseColumn array(String columnName, boolean nullable, ClickHouseColumn innerColumn) {
-        return ClickHouseColumn.of(columnName, ClickHouseDataType.Array, nullable, innerColumn);
-    }
-
-    public static ClickHouseColumn map(String columnName, boolean nullable, ClickHouseDataType keyColumn, ClickHouseColumn valueColumn) {
-        return ClickHouseColumn.of(columnName, ClickHouseDataType.Map, nullable,
-                ClickHouseColumn.of(keyColumn),
-                valueColumn);
-    }
-
-    public static ClickHouseColumn tuple(String columnName, boolean nullable, ClickHouseColumn... innerColumn) {
-        return ClickHouseColumn.of(columnName, ClickHouseDataType.Tuple, nullable, innerColumn);
-    }
-
-
     public static List<ClickHouseColumn> parse(String args) {
         if (args == null || args.isEmpty()) {
             return Collections.emptyList();
@@ -858,9 +663,6 @@ public final class ClickHouseColumn implements Serializable {
         return Collections.unmodifiableList(c);
     }
 
-    public static final String JSON_MAX_PATHS_PARAM = "max_dynamic_paths";
-    public static final String JSON_MAX_DYN_TYPES_PARAM = "max_dynamic_types";
-    public static final String JSON_SKIP_MARKER = "SKIP";
 
     public static void parseJSONColumn(String args, List<ClickHouseColumn> nestedColumns, List<String> parameters) {
         if (args == null || args.isEmpty()) {
@@ -904,6 +706,87 @@ public final class ClickHouseColumn implements Serializable {
 
             i++;
         }
+    }
+    }
+
+    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable, int precision,
+            int scale) {
+        ClickHouseColumn column = new ClickHouseColumn(dataType, columnName, null, nullable, false, null, null);
+        column.precision = precision;
+        column.scale = scale;
+        return column;
+    }
+
+    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
+            boolean lowCardinality, String... parameters) {
+        return update(new ClickHouseColumn(dataType, columnName, null, nullable, lowCardinality,
+                Arrays.asList(parameters), null));
+    }
+
+    public static ClickHouseColumn of(String columnName, ClickHouseDataType dataType, boolean nullable,
+            ClickHouseColumn... nestedColumns) {
+        return update(
+                new ClickHouseColumn(dataType, columnName, null, nullable, false, null, Arrays.asList(nestedColumns)));
+    }
+
+    public static ClickHouseColumn of(String columnName, String columnType) {
+        if (columnName == null || columnType == null) {
+            throw new IllegalArgumentException("Non-null columnName and columnType are required");
+        }
+
+        try {
+            return parseSingleColumn(columnName, columnType);
+        } catch (Exception e) {
+            List<ClickHouseColumn> list = new ArrayList<>(1);
+            OldColumnParser.readColumn(columnType, 0, columnType.length(), columnName, list);
+            if (list.size() != 1) { // should not happen
+                throw new IllegalArgumentException("Failed to parse given column", e);
+            }
+            return list.get(0);
+        }
+    }
+
+    private static ClickHouseColumn parseSingleColumn(String columnName, String columnType) {
+        throw new UnsupportedOperationException("New parsing logic goes here");
+    }
+
+    public static ClickHouseColumn of(ClickHouseDataType dataType) {
+        return ClickHouseColumn.of(dataType, false);
+    }
+
+    public static ClickHouseColumn of(ClickHouseDataType dataType, boolean nullable) {
+        return ClickHouseColumn.of("", dataType, nullable);
+    }
+
+    public static ClickHouseColumn nullable(ClickHouseDataType dataType) {
+        return ClickHouseColumn.of(dataType, true);
+    }
+
+    public static ClickHouseColumn string(boolean nullable) {
+        return ClickHouseColumn.of(ClickHouseDataType.String, nullable);
+    }
+
+    public static ClickHouseColumn string() {
+        return ClickHouseColumn.of(ClickHouseDataType.String, false);
+    }
+
+    public static ClickHouseColumn array(String columnName, boolean nullable, ClickHouseColumn innerColumn) {
+        return ClickHouseColumn.of(columnName, ClickHouseDataType.Array, nullable, innerColumn);
+    }
+
+    public static ClickHouseColumn map(String columnName, boolean nullable, ClickHouseDataType keyColumn, ClickHouseColumn valueColumn) {
+        return ClickHouseColumn.of(columnName, ClickHouseDataType.Map, nullable,
+                ClickHouseColumn.of(keyColumn),
+                valueColumn);
+    }
+
+    public static ClickHouseColumn tuple(String columnName, boolean nullable, ClickHouseColumn... innerColumn) {
+        return ClickHouseColumn.of(columnName, ClickHouseDataType.Tuple, nullable, innerColumn);
+    }
+
+
+    public static List<ClickHouseColumn> parse(String args) {
+        return OldColumnParser.parse(args);
     }
 
     public ClickHouseColumn(ClickHouseDataType dataType, String columnName, String originalTypeName, boolean nullable,
@@ -1108,6 +991,22 @@ public final class ClickHouseColumn implements Serializable {
         return enumConstants;
     }
 
+    /**
+     * Returns an estimated serialized size for one column value, in bytes.
+     *
+     * <p>For many non-null fixed-width types this matches the value width (for
+     * example, {@code Int32} is 4 bytes and a parsed {@code FixedString(4)}
+     * is 4 bytes). For nullable or variable-width types it is only a heuristic:
+     * it may account for a null marker or a length prefix, but not the full
+     * value. Zero can mean that no estimate was calculated, including for
+     * columns made by factories that take explicit precision and scale.
+     *
+     * <p>The unit is always bytes, not characters, decimal digits, array
+     * elements, or nesting levels. Do not use this estimate as an exact
+     * serialized size; see {@link #isFixedLength()} for the fixed-length flag.
+     *
+     * @return estimated serialized bytes for one value, possibly zero
+     */
     public int getEstimatedLength() {
         return estimatedByteLength;
     }
@@ -1184,10 +1083,38 @@ public final class ClickHouseColumn implements Serializable {
         return timeZone != null ? timeZone : defaultTz;
     }
 
+    /**
+     * Returns the precision metadata, whose meaning depends on the data type.
+     *
+     * <p>For {@code Decimal(P, S)}, this is the total number of decimal digits
+     * {@code P}; integer types report their maximum decimal digit count (for
+     * example, {@code Int16} reports 5). For {@code FixedString(N)}, this is
+     * the fixed length {@code N} in bytes. For {@code QBit(E, N)}, this is the
+     * vector dimension {@code N} in elements. Other types use their type
+     * catalog's maximum precision, which is not necessarily a count of
+     * significant decimal digits or bytes; zero means unspecified. A factory
+     * that accepts an explicit precision instead returns the supplied value.
+     *
+     * @return type-dependent precision metadata, or zero when unspecified
+     */
     public int getPrecision() {
         return precision;
     }
 
+    /**
+     * Returns the fractional scale when the data type defines one.
+     *
+     * <p>For {@code Decimal(P, S)} and {@code Decimal32(S)} through
+     * {@code Decimal256(S)}, this is the number of decimal digits to the right
+     * of the decimal point. For {@code DateTime64(P)} and {@code Time64(P)},
+     * it is the number of fractional-second digits. Floating-point types
+     * have no fixed decimal scale: their zero here means "not applicable",
+     * whereas zero on a decimal or fractional-second type can mean no
+     * fractional digits. A factory that accepts an explicit scale returns
+     * the supplied value even for a type without an intrinsic scale.
+     *
+     * @return fractional decimal or second digits when applicable; otherwise zero
+     */
     public int getScale() {
         return scale;
     }
@@ -1241,119 +1168,11 @@ public final class ClickHouseColumn implements Serializable {
     }
 
     public ClickHouseArraySequence newArrayValue(ClickHouseDataConfig config) {
-        int level = arrayLevel;
-        ClickHouseArraySequence value;
-        if (level < 1 || arrayBaseColumn == null || arrayBaseColumn.nullable || config.isUseObjectsInArray()) {
-            value = arrayBaseColumn == null ? ClickHouseArrayValue.ofEmpty()
-                    : ClickHouseArrayValue.ofEmpty(arrayBaseColumn.getObjectClass(config));
-        } else if (level > 255) {
-            throw new IllegalArgumentException(
-                    "Nested level of array should be less than or equal to 255 but we got: " + level);
-        } else if (level > 1) {
-            value = ClickHouseArrayValue
-                    .of((Object[]) Array.newInstance(arrayBaseColumn.getPrimitiveClass(config), new int[level]));
-        } else { // primitive arrays
-            switch (arrayBaseColumn.dataType) {
-                case Bool:
-                    value = ClickHouseBoolArrayValue.ofEmpty();
-                    break;
-                case Int8:
-                    value = ClickHouseByteArrayValue.ofEmpty();
-                    break;
-                case UInt8:
-                    value = config.isWidenUnsignedTypes() ? ClickHouseShortArrayValue.ofEmpty()
-                            : ClickHouseByteArrayValue.ofUnsignedEmpty();
-                    break;
-                case Int16:
-                    value = ClickHouseShortArrayValue.ofEmpty();
-                    break;
-                case UInt16:
-                    value = config.isWidenUnsignedTypes() ? ClickHouseIntArrayValue.ofEmpty()
-                            : ClickHouseShortArrayValue.ofUnsignedEmpty();
-                    break;
-                case Int32:
-                    value = ClickHouseIntArrayValue.ofEmpty();
-                    break;
-                case UInt32:
-                    value = config.isWidenUnsignedTypes() ? ClickHouseLongArrayValue.ofEmpty()
-                            : ClickHouseIntArrayValue.ofUnsignedEmpty();
-                    break;
-                case Int64:
-                    value = ClickHouseLongArrayValue.ofEmpty();
-                    break;
-                case UInt64:
-                    value = ClickHouseLongArrayValue.ofUnsignedEmpty();
-                    break;
-                case Float32:
-                    value = ClickHouseFloatArrayValue.ofEmpty();
-                    break;
-                case Float64:
-                    value = ClickHouseDoubleArrayValue.ofEmpty();
-                    break;
-                default:
-                    value = ClickHouseArrayValue.ofEmpty(arrayBaseColumn.getObjectClass(config));
-                    break;
-            }
-        }
-        return value;
+        return ClickHouseValueFactory.newArrayValue(this, config);
     }
 
     public ClickHouseValue newValue(ClickHouseDataConfig config) {
-        if (template != null) {
-            return template.copy();
-        }
-
-        ClickHouseValue value = null;
-        switch (dataType) {
-            case UInt8:
-                value = config.isWidenUnsignedTypes() ? ClickHouseShortValue.ofNull()
-                        : ClickHouseByteValue.ofUnsignedNull();
-                break;
-            case UInt16:
-                value = config.isWidenUnsignedTypes() ? ClickHouseIntegerValue.ofNull()
-                        : ClickHouseShortValue.ofUnsignedNull();
-                break;
-            case UInt32:
-                value = config.isWidenUnsignedTypes() ? ClickHouseLongValue.ofNull()
-                        : ClickHouseIntegerValue.ofUnsignedNull();
-                break;
-            case DateTime:
-            case DateTime32:
-            case DateTime64:
-                value = ClickHouseDateTimeValue.ofNull(getScale(), config.getUseTimeZone());
-                break;
-            case SimpleAggregateFunction:
-                value = nested.get(0).newValue(config);
-                break;
-            case AggregateFunction:
-                value = ClickHouseEmptyValue.INSTANCE;
-                switch (aggFuncType) {
-                    case any:
-                        value = nested.get(0).newValue(config);
-                        break;
-                    case groupBitmap:
-                        value = ClickHouseBitmapValue.ofEmpty(nested.get(0).getDataType());
-                        break;
-                    default:
-                        break;
-                }
-                break;
-            case Array:
-                value = newArrayValue(config);
-                break;
-            case Map:
-                value = ClickHouseMapValue.ofEmpty(getKeyInfo().getObjectClass(config), // NOSONAR
-                        getValueInfo().getObjectClass(config)); // NOSONAR
-                break;
-            default:
-                break;
-        }
-
-        if (value == null) {
-            throw new IllegalArgumentException("Unsupported data type: " + dataType.name());
-        }
-
-        return value;
+        return ClickHouseValueFactory.newValue(this, template, config);
     }
 
 
