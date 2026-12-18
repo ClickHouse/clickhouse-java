@@ -30,30 +30,48 @@ Main modules:
 - Before implementing a new feature, a large behavior change, or anything touching public API,
   configuration, protocol handling, serialization, or JDBC/R2DBC behavior: check whether an approved
   issue or proposal already covers it. If not, say so and ask before implementing instead of proceeding silently — see `CONTRIBUTING.md`.
+- If the existing design blocks a clean solution and seems to require refactoring existing code or
+  changing existing contracts, stop and ask before refactoring.
 - Do not modify CI workflow files (`.github/workflows/**`). CI changes are restricted; raise it with the user first.
 
 ## Setup and test commands
 
-Prefer targeted Maven commands over full-repo runs.
+Prefer targeted Maven commands over full-repo runs. Keep verification proportional to the stage of work.
 
-- Run module tests: `mvn -pl <module> test`
-- Run a module with dependencies: `mvn -pl <module> -am test`
+### Light verification while working
+
+During implementation, run only fast, targeted checks. Do not run full module suites, full-repo builds, or heavy integration setups after every edit.
+
+- Compile the touched module: `mvn -pl <module> test-compile`
+- Run one unit test class or method: `mvn -pl <module> -Dtest=<TestClass> test` (or `-Dtest=<TestClass>#<method>`)
+- Run one integration test (only when editing server-dependent behavior and a local ClickHouse server or Docker is already available):
+  `mvn -pl <module> -Dit.test=<TestClass> -DskipUTs=true -DfailIfNoTests=false verify`
+
+### Standard verification when done
+
+After implementation is complete, run standard verification for the affected scope:
+
+- Run affected module unit tests: `mvn -pl <module> test`
+- Run a module with dependencies (when a shared module such as `clickhouse-data` changed): `mvn -pl <module> -am test`
 - Examples:
-- `mvn -pl client-v2 test`
-- `mvn -pl jdbc-v2 test`
-- `mvn -pl clickhouse-data test`
+  - `mvn -pl client-v2 test`
+  - `mvn -pl jdbc-v2 test`
+  - `mvn -pl clickhouse-data test`
+- Run targeted integration tests (`-Dit.test=<TestClass> -DskipUTs=true -DfailIfNoTests=false verify`) for touched server-dependent paths when the local environment supports them.
+- Compile examples or packaging modules (e.g. `packages/clickhouse-jdbc-all`) only when a change affects examples, packaging, public APIs, or other user-facing behavior.
+- Run benchmarks under `clickhouse-benchmark` only when performance is explicitly in question or the user asks (see `docs/ai-review.md`).
 
-Also compile examples or packaging modules (e.g. `packages/clickhouse-jdbc-all`) when a change affects examples, packaging, public APIs, or other user-facing behavior — running the touched module's tests alone isn't enough.
+### Do not replicate the CI environment
 
-Run benchmarks under `clickhouse-benchmark` when a change touches a performance-sensitive path (see
-`docs/ai-review.md`); this is optional and only worth doing when performance is actually in question.
-
-Avoid broad dependency, formatting, or unrelated cleanup churn unless required by the task.
+- Use the local environment as it is. Do not install JDKs, Docker, or system packages, create or edit `~/.m2/toolchains.xml`, spin up multi-version or cluster test matrices, run full-repo `mvn clean install`/`verify`, run `-P coverage`, or build `native-image` unless the user explicitly asks.
+- If Docker, a ClickHouse server, or a required JDK is unavailable locally, do not try to build a CI-like setup. State clearly what verification was skipped and why.
 
 ## Editing expectations
 
 - Identify the affected module before editing. `docs/source-map.md` maps packages, classes, and stack traces to modules.
+- Limit exploration to the affected module, touched files, and direct callers. Do not scan unrelated modules, audit the whole repository, or read tangential code once you have enough context to make the change safely.
 - Read nearby code and follow existing local patterns before introducing new abstractions.
+- Avoid broad dependency, formatting, or unrelated cleanup churn unless required by the task.
 - Prefer focused tests near the affected module over repo-wide runs.
 - Do not use deprecated classes or other deprecated APIs (including enum constants) in new
   production or test code. Do not suppress new deprecation warnings. If a test needs a
@@ -61,7 +79,8 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 
 ## Scope discipline
 
-- One logical change per commit/PR: a feature, a bug fix, a refactor, or a doc update. Don't mix.
+- Stay strictly focused on the requested task. One logical change per commit/PR: a feature, a bug fix, a refactor, or a doc update. Don't mix.
+- **Strong rule — no unrequested or result-forcing refactoring:** Do not refactor, rename, reorganize, or rewrite surrounding code unless the task explicitly asks for a refactor. Never refactor existing code, alter existing contracts, loosen checks or tests, or invent workarounds just to force a desired result. Implement the requirement cleanly within the existing design; if that is not possible, stop and ask the user first.
 - Implement the smallest change that solves the problem. Defer polish, extra configuration, and
   optimization to follow-ups rather than expanding scope.
 - Flag it if a change is growing large: ~400 LOC starts to hurt reviewability, 800+ LOC needs to be
@@ -123,7 +142,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
 
 ## Closeout checklist
 
-- Run the affected module's tests locally (see "Setup and test commands") before treating a change as done. Don't hand off a change with failing or unrun tests.
+- Run standard verification for the affected module (see "Setup and test commands") before treating a change as done. Do not hand off failing tests. If a check cannot run because the local environment lacks Docker, ClickHouse, or a required JDK, report what was skipped and why instead of replicating CI.
 - Update `CHANGELOG.md` for user-facing changes: what the problem was, how it was fixed, and a link to the issue.
 - Update `docs/features.md` when a `client-v2` or `jdbc-v2` feature is added, removed, or its behavior intentionally changes.
 - In the final summary: state compatibility impact explicitly, describe any user-visible behavior

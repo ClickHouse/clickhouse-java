@@ -151,6 +151,8 @@ Treat these as review flags:
 - make the smallest safe change that solves the problem
 - preserve backward compatibility by default
 - reuse existing patterns in the touched module instead of introducing a new style
+- do not refactor unrelated code, weaken checks or tests, or reshape existing logic to force a desired result; if a clean change requires refactoring, stop and ask first
+- keep exploration limited to the affected module and direct callers, and keep verification proportional (light targeted checks while working, standard module verification when done, no local CI replication)
 - keep behavior consistent across related modules when the same concept exists in multiple places
 - add or update focused tests when behavior-sensitive logic or public API behavior changes
 
