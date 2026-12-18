@@ -2,11 +2,13 @@ package com.clickhouse.jdbc.internal;
 
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.ClientConfigPropertiesDescriptions;
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.jdbc.Driver;
 import com.clickhouse.jdbc.DriverProperties;
+import com.clickhouse.jdbc.DriverPropertiesDescriptions;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;
@@ -19,10 +21,13 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -36,13 +41,26 @@ import javax.net.ssl.SSLContext;
 public class JdbcConfiguration {
     public static final Logger LOG = LoggerFactory.getLogger(JdbcConfiguration.class);
 
+    private static final String FRAMEWORKS_METADATA_KEY = "fw";
     private static final String PREFIX_CLICKHOUSE = "jdbc:clickhouse:";
     private static final String PREFIX_CLICKHOUSE_SHORT = "jdbc:ch:";
     static final String USE_SSL_PROP = "ssl";
+    private static final String SSL_MODE_NONE = "none";
 
     private static final String PARSE_URL_CONN_URL_PROP = "connection_url";
     private static final Pattern PATTERN_HTTP_TOKEN = Pattern.compile(
         "[A-Za-z0-9!#$%&'*+\\.\\^_`\\|~-]+");
+
+    static final String USER_DEFINED_PROPERTY_DESCRIPTION = "(User Defined)";
+    private static final Map<String, String> PROPERTY_DESCRIPTIONS = propertyDescriptions();
+
+    /**
+     * The choices of the client and driver properties that have choices, as the arrays of
+     * {@link DriverPropertyInfo#choices}. They are made once, and all connections use the same arrays. The choices of
+     * {@code ssl_mode} also have the driver alias {@code none}, which the client does not accept.
+     */
+    private static final Map<ClientConfigProperties, String[]> CLIENT_PROPERTY_CHOICES = clientPropertyChoices();
+    private static final Map<DriverProperties, String[]> DRIVER_PROPERTY_CHOICES = driverPropertyChoices();
 
     private final boolean disableFrameworkDetection;
     private final Map<String, Class<?>> typeMap;
@@ -380,7 +398,7 @@ public class JdbcConfiguration {
         // create initial list of properties that will be passed to a client
         for (Map.Entry<String, String> prop : props.entrySet()) {
             DriverPropertyInfo propertyInfo = new DriverPropertyInfo(prop.getKey(), prop.getValue());
-            propertyInfo.description = "(User Defined)";
+            propertyInfo.description = PROPERTY_DESCRIPTIONS.getOrDefault(prop.getKey(), USER_DEFINED_PROPERTY_DESCRIPTION);
             propertyInfos.put(prop.getKey(), propertyInfo);
 
             if (DRIVER_PROP_KEYS.contains(prop.getKey())) {
@@ -397,7 +415,7 @@ public class JdbcConfiguration {
 
         String sslMode = clientProperties.get(ClientConfigProperties.SSL_MODE.getKey());
         if (sslMode != null) {
-            if ("none".equalsIgnoreCase(sslMode)) {
+            if (SSL_MODE_NONE.equalsIgnoreCase(sslMode)) {
                 // JDBC drivers traditionally use 'none' for the no-verification SSL mode - alias it to 'trust'
                 clientProperties.put(ClientConfigProperties.SSL_MODE.getKey(), SSLMode.TRUST.name());
             } else {
@@ -426,9 +444,10 @@ public class JdbcConfiguration {
             DriverPropertyInfo propertyInfo = propertyInfos.get(clientProp.getKey());
             if (propertyInfo == null) {
                 propertyInfo = new DriverPropertyInfo(clientProp.getKey(), clientProp.getDefaultValue());
-                // TODO: read description from resource file
+                propertyInfo.description = PROPERTY_DESCRIPTIONS.get(clientProp.getKey());
                 propertyInfos.put(clientProp.getKey(), propertyInfo);
             }
+            propertyInfo.choices = CLIENT_PROPERTY_CHOICES.get(clientProp);
         }
 
         // Fill list of driver properties information, add not specified properties,
@@ -437,11 +456,48 @@ public class JdbcConfiguration {
             DriverPropertyInfo propertyInfo = propertyInfos.get(driverProp.getKey());
             if (propertyInfo == null) {
                 propertyInfo = new DriverPropertyInfo(driverProp.getKey(), driverProp.getDefaultValue());
+                propertyInfo.description = PROPERTY_DESCRIPTIONS.get(driverProp.getKey());
                 propertyInfos.put(driverProp.getKey(), propertyInfo);
             }
+            propertyInfo.choices = DRIVER_PROPERTY_CHOICES.get(driverProp);
         }
 
         listOfProperties = propertyInfos.values().stream().sorted(Comparator.comparing(o -> o.name)).collect(Collectors.toList());
+    }
+
+    /**
+     * Returns the descriptions of the client and driver properties by property key. The descriptions come from the
+     * {@code @ConfigDescription} annotations of {@link ClientConfigProperties} and {@link DriverProperties}.
+     */
+    private static Map<String, String> propertyDescriptions() {
+        Map<String, String> descriptions = new HashMap<>();
+        ClientConfigPropertiesDescriptions.getDescriptions().forEach((p, d) -> descriptions.put(p.getKey(), d));
+        DriverPropertiesDescriptions.getDescriptions().forEach((p, d) -> descriptions.put(p.getKey(), d));
+        return Collections.unmodifiableMap(descriptions);
+    }
+
+    private static Map<ClientConfigProperties, String[]> clientPropertyChoices() {
+        Map<ClientConfigProperties, String[]> choices = new EnumMap<>(ClientConfigProperties.class);
+        for (ClientConfigProperties property : ClientConfigProperties.values()) {
+            List<String> values = new ArrayList<>(property.getChoices());
+            if (property == ClientConfigProperties.SSL_MODE) {
+                values.add(SSL_MODE_NONE);
+            }
+            if (!values.isEmpty()) {
+                choices.put(property, values.toArray(new String[0]));
+            }
+        }
+        return Collections.unmodifiableMap(choices);
+    }
+
+    private static Map<DriverProperties, String[]> driverPropertyChoices() {
+        Map<DriverProperties, String[]> choices = new EnumMap<>(DriverProperties.class);
+        for (DriverProperties property : DriverProperties.values()) {
+            if (!property.getChoices().isEmpty()) {
+                choices.put(property, property.getChoices().toArray(new String[0]));
+            }
+        }
+        return Collections.unmodifiableMap(choices);
     }
 
     /**
@@ -469,14 +525,62 @@ public class JdbcConfiguration {
         builder.addEndpoint(connectionUrl)
                 .setOptions(clientProperties)
                 .typeHintMapping(defaultTypeHintMapping());
+        addDetectedFrameworks(builder);
         if (sslContext != null) {
             builder.setSSLContext(sslContext);
         }
         return builder;
     }
 
+    /**
+     * Adds the detected frameworks to the client metadata, so they go to the comment group of the
+     * {@code User-Agent} header: {@code (fw:apache.spark; lv:java/17; ...)}. A {@code fw} entry that the user set
+     * with {@code client_id_metadata} is kept.
+     */
+    private void addDetectedFrameworks(Client.Builder builder) {
+        if (isDisableFrameworkDetection()) {
+            return;
+        }
+        String detectedFrameworks = Driver.FrameworksDetection.getFrameworksDetected();
+        LOG.debug("Detected frameworks: {}", detectedFrameworks);
+        if (detectedFrameworks.trim().isEmpty()) {
+            return;
+        }
+        Map<String, String> metadata = new LinkedHashMap<>();
+        String configured = clientProperties.get(ClientConfigProperties.CLIENT_ID_METADATA.getKey());
+        if (configured != null) {
+            @SuppressWarnings("unchecked")
+            Map<String, String> parsed = (Map<String, String>) ClientConfigProperties.CLIENT_ID_METADATA.parseValue(configured);
+            if (parsed != null) {
+                metadata.putAll(parsed);
+            }
+        }
+        for (String key : metadata.keySet()) {
+            if (key.equalsIgnoreCase(FRAMEWORKS_METADATA_KEY)) {
+                return;
+            }
+        }
+        metadata.put(FRAMEWORKS_METADATA_KEY, detectedFrameworks);
+        StringBuilder value = new StringBuilder();
+        for (Map.Entry<String, String> entry : metadata.entrySet()) {
+            if (value.length() > 0) {
+                value.append(',');
+            }
+            value.append(escapeMetadata(entry.getKey())).append('=').append(escapeMetadata(entry.getValue()));
+        }
+        builder.setOption(ClientConfigProperties.CLIENT_ID_METADATA.getKey(), value.toString());
+    }
+
+    private static String escapeMetadata(String str) {
+        return str.replace("\\", "\\\\").replace(",", "\\,").replace("=", "\\=");
+    }
+
     public void updateUserClient(String clientName, Client client) {
-        client.updateClientName((clientName == null || clientName.isEmpty() ? "" : clientName) + ' ' + getDefaultClientName());
+        client.updateClientName(buildClientName(clientName));
+    }
+
+    public String buildClientName(String clientName) {
+        return (clientName == null || clientName.isEmpty() ? "" : clientName + ' ') + getDefaultClientName();
     }
 
     public static String getDefaultClientName() {

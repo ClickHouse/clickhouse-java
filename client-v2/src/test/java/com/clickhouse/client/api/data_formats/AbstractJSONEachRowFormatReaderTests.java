@@ -38,6 +38,8 @@ import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public abstract class AbstractJSONEachRowFormatReaderTests extends BaseIntegrationTest {
 
     /** Number of rows generated per primitive column. */
@@ -77,6 +79,7 @@ public abstract class AbstractJSONEachRowFormatReaderTests extends BaseIntegrati
             }
             create.append(") ORDER BY id");
             setupClient.execute(create.toString()).get().close();
+            waitForTableOnAllReplicas(setupClient, primitivesTable);
 
             StringBuilder insert = new StringBuilder("INSERT INTO ")
                     .append(primitivesTable).append(" VALUES ");
@@ -219,6 +222,23 @@ public abstract class AbstractJSONEachRowFormatReaderTests extends BaseIntegrati
                 assertAccessorThrows(reader, accessor.byIndex,
                         accessor.name + " by index on " + tc);
             }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testUnsupportedIndexAccessorsThrowOnServerRow() throws Exception {
+        try (QueryResponse response = client.query("SELECT 1 AS a", newJsonEachRowSettings()).get();
+             ClickHouseTextFormatReader reader = createReader(response)) {
+            Assert.assertNotNull(reader.next());
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getInstant(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getZonedDateTime(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getDuration(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getInet4Address(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getInet6Address(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getGeoPoint(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getGeoRing(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getGeoPolygon(1));
+            Assert.expectThrows(UnsupportedOperationException.class, () -> reader.getGeoMultiPolygon(1));
         }
     }
 

@@ -177,8 +177,7 @@ public class ArrayResultSet implements ResultSet {
         checkRowPosition();
 
         if (columnIndex == 1) {
-            Integer value = pos + 1;
-            return convertValue(value, type, indexConverterMap);
+            return convertValue(readIndex(), type, indexConverterMap);
         } else {
             Object value = java.lang.reflect.Array.get(array, pos);
             wasNull = value == null;
@@ -208,6 +207,15 @@ public class ArrayResultSet implements ResultSet {
     private static boolean isJavaTimeType(Class<?> type) {
         return type == java.time.LocalDate.class || type == java.time.LocalTime.class
                 || type == java.time.LocalDateTime.class;
+    }
+
+    /**
+     * Returns the 1-based index of the current row. The INDEX column is never NULL, so reading it
+     * clears the {@code wasNull} state left by a previous read of a NULL value.
+     */
+    private int readIndex() throws SQLException {
+        wasNull = false;
+        return getRow();
     }
 
     private void throwReadOnlyException() throws SQLException {
@@ -246,7 +254,7 @@ public class ArrayResultSet implements ResultSet {
     public byte getByte(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
             if (pos + 1 < Byte.MAX_VALUE) {
-                return (byte) getRow();
+                return (byte) readIndex();
             } else {
                 throw new SQLException("INDEX column value too big and cannot be retrieved as byte");
             }
@@ -258,7 +266,7 @@ public class ArrayResultSet implements ResultSet {
     public short getShort(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
             if (pos + 1 < Short.MAX_VALUE) {
-                return (short) getRow();
+                return (short) readIndex();
             } else {
                 throw new SQLException("INDEX column value too big and cannot be retrieved as short");
             }
@@ -269,7 +277,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public int getInt(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return getRow();
+            return readIndex();
         }
         return ((Number) getValueAsObject(columnIndex, Integer.class, 0)).intValue();
     }
@@ -277,7 +285,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public long getLong(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return getRow();
+            return readIndex();
         }
         return ((Number) getValueAsObject(columnIndex, Long.class, 0L)).longValue();
     }
@@ -285,7 +293,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public float getFloat(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return (float) getRow();
+            return (float) readIndex();
         }
         return ((Number) getValueAsObject(columnIndex, Float.class, 0.0f)).floatValue();
     }
@@ -293,7 +301,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public double getDouble(int columnIndex) throws SQLException {
         if (columnIndex == 1) {
-            return getRow();
+            return readIndex();
         }
         return ((Number) getValueAsObject(columnIndex, Double.class, 0.0d)).doubleValue();
     }
@@ -301,7 +309,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public BigDecimal getBigDecimal(int columnIndex, int scale) throws SQLException {
         if (columnIndex == 1) {
-            return BigDecimal.valueOf(getRow());
+            return BigDecimal.valueOf(readIndex());
         }
         return (BigDecimal) getValueAsObject(columnIndex, BigDecimal.class, null);
     }

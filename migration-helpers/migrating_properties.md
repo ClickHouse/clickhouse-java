@@ -4,7 +4,7 @@
 
 - No multihost allowed in jdbc URL like `jdbc:ch://host1,host2:8123/`.
 - `ssl_mode` was redefined in `0.10.0`. In `0.9.x` it is handled by JDBC and can be only `STRICT`
-- HTTP protocol is not guessed by port anymore. Default is plain HTTP. Otherwise should be like `jdbc:ch:https://cloud.com:8443/
+- HTTP protocol is not guessed by port anymore. Default is plain HTTP, which sends credentials as plain text. For TLS, use a URL like `jdbc:ch:https://cloud.com:8443/` or set `ssl=true`.
 
 ## Authentication
 
@@ -21,12 +21,12 @@
 
 - `sslcerttype` - is deprecated. But will be re-introduced soon with a new name. Can be ignored if X.509 requested
 - `sslkeyalg` - is deprecated. But will be re-introduced soon with a new name. Can be ignored if RSA requested.
-- `sslprotocol` - is deprecated. Currently only latest protocol is available. Can be ignored.
+- `sslprotocol` - is deprecated. Do not set it. The client uses the TLS versions that the JVM enables (TLS 1.3 and TLS 1.2 on current JVMs). To restrict them, use the JVM property `jdk.tls.client.protocols`. That property does not apply to an `SSLContext` that the application supplies.
 - `custom_socket_factory` - is deprecated.
 - `custom_socket_factory_options` - is deprecated.
 - `connect_timeout` - is replaced with `connection_request_timeout` and `connection_timeout`. V1 used same timeout for getting
   connection from pool and timeouting establishing new connection.
-- `ssl` - is deprecated. Ignored.
+- `ssl` - turns on TLS (`https`) when the URL has no `https` scheme. Default is `false`.
 - `sslmode` - replaced by `ssl_mode` with more values.
 
 ### TCP Socket Configuration

@@ -297,6 +297,7 @@ public class HttpAPIClientHelper {
         PoolingHttpClientConnectionManager phccm = connMgrBuilder.build();
         poolControl = phccm;
         if (metricsRegistry != null) {
+            connectionFactory.enableMetrics();
             try {
                 String mGroupName = ClientConfigProperties.METRICS_GROUP_NAME.getOrDefault(configuration);
                 Class<?> micrometerLoader = getClass().getClassLoader().loadClass("com.clickhouse.client.api.metrics.MicrometerLoader");
@@ -306,7 +307,9 @@ public class HttpAPIClientHelper {
                 applyMethod = micrometerLoader.getDeclaredMethod("applyConnectionMetricsBinder", Object.class, String.class, MeteredManagedHttpClientConnectionFactory.class);
                 applyMethod.invoke(micrometerLoader, metricsRegistry, mGroupName, connectionFactory);
             } catch (Exception e) {
-                LOG.error("Failed to register metrics", e);
+                LOG.warn("Failed to register connection pool metrics", e);
+                // No gauge will drain the recorded times, so stop recording them.
+                connectionFactory.disableMetrics();
             }
         }
         return phccm;
@@ -422,6 +425,10 @@ public class HttpAPIClientHelper {
 
     private static final String ERROR_CODE_PREFIX_PATTERN = "%d. DB::Exception:";
 
+    // Start of the server message after "Code: ", for any exception type
+    // ("<code>. DB::Exception:", "<code>. DB::NetException:", "<code>. Coordination::Exception:", ...)
+    private static final String ERROR_CODE_LOOKUP_PATTERN = "%d. ";
+
     /**
      * Reads status line and if error tries to parse response body to get server error message.
      *
@@ -435,7 +442,8 @@ public class HttpAPIClientHelper {
             return serverCode > 0 ? readClickHouseError(httpResponse.getEntity(), serverCode, queryId, httpResponse.getCode()) :
                     readNotClickHouseError(httpResponse.getEntity(), queryId, httpResponse.getCode());
         } catch (Exception e) {
-            LOG.error("Failed to read error message", e);
+            LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ", HTTP status "
+                    + httpResponse.getCode() + ", server error code " + serverCode + ")", e);
             String msg = String.format(ERROR_CODE_PREFIX_PATTERN, serverCode) + " <Unreadable error message> (transport error: " + httpResponse.getCode() + ")";
             return new ServerException(serverCode, msg + " (queryId= " + queryId + ")", httpResponse.getCode(), queryId);
         }
@@ -453,27 +461,47 @@ public class HttpAPIClientHelper {
                 if (body == null) {
                     body = httpEntity.getContent();
                 }
+                // Header bytes already fill the buffer. A further read would request a negative or zero length.
+                if (offset >= buffer.length) {
+                    msg = errorBodyText(buffer, buffer.length);
+                    break;
+                }
                 int msgLen = body.read(buffer, offset, buffer.length - offset);
                 if (msgLen > 0) {
-                    msg = new String(buffer, 0, msgLen, StandardCharsets.UTF_8).trim();
+                    // read() must not be trusted past the length we asked for.
+                    int length = Math.min(msgLen, buffer.length - offset);
+                    msg = errorBodyText(buffer, offset + length);
+                    if (msg.isEmpty()) {
+                        msg = "<empty body response>";
+                    }
+                } else if (offset > 0) {
+                    msg = errorBodyText(buffer, offset);
                     if (msg.isEmpty()) {
                         msg = "<empty body response>";
                     }
                 }
                 break;
-            } catch (ClientException e) {
-                // Invalid LZ4 Magic
+            } catch (Exception e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
+                    int bytesRead = stream.getHeaderBytesRead();
+                    if (bytesRead <= 0) {
+                        LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
+                        break;
+                    }
                     body = stream.getInputStream();
                     byte[] lzHeader = stream.getHeaderBuffer(); // Here is read part of original body
-                    offset = Math.min(lzHeader.length, buffer.length);
-                    System.arraycopy(lzHeader, 0, buffer, 0, offset);
+                    int headerLength = lzHeader == null ? 0 : Math.min(Math.min(bytesRead, lzHeader.length), buffer.length);
+                    if (headerLength > 0) {
+                        System.arraycopy(lzHeader, 0, buffer, 0, headerLength);
+                    }
+                    offset = headerLength;
                     continue;
                 }
-                throw e;
-            } catch (Exception e) {
-                LOG.warn("Failed to read error message (queryId = " + queryId + ")", e);
+                LOG.warn("Failed to read error message (queryId = " + queryIdForLog(queryId) + ")", e);
+                if (msg == null && offset > 0) {
+                    msg = errorBodyText(buffer, offset);
+                }
                 break;
             }
         }
@@ -482,24 +510,37 @@ public class HttpAPIClientHelper {
         return new ServerException(ServerException.CODE_UNKNOWN, errormsg + " (transport error: " + httpCode +")", httpCode, queryId);
     }
 
+    /**
+     * Decodes {@code buffer[0, length)} and clamps {@code length} to the array.
+     * A zero or negative length decodes as an empty string.
+     */
+    private static String errorBodyText(byte[] buffer, int length) {
+        int boundedLength = length <= 0 ? 0 : Math.min(length, buffer.length);
+        return new String(buffer, 0, boundedLength, StandardCharsets.UTF_8).trim();
+    }
+
     private static ServerException readClickHouseError(HttpEntity httpEntity, int serverCode, String queryId, int httpCode) throws Exception {
         InputStream body = httpEntity.getContent();
         byte[] buffer = new byte[ERROR_BODY_BUFFER_SIZE];
-        byte[] lookUpStr = String.format(ERROR_CODE_PREFIX_PATTERN, serverCode).getBytes(StandardCharsets.UTF_8);
+        byte[] lookUpStr = String.format(ERROR_CODE_LOOKUP_PATTERN, serverCode).getBytes(StandardCharsets.UTF_8);
         StringBuilder msgBuilder = new StringBuilder();
         boolean found = false;
         while (true) {
             int rBytes = -1;
             try {
                 rBytes = body.read(buffer);
-            } catch (ClientException e) {
-                // Invalid LZ4 Magic
+            } catch (IOException e) {
                 if (body instanceof CompressedBlockInputStream) {
                     CompressedBlockInputStream stream = (CompressedBlockInputStream) body;
+                    if (stream.getHeaderBytesRead() < CompressedBlockInputStream.HEADER_LENGTH) {
+                        throw e;
+                    }
                     body = stream.getInputStream();
                     byte[] headerBuffer = stream.getHeaderBuffer();
                     System.arraycopy(headerBuffer, 0, buffer, 0, headerBuffer.length);
                     rBytes = headerBuffer.length;
+                } else {
+                    throw e;
                 }
             }
             if (rBytes == -1) {
@@ -757,7 +798,7 @@ public class HttpAPIClientHelper {
     }
 
     private static void logIncompleteBodyOnClose(String queryId, ConnectionClosedException e) {
-        LOG.debug("Ignoring incomplete response body on close (queryId = {})", queryId, e);
+        LOG.debug("Ignoring incomplete response body on close (queryId = " + queryIdForLog(queryId) + ")", e);
     }
 
     /**
@@ -875,7 +916,7 @@ public class HttpAPIClientHelper {
             LOG.debug("Failed to connect to '{}': {}", req.getAuthority(), e.getMessage());
             throw e;
         } catch (Exception e) {
-            LOG.debug("Failed to execute request to '{}': {}", req.getAuthority(), e.getMessage(), e);
+            LOG.debug("Failed to execute request to '" + req.getAuthority() + "': " + e.getMessage(), e);
             if (e instanceof RequestFailedException && req.isCancelled()) {
                 throw new TransportException("Request was cancelled on client side", e, getQueryId(httpResponse, req));
             }
@@ -902,6 +943,10 @@ public class HttpAPIClientHelper {
         return new TransportRequestImpl(req, requestConfig);
     }
 
+    private static String queryIdForLog(String queryId) {
+        return ClientUtils.isBlank(queryId) ? "unknown" : queryId;
+    }
+
     private String getQueryId(HttpResponse httpResponse, HttpPost httpRequest) {
         final Header serverQueryIdHeader = httpResponse == null ? null : httpResponse.getFirstHeader(ClickHouseHttpProto.HEADER_QUERY_ID);
         final Header clientQueryIdHeader = httpRequest == null ? null : httpRequest.getFirstHeader(ClickHouseHttpProto.HEADER_QUERY_ID);
@@ -921,7 +966,7 @@ public class HttpAPIClientHelper {
         final Header exceptionCodeHeader = httpResponse.getFirstHeader(ClickHouseHttpProto.HEADER_EXCEPTION_CODE);
         LOG.warn("Server returned error response: status={}, queryId='{}', authority='{}', {}={}",
                 httpResponse.getCode(),
-                getQueryId(httpResponse, req),
+                queryIdForLog(getQueryId(httpResponse, req)),
                 req.getAuthority(),
                 ClickHouseHttpProto.HEADER_EXCEPTION_CODE,
                 exceptionCodeHeader == null ? "<none>" : exceptionCodeHeader.getValue());
@@ -1097,9 +1142,10 @@ public class HttpAPIClientHelper {
             return new CompressedEntity(httpEntity, false, CompressorStreamFactory.getSingleton());
         } else if (clientCompression && !appCompressedData) {
             int buffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
+            int maxBlockSize = ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getOrDefault(requestConfig);
             CompressionMethod compressMethod = ClientConfigProperties.COMPRESSION_METHOD.getOrDefault(requestConfig);
             return new CompressedBlockEntity(httpEntity, useHttpCompression, false, true,
-                    buffSize, false, lz4Factory, compressMethod);
+                    buffSize, maxBlockSize, false, lz4Factory, compressMethod);
         } else {
             return httpEntity;
         }
@@ -1117,8 +1163,9 @@ public class HttpAPIClientHelper {
         // data compression
         if (serverCompression && !(httpStatus == HttpStatus.SC_FORBIDDEN || httpStatus == HttpStatus.SC_UNAUTHORIZED)) {
             int buffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
-            return new CompressedBlockEntity(httpEntity, useHttpCompression, true, false, buffSize, true, lz4Factory,
-                    ClientConfigProperties.COMPRESSION_METHOD.getDefObjVal());
+            int maxBlockSize = ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getOrDefault(requestConfig);
+            return new CompressedBlockEntity(httpEntity, useHttpCompression, true, false, buffSize, maxBlockSize,
+                    true, lz4Factory, ClientConfigProperties.COMPRESSION_METHOD.getDefObjVal());
         }
 
         return httpEntity;
@@ -1216,7 +1263,11 @@ public class HttpAPIClientHelper {
         // are returned as-is so their specific type is preserved instead of being reboxed as a generic
         // ClickHouseException.
         if (cause instanceof ClickHouseException) {
-            return (ClickHouseException) cause;
+            ClickHouseException failure = (ClickHouseException) cause;
+            if (failure.getQueryId() == null || failure.getQueryId().isEmpty()) {
+                failure.setQueryId(queryId);
+            }
+            return failure;
         }
 
         if (cause instanceof SSLException) {
@@ -1380,9 +1431,24 @@ public class HttpAPIClientHelper {
 
         ConcurrentLinkedQueue<Long> times = new ConcurrentLinkedQueue<>();
 
+        // Connection times are drained only by the metrics gauge (see getTime()), so they are recorded
+        // only when a metrics registry is attached. Otherwise the queue would grow with every new connection.
+        private volatile boolean metricsEnabled = false;
+
+        public void enableMetrics() {
+            this.metricsEnabled = true;
+        }
+
+        public void disableMetrics() {
+            this.metricsEnabled = false;
+            this.times.clear();
+        }
 
         @Override
         public ManagedHttpClientConnection createConnection(Socket socket) throws IOException {
+            if (!metricsEnabled) {
+                return super.createConnection(socket);
+            }
             long startT = System.currentTimeMillis();
             try {
                 return super.createConnection(socket);

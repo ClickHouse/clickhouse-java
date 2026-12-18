@@ -4,6 +4,7 @@ import com.clickhouse.client.api.ClickHouseException;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientException;
+import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.client.api.ClientFaultCause;
 import com.clickhouse.client.api.ClientMisconfigurationException;
 import com.clickhouse.client.api.ConnectionInitiationException;
@@ -27,6 +28,7 @@ import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
+import com.clickhouse.client.api.query.Records;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
@@ -74,6 +76,7 @@ import java.io.StringWriter;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -115,6 +118,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotEquals;
@@ -676,6 +680,16 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         "Unexpected error message: " + e.getMessage());
             }
 
+            try (QueryResponse response = client.query("SELECT * FROM remote('127.0.0.2:1', system.one)", querySettings)
+                    .get(10, TimeUnit.SECONDS)) {
+                Assert.fail("Expected exception");
+            } catch (ServerException e) {
+                e.printStackTrace();
+                Assert.assertEquals(e.getCode(), 519);
+                Assert.assertTrue(e.getMessage().startsWith("Code: 519. DB::NetException: All attempts to get table structure failed."),
+                        "Unexpected error message: " + e.getMessage());
+            }
+
 
             try (QueryResponse response = client.query("CREATE TABLE table_from_csv ORDER BY () AS SELECT * FROM file('empty.csv') ", querySettings)
                     .get(1, TimeUnit.SECONDS)) {
@@ -853,7 +867,15 @@ public class HttpTransportTests extends BaseIntegrationTest {
                         "Code: 901. DB::Exception: I write, erase, rewrite " +
                                 "Erase again, and then " +
                                 "A poppy blooms" +
-                                " (by Katsushika Hokusai)"}
+                                " (by Katsushika Hokusai)"},
+                {279, "Code: 279. DB::NetException: All connection tries failed. Log: \n\n" +
+                        "Code: 210. DB::NetException: Connection refused (127.0.0.2:1). (NETWORK_ERROR)\n",
+                        "Code: 279. DB::NetException: All connection tries failed. Log: " +
+                                "Code: 210. DB::NetException: Connection refused (127.0.0.2:1). (NETWORK_ERROR)"},
+                {999, "Code: 999. Coordination::Exception: Connection loss. (KEEPER_EXCEPTION)",
+                        "Code: 999. Coordination::Exception: Connection loss. (KEEPER_EXCEPTION)"},
+                {60, "Code: 600. DB::Exception: message in the data\nCode: 60. DB::Exception: Unknown table",
+                        "Code: 60. DB::Exception: Unknown table"}
         };
     }
 
@@ -1212,6 +1234,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
             try (CommandResponse resp = client.execute("CREATE TABLE test_omm_table ( val String) ORDER BY () ").get()) {
             }
+            waitForTableOnAllReplicas(client, "test_omm_table");
 
             QuerySettings settings = new QuerySettings()
                     .serverSetting("send_progress_in_http_headers", "1")
@@ -1271,9 +1294,9 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "testUserAgentHasCompleteProductName_dataProvider")
     public static Object[][] testUserAgentHasCompleteProductName_dataProvider() {
         return new Object[][] {
-                { "", Pattern.compile("clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; hc:ahc_[\\d.]+\\)") },
-                { "test-client/1.0", Pattern.compile("test-client/1.0 clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; hc:ahc_[\\d.]+\\)")},
-                { "test-client/", Pattern.compile("test-client/ clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; hc:ahc_[\\d.]+\\)")}};
+                { "", Pattern.compile("clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; arch:[^;()]+; hc:ahc_[\\d.]+\\)") },
+                { "test-client/1.0", Pattern.compile("test-client/1.0 clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; arch:[^;()]+; hc:ahc_[\\d.]+\\)")},
+                { "test-client/", Pattern.compile("test-client/ clickhouse-java-v2/[^ ]+ \\(lv:java/[^;]+; os:[^;()]+; arch:[^;()]+; hc:ahc_[\\d.]+\\)")}};
     }
 
     @Test(dataProvider = "testClientNameDataProvider")
@@ -1959,9 +1982,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
             boolean hasChunkedPrematureCloseSignature = containsMessageInCauseChain(thrown,
                     "closing chunk expected",
                     "premature end of chunk coded message body",
-                    "failed to read header");
+                    "failed to read header",
+                    "bad chunk header",
+                    "truncated chunk");
             Assert.assertTrue(connectionClosedException != null || hasChunkedPrematureCloseSignature,
-                    "Expected chunked/premature-close failure signature, but was: " + thrown);
+                    "Expected chunked/premature-close failure signature, but was: " + describeCauseChain(thrown));
         } finally {
             mockServer.stop();
         }
@@ -2391,6 +2416,22 @@ public class HttpTransportTests extends BaseIntegrationTest {
             current = current.getCause();
         }
         return null;
+    }
+
+    private static String describeCauseChain(Throwable throwable) {
+        StringBuilder chain = new StringBuilder();
+        Throwable current = throwable;
+        while (current != null) {
+            if (chain.length() > 0) {
+                chain.append(" <- ");
+            }
+            chain.append(current.getClass().getName());
+            if (current.getMessage() != null) {
+                chain.append(": ").append(current.getMessage());
+            }
+            current = current.getCause();
+        }
+        return chain.toString();
     }
 
     private static boolean containsMessageInCauseChain(Throwable throwable, String... parts) {
@@ -2904,6 +2945,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testStickyReplica() {
+        if (isCloud()) {
+            // https://clickhouse.com/docs/products/cloud/features/infrastructure/replica-aware-routing
+            throw new SkipException("Replica-aware routing is not enabled on the Cloud test service");
+        }
         final String replicaKey = UUID.randomUUID().toString();
         QuerySettings stickyReplica = new QuerySettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaKey);
 
@@ -2918,5 +2963,123 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
         }
+    }
+
+    @DataProvider(name = "serverCompressionModes")
+    private static Object[][] serverCompressionModes() {
+        return new Object[][] {
+                { false },
+                { true },
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "serverCompressionModes")
+    public void testMidStreamReadTimeoutExceptions(boolean compressResponse) throws Exception {
+        String sql = "SELECT number, randomString(2097152) AS pad, if(number = 0, 0, sleepEachRow(1)) AS s "
+                + "FROM system.numbers LIMIT 2";
+        try (Client client = newClient()
+                .compressServerResponse(compressResponse)
+                .useHttpCompression(false)
+                .binaryStringSupport(true)
+                .setSocketTimeout(400, ChronoUnit.MILLIS)
+                .setMaxRetries(0)
+                .build()) {
+            String rawQueryId = UUID.randomUUID().toString();
+            QuerySettings rawSettings = new QuerySettings()
+                    .setQueryId(rawQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            Assert.expectThrows(SocketTimeoutException.class, () -> {
+                try (QueryResponse response = client.query(sql, rawSettings).get(10, TimeUnit.SECONDS)) {
+                    InputStream stream = response.getInputStream();
+                    byte[] buf = new byte[8192];
+                    int firstRead = stream.read(buf);
+                    assertTrue(firstRead > 0, "Expected initial response bytes before stall, got: " + firstRead);
+                    while (stream.read(buf) != -1) {
+                        // keep draining until second block triggers socket timeout
+                    }
+                }
+            });
+
+            String readerQueryId = UUID.randomUUID().toString();
+            QuerySettings readerSettings = new QuerySettings()
+                    .setQueryId(readerQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            ClientException readerEx = Assert.expectThrows(ClientException.class, () -> {
+                try (QueryResponse response = client.query(sql, readerSettings).get(10, TimeUnit.SECONDS)) {
+                    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+                    assertNotNull(reader.next(), "Expected first row before stall");
+                    while (reader.next() != null) {
+                        // keep reading rows until second block triggers socket timeout
+                    }
+                }
+            });
+            assertTrue(hasSocketTimeoutCause(readerEx), "Expected SocketTimeoutException cause, got: " + readerEx);
+
+            String queryAllId = UUID.randomUUID().toString();
+            QuerySettings queryAllSettings = new QuerySettings()
+                    .setQueryId(queryAllId)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+            ClientException queryAllEx = Assert.expectThrows(
+                    ClientException.class, () -> client.queryAll(sql, queryAllSettings));
+            assertTrue(queryAllEx.getCause() instanceof DataTransferException,
+                    "Expected DataTransferException cause, got: " + queryAllEx.getCause());
+            assertEquals(((DataTransferException) queryAllEx.getCause()).getQueryId(), queryAllId);
+            assertTrue(hasSocketTimeoutCause(queryAllEx), "Expected SocketTimeoutException cause, got: " + queryAllEx);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testQueryRecordsReleasesConnectionWhenReaderFails() throws Exception {
+        try (Client client = newClient()
+                .compressServerResponse(true)
+                .useHttpCompression(false)
+                .setMaxConnections(1)
+                .setConnectionRequestTimeout(2, ChronoUnit.SECONDS)
+                .build()) {
+            QuerySettings smallLimit = new QuerySettings()
+                    .setOption(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey(), 64);
+
+            ExecutionException failure = Assert.expectThrows(ExecutionException.class, () -> {
+                try (Records records = client.queryRecords("SELECT randomString(4096)", smallLimit)
+                        .get(10, TimeUnit.SECONDS)) {
+                    Assert.fail("Expected reader initialization to fail, got " + records);
+                }
+            });
+            assertTrue(failure.getCause() instanceof ClientException,
+                    "Expected ClientException cause, got: " + failure.getCause());
+            assertTrue(hasCause(failure, java.io.StreamCorruptedException.class),
+                    "Expected StreamCorruptedException in cause chain, got: " + describeCauseChain(failure));
+
+            List<GenericRecord> followUp = client.queryAll("SELECT 42 AS answer");
+            assertEquals(followUp.size(), 1);
+            assertEquals(followUp.get(0).getInteger("answer"), 42);
+        }
+    }
+
+    private static boolean hasSocketTimeoutCause(Throwable throwable) {
+        return hasCause(throwable, SocketTimeoutException.class);
+    }
+
+    private static boolean hasCause(Throwable throwable, Class<? extends Throwable> expectedType) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (expectedType.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

@@ -94,6 +94,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "int8 Int8, int16 Int16, int32 Int32, int64 Int64, int128 Int128, int256 Int256, "
                 + "uint8 UInt8, uint16 UInt16, uint32 UInt32, uint64 UInt64, uint128 UInt128, uint256 UInt256"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_integers");
 
         // Insert minimum values
         insertData("INSERT INTO test_integers VALUES ( 1, "
@@ -264,6 +265,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "uint128_null Nullable(UInt128), "
                 + "uint256_null Nullable(UInt256)"
                 + ") ORDER BY id");
+        waitForTableOnAllReplicas(tableName);
 
         // Test values
         BigInteger int128Min = new BigInteger("-170141183460469231731687303715884105728"); // -2^127
@@ -440,6 +442,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "uint128 Nullable(UInt128), "
                 + "uint256 Nullable(UInt256)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_unsigned_integers");
 
         // Insert null values
         insertData("INSERT INTO test_unsigned_integers VALUES ( 1, "
@@ -523,6 +526,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table
                 + " (rowId Int32, v BFloat16, vNull Nullable(BFloat16)) ORDER BY rowId");
+        waitForTableOnAllReplicas(table);
 
         try (Connection conn = getJdbcConnection();
                 Statement stmt = conn.createStatement()) {
@@ -595,6 +599,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table
                 + " (rowId Int32, vec QBit(Float32, 8)) ORDER BY rowId", properties);
+        waitForTableOnAllReplicas(table);
 
         final float[] expected = { 1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f };
 
@@ -644,6 +649,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("DROP TABLE IF EXISTS " + table);
         runQuery("CREATE TABLE " + table
                 + " (rowId Int32, v BFloat16, vNull Nullable(BFloat16)) ORDER BY rowId");
+        waitForTableOnAllReplicas(table);
 
         float[] inputs = { 0f, 0.5f, 1.5f, -2.5f, 3.14f, 128.0f };
         try (Connection conn = getJdbcConnection();
@@ -733,6 +739,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_uuids (order Int8, "
                 + "uuid Nullable(UUID) "
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_uuids");
 
         // Insert null values
         insertData("INSERT INTO test_uuids VALUES ( 1, NULL)");
@@ -781,6 +788,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_decimals (order Int8, "
                 + "dec Decimal(9, 2), dec32 Decimal32(4), dec64 Decimal64(8), dec128 Decimal128(18), dec256 Decimal256(18)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_decimals");
 
         // Insert minimum values
         insertData("INSERT INTO test_decimals VALUES ( 1, -9999999.99, -99999.9999, -9999999999.99999999, -99999999999999999999.999999999999999999, " +
@@ -881,6 +889,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE " + tableName + " (order Int8, "
                 + "dec Decimal(9, 2), dec32 Decimal32(4), dec64 Decimal64(8), dec128 Decimal128(18), dec256 Decimal256(18)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas(tableName);
 
         BigDecimal[] positiveWritten = new BigDecimal[] {
                 new BigDecimal("1234567.899"),
@@ -991,6 +1000,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE " + tableName + " (order Int8, "
                 + "dec Decimal(9, 4), dec32 Decimal32(4), dec64 Decimal64(8)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas(tableName);
 
         try (Connection conn = getJdbcConnection();
              PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + tableName + " VALUES (?, ?, ?, ?)")) {
@@ -1035,6 +1045,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 "dateTime DateTime, dateTime32 DateTime32, " +
                 "dateTime643 DateTime64(3), dateTime646 DateTime64(6), dateTime649 DateTime64(9)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_datetimes");
 
         // Insert minimum values
         insertData("INSERT INTO test_datetimes VALUES ( 1, " +
@@ -1187,6 +1198,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_dates (order Int8, "
                 + "date Date, date32 Date32"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_dates");
 
         // Insert minimum values
         insertData("INSERT INTO test_dates VALUES ( 1, '1970-01-01', '1970-01-01')");
@@ -1287,6 +1299,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "time Time, time64 Time64(9) "
                 + ") ORDER BY ()",
                 createProperties);
+        waitForTableOnAllReplicas("test_time64");
 
         runQuery("INSERT INTO test_time64 (order, time, time64) VALUES " +
                 "   (1, '-999:59:59', '-999:59:59.999999999'), " +
@@ -1305,8 +1318,8 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 LocalDateTime negativeTime = rs.getObject("time", LocalDateTime.class);
                 assertEquals(negativeTime.toEpochSecond(ZoneOffset.UTC), -(TimeUnit.HOURS.toSeconds(999) + TimeUnit.MINUTES.toSeconds(59) + 59));
                 LocalDateTime negativeTime64 = rs.getObject("time64", LocalDateTime.class);
-                assertEquals(negativeTime64.toEpochSecond(ZoneOffset.UTC), -(TimeUnit.HOURS.toSeconds(999) + TimeUnit.MINUTES.toSeconds(59) + 59), "value " + negativeTime64);
-                assertEquals(negativeTime64.getNano(), 999_999_999); // nanoseconds are stored separately and only positive values accepted
+                assertEquals(negativeTime64.toEpochSecond(ZoneOffset.UTC), -(TimeUnit.HOURS.toSeconds(999) + TimeUnit.MINUTES.toSeconds(59) + 59) - 1, "value " + negativeTime64);
+                assertEquals(negativeTime64.getNano(), 1);
 
                 // Positive values
                 assertTrue(rs.next());
@@ -1347,6 +1360,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "enum Enum8('a' = 6, 'b' = 7, 'c' = 8), enum8 Enum8('a' = 1, 'b' = 2, 'c' = 3), enum16 Enum16('a' = 1, 'b' = 2, 'c' = 3), "
                 + "uuid UUID, escaped String "
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_strings");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -1416,6 +1430,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_enum_zero_like (order Int8, "
                 + "e8 Enum8('' = 0, 'a' = 1, 'neg' = -5), e16 Enum16('zero' = 0, 'big' = 30000, 'nb' = -20000)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_enum_zero_like");
 
         try (Connection conn = getJdbcConnection()) {
             try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO test_enum_zero_like VALUES ( ?, ?, ? )")) {
@@ -1477,6 +1492,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_ips (order Int8, "
                 + "ipv4_ip IPv4, ipv4_name IPv4, ipv6 IPv6, ipv4_as_ipv6 IPv6"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_ips");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -1574,6 +1590,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_floats (order Int8, "
                 + "float32 Float32, float64 Float64"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_floats");
 
         // Insert minimum values
         insertData("INSERT INTO test_floats VALUES ( 1, -3.4028233E38, -1.7976931348623157E308 )");
@@ -1649,6 +1666,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_booleans (order Int8, "
                 + "bool Boolean"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_booleans");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -1696,6 +1714,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "arraytuple Array(Tuple(Int8, String)), "
                 + "arraydate Array(Date)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_arrays");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -1813,12 +1832,87 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
     }
 
     @Test(groups = { "integration" })
+    public void testReadArraysOfNullableTypes() throws SQLException {
+        Properties props = new Properties();
+        props.put(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), "true");
+
+        String sql = "SELECT toInt32(1) AS lead, "
+                + "[toNullable(toUInt64(0)), NULL, "
+                + "toNullable(toUInt64(18446744073709551615))] AS uint64_values, "
+                + "[toNullable(toDateTime64('2026-01-01 13:34:56.780', 6, 'UTC')), NULL, "
+                + "toNullable(toDateTime64('2025-10-20 08:32:13.678', 6, 'UTC'))] AS datetime_values, "
+                + "['first', NULL, 'last']::Array(Nullable(String)) AS string_values, "
+                + "toInt64(777) AS trail";
+
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            assertEquals(rs.getInt("lead"), 1);
+
+            Object[] uint64Values = (Object[]) rs.getArray("uint64_values").getArray();
+            assertEquals(uint64Values, new Object[] {
+                    BigInteger.ZERO, null, new BigInteger("18446744073709551615")
+            });
+
+            Object[] dateTimeValues = (Object[]) rs.getArray("datetime_values").getArray();
+            assertEquals(dateTimeValues, new Object[] {
+                    Timestamp.valueOf("2026-01-01 13:34:56.780"),
+                    null,
+                    Timestamp.valueOf("2025-10-20 08:32:13.678")
+            });
+
+            Object[] stringValues = (Object[]) rs.getArray("string_values").getArray();
+            assertEquals(stringValues, new Object[] {"first", null, "last"});
+            assertTrue(stringValues[0] instanceof String);
+            assertTrue(stringValues[2] instanceof String);
+
+            assertEquals(rs.getLong("trail"), 777L);
+            assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testReadArrayOfNullableTuple() throws SQLException {
+        if (isVersionMatch("(,26.1)")) {
+            throw new SkipException("Nullable Tuple requires ClickHouse 26.1 or later");
+        }
+
+        Properties props = new Properties();
+        if (isVersionMatch("(,26.9)")) {
+            props.setProperty(
+                    ClientConfigProperties.serverSetting("allow_experimental_nullable_tuple_type"), "1");
+        }
+
+        String sql = "SELECT toInt32(1) AS lead, "
+                + "[CAST((1, 30, 500), 'Tuple(months Int32, days Int32, nanos Int64)'), NULL, "
+                + "CAST((4, 5, 6), 'Tuple(months Int32, days Int32, nanos Int64)')] AS tuple_values, "
+                + "toInt64(777) AS trail";
+
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            assertEquals(rs.getInt("lead"), 1);
+
+            Object[] tupleValues = (Object[]) rs.getArray("tuple_values").getArray();
+            assertEquals((Object[]) tupleValues[0], new Object[] {1, 30, 500L});
+            assertNull(tupleValues[1]);
+            assertEquals((Object[]) tupleValues[2], new Object[] {4, 5, 6L});
+
+            assertEquals(rs.getLong("trail"), 777L);
+            assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = { "integration" })
     public void testNestedType() throws SQLException {
         runQuery("DROP TABLE IF EXISTS test_nested_jdbc");
         runQuery("CREATE TABLE test_nested_jdbc (order Int8, "
                 + "n Nested(a Int8, b Nullable(String)), "
                 + "tail Int32"
                 + ") ORDER BY (order) SETTINGS flatten_nested = 0");
+        waitForTableOnAllReplicas("test_nested_jdbc");
 
         // A null in the Nullable field exercises null propagation through every read path.
         Tuple[] nested = new Tuple[] {
@@ -1907,6 +2001,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "aat Array(Array(Tuple(a Int8, b Nullable(String)))), "
                 + "tail Int32"
                 + ") ORDER BY (order)");
+        waitForTableOnAllReplicas("test_array_of_nested_jdbc");
         runQuery("INSERT INTO test_array_of_nested_jdbc VALUES "
                 + "(1, [[(1, 'x'), (2, NULL)], [], [(3, 'y')]], [[[(1, 'x'), (2, NULL)]], [], [[], [(3, 'y')]]], "
                 + "[[(1, 'x'), (2, NULL)], [], [(3, 'y')]], 100), "
@@ -1971,6 +2066,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
     @Test(groups = { "integration" })
     public void testStringsUsedAsBytes() throws Exception {
         runQuery("CREATE TABLE test_strings_as_bytes (order Int8, str String, fixed FixedString(10)) ORDER BY ()");
+        waitForTableOnAllReplicas("test_strings_as_bytes");
 
         String[][] testData = {{"Hello, World!", "FixedStr"}, {"Test String 123", "ABC"}};
 
@@ -1993,6 +2089,79 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 assertEquals(new String(rs.getObject("str", byte[].class), "UTF-8"), expected[0]);
                 assertEquals(new String(rs.getBytes("fixed"), "UTF-8").replace("\0", ""), expected[1]);
             }
+            assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "testFixedStringTextReadDP")
+    public void testFixedStringTextRead(String expression, String expected, boolean binaryStringSupport)
+            throws Exception {
+        Properties props = new Properties();
+        props.put(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), String.valueOf(binaryStringSupport));
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT " + expression + " AS v")) {
+            assertTrue(rs.next());
+            assertEquals(rs.getString(1), expected);
+            assertEquals(rs.getString("v"), expected);
+            assertEquals(rs.getObject(1), expected);
+            assertEquals(rs.getObject("v", String.class), expected);
+            assertEquals(rs.getObject(1, Object.class), expected);
+            assertEquals(rs.getObject("v", Map.of("FixedString", String.class)), expected);
+            assertFalse(rs.wasNull());
+            assertFalse(rs.next());
+        }
+    }
+
+    @DataProvider(name = "testFixedStringTextReadDP")
+    public Object[][] testFixedStringTextReadDP() {
+        Object[][] values = {
+                { "toFixedString('Dario', 10)", "Dario" },
+                { "toFixedString('Dario  ', 10)", "Dario  " },
+                { "toFixedString('abcd', 4)", "abcd" },
+                { "toFixedString('', 4)", "" },
+                { "toFixedString('a\u00e9\u20ac\ud83d\ude00', 14)", "a\u00e9\u20ac\ud83d\ude00" },
+                { "toFixedString(left('Jos\u00e9', 4), 4)", "Jos" },
+                { "toFixedString(left('a\u00e9', 2), 4)", "a" },
+                { "toFixedString(left('a\u20ac', 2), 2)", "a" },
+                { "toFixedString(left('a\u20ac', 3), 6)", "a" },
+                { "toFixedString(left('a\ud83d\ude00', 2), 2)", "a" },
+                { "toFixedString(left('a\ud83d\ude00', 3), 5)", "a" },
+                { "toFixedString(left('a\ud83d\ude00', 4), 4)", "a" },
+                { "toFixedString(left('\u00e9\u20ac\ud83d\ude00', 8), 10)", "\u00e9\u20ac" },
+                { "CAST(unhex('6100620000') AS FixedString(5))", "a\0b" },
+                { "CAST(unhex('61FF62') AS FixedString(4))", "a\uFFFDb" },
+                { "CAST('ab' AS Nullable(FixedString(4)))", "ab" },
+                { "CAST('ab' AS LowCardinality(FixedString(4)))", "ab" },
+                { "CAST('ab' AS LowCardinality(Nullable(FixedString(4))))", "ab" },
+                { "CAST('ab' AS SimpleAggregateFunction(any, FixedString(4)))", "ab" },
+        };
+        List<Object[]> rows = new ArrayList<>();
+        for (Object[] value : values) {
+            rows.add(new Object[] { value[0], value[1], false });
+            rows.add(new Object[] { value[0], value[1], true });
+        }
+        return rows.toArray(new Object[0][]);
+    }
+
+    @Test(groups = { "integration" })
+    public void testFixedStringTextReadKeepsOtherValues() throws Exception {
+        try (Connection conn = getJdbcConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT toFixedString('ab', 4) AS fixed, 'ab\\0\\0' AS str, "
+                     + "[toFixedString('ab', 4)] AS arr, CAST(NULL AS Nullable(FixedString(4))) AS nul")) {
+            assertTrue(rs.next());
+            byte[] padded = { 'a', 'b', 0, 0 };
+            assertEquals(rs.getBytes("fixed"), padded);
+            assertEquals(rs.getBinaryStream("fixed").readAllBytes(), padded);
+            assertEquals(rs.getObject("fixed", byte[].class), padded);
+            assertEquals(rs.getString("str"), "ab\0\0");
+            assertEquals(rs.getObject("str"), "ab\0\0");
+            assertEquals(java.lang.reflect.Array.get(rs.getArray("arr").getArray(), 0), "ab\0\0");
+            assertNull(rs.getString("nul"));
+            assertTrue(rs.wasNull());
+            assertNull(rs.getObject("nul"));
+            assertTrue(rs.wasNull());
             assertFalse(rs.next());
         }
     }
@@ -2020,6 +2189,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         // round-trip through a String column byte-for-byte when binary_string_support is enabled.
 
         runQuery("CREATE TABLE test_binary_string_get_bytes (id Int8, str String) ORDER BY ()");
+        waitForTableOnAllReplicas("test_binary_string_get_bytes");
 
         try (Connection conn = getJdbcConnection();
              PreparedStatement insert = conn.prepareStatement("INSERT INTO test_binary_string_get_bytes VALUES (?, ?)")) {
@@ -2045,6 +2215,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
     @Test(groups = { "integration" })
     public void testBinaryStringSupportGetBinaryStream() throws Exception {
         runQuery("CREATE TABLE test_binary_string_stream (id Int8, str String, nullable_str Nullable(String)) ORDER BY ()");
+        waitForTableOnAllReplicas("test_binary_string_stream");
 
         try (Connection conn = getJdbcConnection();
              PreparedStatement insert = conn.prepareStatement("INSERT INTO test_binary_string_stream VALUES (?, ?, ?)")) {
@@ -2092,6 +2263,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         // String/FixedString columns. getObject must never leak that holder: it should return a decoded
         // String for Object.class and the no-type overload, and exact raw bytes for byte[].class.
         runQuery("CREATE TABLE test_binary_string_get_object (id Int8, str String, txt String) ORDER BY ()");
+        waitForTableOnAllReplicas("test_binary_string_get_object");
 
         String text = "Hello, ClickHouse!";
         try (Connection conn = getJdbcConnection();
@@ -2236,6 +2408,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_maps (order Int8, "
                 + "map Map(String, Int8), mapstr Map(String, String)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_maps");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2291,6 +2464,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "map Map(String, Array(Int32)), "
                 + "map2 Map(String, Array(Int32))"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_maps");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2377,6 +2551,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "StartedDateTime DateTime, "
                 + "traits Array(Map(LowCardinality(String), String))"
                 + ") ORDER BY StartedDateTime");
+        waitForTableOnAllReplicas("test_array_map_lc_empty");
 
         try (Connection conn = getJdbcConnection();
              Statement stmt = conn.createStatement()) {
@@ -2455,6 +2630,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "uuid Nullable(UUID), ipv4 Nullable(IPv4), ipv6 Nullable(IPv6), "
                 + "float32 Nullable(Float32), float64 Nullable(Float64), "
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_nullable");
 
         // Insert null values
         insertData("INSERT INTO test_nullable VALUES ( 1, "
@@ -2483,6 +2659,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_low_cardinality (order Int8, "
                 + "lowcardinality LowCardinality(String)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_low_cardinality");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2513,6 +2690,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 " int8 Int8," +
                 " val SimpleAggregateFunction(any, Nullable(Int8))" +
                 ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_aggregate");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2547,6 +2725,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_nested (order Int8, "
                 + "nested Nested (int8 Int8, int16 Int16, int32 Int32, int64 Int64, int128 Int128, int256 Int256)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_nested");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2595,6 +2774,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 stmt.execute("CREATE TABLE test_nested_not_flatten (order Int8, "
                         + "nested Nested (int8 Int8, int16 Int16, int32 Int32, int64 Int64, int128 Int128, int256 Int256)"
                         + ") ORDER BY () SETTINGS flatten_nested = 0");
+                waitForTableOnAllReplicas("test_nested_not_flatten");
                 // Insert random (valid) values
                 long seed = System.currentTimeMillis();
                 Random rand = new Random(seed);
@@ -2650,6 +2830,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_tuple (order Int8, "
                 + "tuple Tuple(int8 Int8, int16 Int16, int32 Int32, int64 Int64, int128 Int128, int256 Int256)"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_tuple");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2698,6 +2879,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_json (order Int8, "
                 + "json JSON"
                 + ") ORDER BY ()", createProperties);
+        waitForTableOnAllReplicas("test_json");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2758,6 +2940,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         runQuery("CREATE TABLE test_geometric (order Int8, "
                 + "point Point, ring Ring, linestring LineString, multilinestring MultiLineString, polygon Polygon, multipolygon MultiPolygon"
                 + ") ORDER BY ()");
+        waitForTableOnAllReplicas("test_geometric");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2805,6 +2988,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                 + "dynamic Dynamic"
                 + ") ORDER BY ()",
                 properties);
+        waitForTableOnAllReplicas("test_dynamic");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -2921,6 +3105,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                         + "v Variant(String, Int32)"
                         + ") ORDER BY ()",
                 properties);
+        waitForTableOnAllReplicas("test_variant");
 
         // Insert random (valid) values
         long seed = System.currentTimeMillis();
@@ -3014,6 +3199,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             String table = "test_geo_point";
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table + " (geom Point) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
                 Double[] rowObj = Arrays.stream(row).boxed().toArray(Double[]::new);
@@ -3052,6 +3238,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             final String table = "test_geo_ring";
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table + " (geom Ring) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
                 pstmt.setObject(1, conn.createArrayOf("Array(Point)", row));
@@ -3089,6 +3276,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             final String table = "test_geo_line_string";
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table +" (geom LineString) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
                 pstmt.setObject(1, conn.createArrayOf("Array(Point)", row));
@@ -3138,6 +3326,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table
                     + " (rowId Int32, geom MultiPoint, marker Float64) ORDER BY rowId");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt =
                          conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?)")) {
@@ -3196,6 +3385,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             final String table = "test_geo_multi_line_string";
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table +" (geom MultiLineString) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
                 pstmt.setObject(1, conn.createArrayOf("Array(Array(Point))", row));
@@ -3241,6 +3431,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             final String table = "test_geo_polygon";
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table +" (geom Polygon) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
                 pstmt.setObject(1, conn.createArrayOf("Array(Array(Point))", row));
@@ -3302,6 +3493,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             final String table = "test_geo_muti_polygon";
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table +" (geom MultiPolygon) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?)")) {
                 pstmt.setObject(1, conn.createArrayOf("Array(Array(Array(Point)))", row));
@@ -3348,6 +3540,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(properties); Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table + " (rowId Int32, geom Geometry) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
             stmt.executeUpdate("INSERT INTO " + table + " VALUES "
                     + "(0, (1, 2)), "
                     + "(1, [(1, 2), (3, 4), (1, 2)]), "
@@ -3402,6 +3595,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         try (Connection conn = getJdbcConnection(properties); Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("DROP TABLE IF EXISTS " + table);
             stmt.executeUpdate("CREATE TABLE " + table + " (rowId Int32, geom Geometry) ORDER BY ()");
+            waitForTableOnAllReplicas(table);
 
             try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?)")) {
                 for (int i = 0; i < expectedValues.length; i++) {
@@ -3502,6 +3696,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         createProperties.put(ClientConfigProperties.serverSetting("allow_experimental_json_type"), "1");
         runQuery("DROP TABLE IF EXISTS test_jdbc_json_read");
         runQuery("CREATE TABLE test_jdbc_json_read (data JSON) ORDER BY ()", createProperties);
+        waitForTableOnAllReplicas("test_jdbc_json_read");
 
         try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement()) {
             final String sql = "INSERT INTO test_jdbc_json_read (data) VALUES ('%s'), ('{}')";
@@ -3623,6 +3818,7 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                   + ") ORDER BY ()";
 
         runQuery(tableDDL, createProperties);
+        waitForTableOnAllReplicas("test_time_compat");
 
         // Insert values representing times: 12:34:56 and 23:59:59.999
         String insertSQL = hasTimeType

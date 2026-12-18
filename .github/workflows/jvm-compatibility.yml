@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  PREFERRED_LTS_VERSION: "25.8"
+  PREFERRED_LTS_VERSION: "26.8"
 
 jobs:
   build:
@@ -80,9 +80,12 @@ jobs:
           retention-days: 1
 
   compatibility:
-    name: ${{ matrix.vendor }} JDK ${{ matrix.java }}
+    name: &compatibility-name ${{ matrix.vendor }} JDK ${{ matrix.java }}
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     timeout-minutes: 45
     env:
       PROJECT_VERSION: ${{ needs.build.outputs.project_version }}
@@ -137,6 +140,11 @@ jobs:
         with:
           distribution: ${{ matrix.vendor == 'openjdk' && 'oracle-openjdk' || matrix.vendor == 'amazon' && 'corretto' || 'temurin' }}
           java-version: ${{ matrix.java }}
+      - name: Limit Maven to TLS 1.2 on OpenJDK 11.0.2
+        # The last OpenJDK 11 build in Oracle's archive is 11.0.2. Its TLS 1.3 session
+        # resumption race (JDK-8213202, fixed in 11.0.3) breaks Maven's parallel downloads.
+        if: matrix.vendor == 'openjdk' && matrix.java == '11'
+        run: echo "MAVEN_OPTS=${MAVEN_OPTS:+$MAVEN_OPTS }-Djdk.tls.client.protocols=TLSv1.2" >> "$GITHUB_ENV"
       - name: Compile examples
         run: |
           EXAMPLES=(
@@ -181,3 +189,8 @@ jobs:
           printf '%s\n' "$OUTPUT"
           [[ "$OUTPUT" == *"Inserted 10 records"* ]]
           [[ "$OUTPUT" == *"Query returned 10 records"* ]]
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *compatibility-name

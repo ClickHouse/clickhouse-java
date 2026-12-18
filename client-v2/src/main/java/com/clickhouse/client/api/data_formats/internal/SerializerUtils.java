@@ -2,6 +2,7 @@ package com.clickhouse.client.api.data_formats.internal;
 
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientException;
+import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.serde.POJOFieldDeserializer;
 import com.clickhouse.data.ClickHouseAggregateFunction;
 import com.clickhouse.data.ClickHouseColumn;
@@ -727,18 +728,18 @@ public class SerializerUtils {
                 }
                 break;
             case Date:
-                writeDate(stream, value, ZoneId.of("UTC")); // TODO: check
+                writeDate(stream, value, DataTypeConverter.UTC_ZONE_ID); // TODO: check
                 break;
             case Date32:
-                writeDate32(stream, value, ZoneId.of("UTC")); // TODO: check
+                writeDate32(stream, value, DataTypeConverter.UTC_ZONE_ID); // TODO: check
                 break;
             case DateTime: {
-                ZoneId zoneId = column.getTimeZone() == null ? ZoneId.of("UTC") : column.getTimeZone().toZoneId();
+                ZoneId zoneId = column.getTimeZone() == null ? DataTypeConverter.UTC_ZONE_ID : column.getTimeZone().toZoneId();
                 writeDateTime(stream, value, zoneId);
                 break;
             }
             case DateTime64: {
-                ZoneId zoneId = column.getTimeZone() == null ? ZoneId.of("UTC") : column.getTimeZone().toZoneId();
+                ZoneId zoneId = column.getTimeZone() == null ? DataTypeConverter.UTC_ZONE_ID : column.getTimeZone().toZoneId();
                 writeDateTime64(stream, value, column.getScale(), zoneId);
                 break;
             }
@@ -1646,9 +1647,14 @@ public class SerializerUtils {
             throw new IllegalArgumentException("Cannot convert " + value + " to DateTime");
         }
 
-        ts *= BinaryStreamReader.BASES[scale];
-        if (nano > 0L) {
-            ts += nano / BinaryStreamReader.BASES[9 - scale];
+        try {
+            ts = Math.multiplyExact(ts, BinaryStreamReader.BASES[scale]);
+            if (nano > 0L) {
+                ts = Math.addExact(ts, nano / BinaryStreamReader.BASES[9 - scale]);
+            }
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException(
+                    "Value " + value + " is out of range for DateTime64(" + scale + ")", e);
         }
 
         BinaryStreamUtils.writeInt64(output, ts);

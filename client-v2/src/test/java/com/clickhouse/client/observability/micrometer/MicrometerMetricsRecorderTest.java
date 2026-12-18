@@ -23,6 +23,8 @@ import java.util.Collections;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public class MicrometerMetricsRecorderTest extends BaseIntegrationTest {
 
     private static final String TABLE = "micrometer_metrics_recorder_test_table";
@@ -45,6 +47,7 @@ public class MicrometerMetricsRecorderTest extends BaseIntegrationTest {
                 .build();
         client.execute("DROP TABLE IF EXISTS " + TABLE).get();
         client.execute("CREATE TABLE " + TABLE + " (value String) ORDER BY value").get();
+        waitForTableOnAllReplicas(client, TABLE);
         registry.clear();
     }
 

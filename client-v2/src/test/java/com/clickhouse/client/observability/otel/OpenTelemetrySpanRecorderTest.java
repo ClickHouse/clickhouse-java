@@ -32,6 +32,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public class OpenTelemetrySpanRecorderTest extends BaseIntegrationTest {
 
     private static final String TABLE = "otel_span_recorder_test_table";
@@ -60,6 +62,7 @@ public class OpenTelemetrySpanRecorderTest extends BaseIntegrationTest {
                 .build();
         client.execute("DROP TABLE IF EXISTS " + TABLE).get();
         client.execute("CREATE TABLE " + TABLE + " (id Int32, name String) ORDER BY id").get();
+        waitForTableOnAllReplicas(client, TABLE);
         client.execute("INSERT INTO " + TABLE + " VALUES (1, 'a'), (2, 'b'), (3, 'c')").get();
         exporter.reset();
     }
