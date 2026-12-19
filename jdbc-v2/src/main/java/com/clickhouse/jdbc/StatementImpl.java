@@ -130,18 +130,28 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                 i = appendComment(sb, sql, i);
             } else if (ch == '{') {
                 if (lookingAt(dateEscape, i, len)) {
-                    // Replace {d 'YYYY-MM-DD'} with corresponding SQL date format
+                    // Replace {d 'YYYY-MM-DD'} with corresponding SQL date format. The braces separated the
+                    // escape from the neighbouring text, so keep that token boundary (see #3772): without it
+                    // SELECT{d '2020-01-01'} would be sent as SELECTtoDate('2020-01-01').
+                    appendEscapeSeparator(sb, 't');
                     sb.append("toDate('").append(dateEscape.group(1)).append("')");
                     i = dateEscape.end();
+                    appendEscapeSeparator(sb, sql, i);
                 } else if (lookingAt(timestampEscape, i, len)) {
                     // Replace {ts 'YYYY-MM-DD HH:mm:ss'} with corresponding SQL timestamp format
+                    appendEscapeSeparator(sb, 't');
                     sb.append("timestamp('").append(timestampEscape.group(1)).append("')");
                     i = timestampEscape.end();
+                    appendEscapeSeparator(sb, sql, i);
                 } else if (sql.startsWith(FUNCTION_ESCAPE_PREFIX, i)) {
                     // Unwrap function escape syntax {fn <function>} (e.g., {fn UCASE(name)}): the prefix is dropped
-                    // here and the matching closing brace is dropped when it is reached
+                    // here and the matching closing brace is dropped when it is reached. As above, keep the
+                    // token boundary the '{' made, so SELECT{fn ABS(-1)} is not sent as SELECTABS(-1).
                     openBraces.push(sb.length());
                     i += FUNCTION_ESCAPE_PREFIX.length();
+                    if (i < len) {
+                        appendEscapeSeparator(sb, sql.charAt(i));
+                    }
                 } else {
                     // Not an escape sequence (e.g. a map literal or a {name:Type} query parameter)
                     openBraces.push(PLAIN_BRACE);
@@ -151,8 +161,13 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
             } else if (ch == '}') {
                 if (openBraces.isEmpty() || openBraces.pop() == PLAIN_BRACE) {
                     sb.append(ch);
+                    i++;
+                } else {
+                    // Dropped closing brace of a function escape: keep the token boundary it made, so
+                    // {fn ABS(-2) -}-- x does not turn the '-' into part of a comment (--- x).
+                    i++;
+                    appendEscapeSeparator(sb, sql, i);
                 }
-                i++;
             } else {
                 sb.append(ch);
                 i++;
@@ -163,6 +178,10 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         // Positions are in descending order, so earlier insertions do not shift later ones.
         for (Integer position : openBraces) {
             if (position != PLAIN_BRACE) {
+                // A separator inserted where the dropped prefix started is not part of the original text
+                if (position < sb.length() && sb.charAt(position) == ' ') {
+                    sb.deleteCharAt(position);
+                }
                 sb.insert(position, FUNCTION_ESCAPE_PREFIX);
             }
         }
@@ -174,6 +193,34 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         // Add more replacements as needed for other JDBC escape sequences
 
         return sb.toString();
+    }
+
+    /**
+     * Appends a single space when dropping an escape brace would otherwise join the text already in
+     * {@code sb} with {@code next} into one token (two word characters, as in SELECTABS) or into a
+     * comment ('-' followed by '-', or '/' followed by '*' or '/'). In every other case the
+     * neighbouring characters already separate the tokens, so the SQL is left unchanged.
+     */
+    private static void appendEscapeSeparator(StringBuilder sb, char next) {
+        if (sb.length() == 0) {
+            return;
+        }
+        char previous = sb.charAt(sb.length() - 1);
+        if ((isWordCharacter(previous) && isWordCharacter(next))
+                || (previous == '-' && next == '-')
+                || (previous == '/' && (next == '*' || next == '/'))) {
+            sb.append(' ');
+        }
+    }
+
+    private static boolean isWordCharacter(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$';
+    }
+
+    private static void appendEscapeSeparator(StringBuilder sb, String sql, int nextIndex) {
+        if (nextIndex < sql.length()) {
+            appendEscapeSeparator(sb, sql.charAt(nextIndex));
+        }
     }
 
     private static boolean isQuote(char ch) {
