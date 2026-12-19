@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.JDBCType;
 import java.sql.NClob;
 import java.sql.PreparedStatement;
@@ -36,6 +37,7 @@ import java.sql.SQLXML;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Time;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -1803,6 +1805,48 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 Assert.assertEquals(rs.getString(2), "19");
                 Assert.assertEquals(rs.getString(3), "29");
                 Assert.assertEquals(rs.getInt(4), 8);
+                Assert.assertFalse(rs.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterAcceptsNullCalendarForDateTimeSetters() throws Exception {
+        if (earlierThan(25, 6)) {
+            throw new SkipException("Time needs ClickHouse 25.6 or later");
+        }
+        String table = "writer_stmt_null_calendar_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("CREATE TABLE " + table + " (id Int32, d Date, ts DateTime64(3), t Time, tail Int32)"
+                + " ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            waitForTableOnAllReplicas(table);
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement(
+                         "INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?)")) {
+                Assert.assertTrue(stmt instanceof WriterStatementImpl);
+                stmt.setInt(1, 1);
+                stmt.setDate(2, Date.valueOf("2026-12-10"), null);
+                stmt.setTimestamp(3, Timestamp.valueOf("2026-12-10 13:14:15.123"), null);
+                stmt.setTime(4, Time.valueOf("13:14:15"), null);
+                stmt.setInt(5, 7);
+                stmt.executeUpdate();
+            }
+
+            try (Connection connection = getJdbcConnection();
+                 Statement stmt = connection.createStatement();
+                 ResultSet rs = stmt.executeQuery(
+                         "SELECT toString(d), toString(ts), toString(t), tail FROM " + table)) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getString(1), "2026-12-10");
+                Assert.assertTrue(rs.getString(2).startsWith("2026-12-10 13:14:15.123"), rs.getString(2));
+                Assert.assertEquals(rs.getString(3), "13:14:15");
+                Assert.assertEquals(rs.getInt(4), 7);
                 Assert.assertFalse(rs.next());
             }
         } finally {
