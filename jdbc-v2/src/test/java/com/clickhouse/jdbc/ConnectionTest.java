@@ -939,6 +939,21 @@ public class ConnectionTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(timeOut = 10000)
+    public void testIsValidTimesOutWithoutSocketTimeout() throws Exception {
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options()
+                .bindAddress("127.0.0.1").dynamicPort());
+        server.start();
+        try (ConnectionImpl connection = new ConnectionImpl(
+                "jdbc:clickhouse://127.0.0.1:" + server.port() + "/default", connectionProperties(null))) {
+            stubDelayedSelectOne(server, 3000);
+            Assert.assertFalse(connection.isValid(1));
+            assertEquals(connection.getNetworkTimeout(), 0);
+        } finally {
+            server.stop();
+        }
+    }
+
     @Test(timeOut = 15000)
     public void testRestoringNetworkTimeoutPreservesConfiguredSocketTimeout() throws Exception {
         WireMockServer server = new WireMockServer(WireMockConfiguration.options()
