@@ -68,6 +68,25 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         };
     }
 
+    @Test(groups = {"integration"})
+    public void testInvalidParameterIndex() throws SQLException {
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        try (Connection connection = getJdbcConnection(properties);
+             PreparedStatement ps = connection.prepareStatement("INSERT INTO system.numbers VALUES (?)")) {
+            Assert.assertTrue(ps instanceof WriterStatementImpl);
+            Assert.expectThrows(SQLException.class, () -> ps.setInt(0, 1));
+            Assert.expectThrows(SQLException.class, () -> ps.setString(2, "x"));
+            Assert.expectThrows(SQLException.class, () -> ps.setObject(2, 1));
+            Assert.expectThrows(SQLException.class, () -> ps.setBlob(2, (java.sql.Blob) null));
+            Assert.expectThrows(SQLException.class, () -> ps.setClob(0, (java.sql.Clob) null));
+            Assert.expectThrows(SQLException.class, () -> ps.setNClob(-1, (java.sql.NClob) null));
+            Assert.expectThrows(SQLException.class, () -> ps.setSQLXML(2, null));
+            Assert.expectThrows(SQLException.class, () -> ps.setArray(2, null));
+            ps.setLong(1, 1L);
+        }
+    }
+
     @Test(groups = {"integration"}, dataProvider = "typedSetObjectOverloads")
     public void testTypedSetObjectWritesValues(String overload, TypedSetter setter) throws Exception {
         String table = "writer_stmt_typed_set_object_" + UUID.randomUUID().toString().replace('-', '_');
