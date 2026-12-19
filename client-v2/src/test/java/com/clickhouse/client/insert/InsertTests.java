@@ -22,6 +22,7 @@ import com.clickhouse.client.api.metrics.ServerMetrics;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
+import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseVersion;
 import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStream;
@@ -648,6 +649,31 @@ public class InsertTests extends BaseIntegrationTest {
         for (GenericRecord record : records) {
             System.out.println("> " + record.getString(1) + ", " + record.getFloat(2) + ", " + record.getFloat(3));
         }
+    }
+
+    @Test(groups = { "integration" })
+    public void testWriterWithDateTime64WithoutPrecisionInSchema() throws Exception {
+        String tableName = "writer_datetime64_no_precision";
+        initTable(tableName, "CREATE TABLE \"" + tableName + "\" (id Int32, v DateTime64) ENGINE = MergeTree ORDER BY id");
+
+        // A schema built by the application, with the type name as the server accepts it.
+        TableSchema schema = new TableSchema(Arrays.asList(
+                ClickHouseColumn.of("id", "Int32"),
+                ClickHouseColumn.of("v", "DateTime64")));
+        ZonedDateTime value = ZonedDateTime.of(2026, 12, 5, 13, 0, 0, 79_000_000, ZoneId.of("UTC"));
+
+        ClickHouseFormat format = ClickHouseFormat.RowBinary;
+        try (InsertResponse response = client.insert(tableName, out -> {
+            RowBinaryFormatWriter w = new RowBinaryFormatWriter(out, schema, format);
+            w.setValue(1, 1);
+            w.setValue(2, value);
+            w.commitRow();
+        }, format, new InsertSettings()).get()) {
+            Assert.assertEquals(response.getWrittenRows(), 1);
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT toString(v, 'UTC') FROM \"" + tableName + "\"");
+        Assert.assertEquals(records.get(0).getString(1), "2026-12-05 13:00:00.079");
     }
 
     @Test

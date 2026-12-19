@@ -92,6 +92,21 @@ public class ClickHouseColumnTest {
     }
 
     @Test(groups = { "unit" })
+    public void testTime64TypesWithoutPrecisionUseServerDefaultScale() {
+        // The server reads DateTime64 and Time64 with no precision as precision 3.
+        String[] types = { "DateTime64", "Time64", "Nullable(DateTime64)", "LowCardinality(Nullable(DateTime64))" };
+        for (String type : types) {
+            Assert.assertEquals(ClickHouseColumn.of("v", type).getScale(), 3, type);
+        }
+        Assert.assertEquals(ClickHouseColumn.of("v", "Array(Time64)").getArrayBaseColumn().getScale(), 3);
+
+        // An explicit precision stays as given, also 0.
+        Assert.assertEquals(ClickHouseColumn.of("v", "DateTime64(0)").getScale(), 0);
+        Assert.assertEquals(ClickHouseColumn.of("v", "DateTime64(6, 'UTC')").getScale(), 6);
+        Assert.assertEquals(ClickHouseColumn.of("v", "Time64(9)").getScale(), 9);
+    }
+
+    @Test(groups = { "unit" })
     public void testReadNestedColumn() {
         String args = "Array(Array(Nullable(UInt8)))";
         List<ClickHouseColumn> list = new LinkedList<>();

@@ -263,6 +263,9 @@ public final class ClickHouseColumn implements Serializable {
             case Time64:
                 if (size > 0) {
                     column.scale = Integer.parseInt(column.parameters.get(0));
+                } else {
+                    // The server reads DateTime64 and Time64 with no precision as precision 3.
+                    column.scale = 3;
                 }
                 if (size > 1) {
                     column.template = ClickHouseOffsetDateTimeValue.ofNull(
