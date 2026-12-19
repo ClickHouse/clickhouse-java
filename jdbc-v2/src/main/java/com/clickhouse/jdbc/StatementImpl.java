@@ -116,6 +116,9 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         final StringBuilder sb = new StringBuilder(len);
         // Position in `sb` where a dropped `{fn ` prefix started, or PLAIN_BRACE for any other open brace
         final Deque<Integer> openBraces = new ArrayDeque<>();
+        // For each dropped `{fn ` prefix (same order as in openBraces): whether a separator space was
+        // inserted at that position, as opposed to whitespace that was already in the SQL
+        final Deque<Boolean> separatorInserted = new ArrayDeque<>();
         final Matcher dateEscape = DATE_ESCAPE.matcher(sql);
         final Matcher timestampEscape = TIMESTAMP_ESCAPE.matcher(sql);
 
@@ -147,11 +150,13 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                     // Unwrap function escape syntax {fn <function>} (e.g., {fn UCASE(name)}): the prefix is dropped
                     // here and the matching closing brace is dropped when it is reached. As above, keep the
                     // token boundary the '{' made, so SELECT{fn ABS(-1)} is not sent as SELECTABS(-1).
-                    openBraces.push(sb.length());
+                    final int position = sb.length();
                     i += FUNCTION_ESCAPE_PREFIX.length();
                     if (i < len) {
                         appendEscapeSeparator(sb, sql.charAt(i));
                     }
+                    openBraces.push(position);
+                    separatorInserted.push(sb.length() > position);
                 } else {
                     // Not an escape sequence (e.g. a map literal or a {name:Type} query parameter)
                     openBraces.push(PLAIN_BRACE);
@@ -178,8 +183,9 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         // Positions are in descending order, so earlier insertions do not shift later ones.
         for (Integer position : openBraces) {
             if (position != PLAIN_BRACE) {
-                // A separator inserted where the dropped prefix started is not part of the original text
-                if (position < sb.length() && sb.charAt(position) == ' ') {
+                // A separator inserted where the dropped prefix started is not part of the original
+                // text, but whitespace the SQL already had there (e.g. `{fn  ABS(-1)`) is
+                if (separatorInserted.pop()) {
                     sb.deleteCharAt(position);
                 }
                 sb.insert(position, FUNCTION_ESCAPE_PREFIX);

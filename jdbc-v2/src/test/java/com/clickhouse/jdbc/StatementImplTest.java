@@ -48,7 +48,10 @@ public class StatementImplTest {
                 "SELECT toDate('2020-01-01')");
         Assert.assertEquals(StatementImpl.escapedSQLToNative("INSERT INTO t VALUES ({fn ABS(-7)}, ?)"),
                 "INSERT INTO t VALUES (ABS(-7), ?)");
-        // An unclosed function escape is left exactly as written
+        // An unclosed function escape is left exactly as written, including whitespace
+        // after the prefix that was not an inserted separator
         Assert.assertEquals(StatementImpl.escapedSQLToNative("SELECT{fn ABS(-1)"), "SELECT{fn ABS(-1)");
+        Assert.assertEquals(StatementImpl.escapedSQLToNative("SELECT{fn  ABS(-1)"), "SELECT{fn  ABS(-1)");
+        Assert.assertEquals(StatementImpl.escapedSQLToNative("{fn  ABS(-1)"), "{fn  ABS(-1)");
     }
 }
