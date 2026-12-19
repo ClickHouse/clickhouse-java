@@ -351,6 +351,14 @@ SKIP: {
     | <JDBC_LITERAL: ("{d" | "{t" | "{ts" | "{tt") (~["}"])* "}"> {
         int startIndex = image.indexOf("\'");
         int endIndex = image.lastIndexOf("\'");
+        if (startIndex >= 0 && endIndex > startIndex && builder.length() > 0) {
+            // The '{' separated the escape from the preceding text; keep that token boundary so
+            // SELECT{d '2020-01-01'} is not sent as SELECTdate'2020-01-01' (issue #3772)
+            char previous = builder.charAt(builder.length() - 1);
+            if (Character.isLetterOrDigit(previous) || previous == '_' || previous == '$') {
+                builder.append(' ');
+            }
+        }
         if (startIndex < 0 || endIndex < 0 || endIndex <= startIndex) {
             // skip invalid content
         } else if (image.charAt(1) == 'd') { // date
