@@ -328,4 +328,49 @@ public class ClientConfigPropertiesTest {
         Assert.assertEquals(problems.get("socket_timeout"), "Invalid value: For input string: \"abc\"");
         Assert.assertEquals(problems.get("no_such_option"), "Unknown and unmapped config property");
     }
+
+    @Test(groups = {"unit"})
+    public void testConvertOperationSettingValueParsesStringForms() {
+        // The string form of the client property, as set through operation settings (#3690).
+        Assert.assertEquals(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.convertOperationSettingValue("None"),
+                Collections.singletonList(ClientFaultCause.None));
+        Assert.assertEquals(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE
+                        .convertOperationSettingValue("NoHttpResponse, ConnectTimeout"),
+                Arrays.asList(ClientFaultCause.NoHttpResponse, ClientFaultCause.ConnectTimeout));
+        Assert.assertEquals(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE
+                        .convertOperationSettingValue(Arrays.asList("ConnectTimeout")),
+                Collections.singletonList(ClientFaultCause.ConnectTimeout));
+        Assert.assertEquals(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE
+                        .convertOperationSettingValue(Collections.singletonList(ClientFaultCause.None)),
+                Collections.singletonList(ClientFaultCause.None));
+
+        Assert.assertEquals(ClientConfigProperties.RETRY_ON_FAILURE.convertOperationSettingValue("0"), Integer.valueOf(0));
+        Assert.assertEquals(ClientConfigProperties.RETRY_ON_FAILURE.convertOperationSettingValue(0L), Integer.valueOf(0));
+        Assert.assertEquals(ClientConfigProperties.RETRY_ON_FAILURE.convertOperationSettingValue(2), Integer.valueOf(2));
+        Assert.assertEquals(ClientConfigProperties.COMPRESS_SERVER_RESPONSE
+                .convertOperationSettingValue("false"), Boolean.FALSE);
+        Assert.assertEquals(ClientConfigProperties.COMPRESS_SERVER_RESPONSE
+                .convertOperationSettingValue(Boolean.TRUE), Boolean.TRUE);
+        Assert.assertNull(ClientConfigProperties.RETRY_ON_FAILURE.convertOperationSettingValue(null));
+    }
+
+    @Test(groups = {"unit"})
+    public void testConvertOperationSettingValueRejectsInvalidValues() {
+        ClientException e = Assert.expectThrows(ClientException.class,
+                () -> ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.convertOperationSettingValue("NoSuchCause"));
+        Assert.assertTrue(e.getMessage().contains("client_retry_on_failures"), e.getMessage());
+        Assert.assertTrue(e.getCause() instanceof IllegalArgumentException);
+
+        e = Assert.expectThrows(ClientException.class,
+                () -> ClientConfigProperties.RETRY_ON_FAILURE.convertOperationSettingValue("abc"));
+        Assert.assertTrue(e.getMessage().contains("retry"), e.getMessage());
+        Assert.assertTrue(e.getCause() instanceof NumberFormatException);
+
+        Assert.expectThrows(ClientException.class,
+                () -> ClientConfigProperties.RETRY_ON_FAILURE.convertOperationSettingValue(1.5d));
+        Assert.expectThrows(ClientException.class,
+                () -> ClientConfigProperties.COMPRESS_SERVER_RESPONSE.convertOperationSettingValue("maybe"));
+        Assert.expectThrows(ClientException.class,
+                () -> ClientConfigProperties.COMPRESS_SERVER_RESPONSE.convertOperationSettingValue(1));
+    }
 }

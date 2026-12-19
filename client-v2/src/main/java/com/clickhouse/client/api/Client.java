@@ -2975,7 +2975,14 @@ public class Client implements AutoCloseable {
         Map<String, Object> requestSettings = new HashMap<>(configuration);
         session.applyTo(requestSettings);
         credentialsManager.applyCredentials(requestSettings);
-        requestSettings.putAll(opSettings);
+        for (Map.Entry<String, Object> setting : opSettings.entrySet()) {
+            ClientConfigProperties property = ClientConfigProperties.byKey(setting.getKey());
+            // A known client property must have the type of the parsed client configuration it replaces:
+            // convert a string or number form here, before the request, instead of letting a later cast
+            // fail with a ClassCastException that hides the error of the request (see #3690).
+            requestSettings.put(setting.getKey(), property == null ? setting.getValue()
+                    : property.convertOperationSettingValue(setting.getValue()));
+        }
         return requestSettings;
     }
 
