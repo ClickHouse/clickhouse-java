@@ -53,5 +53,11 @@ public class StatementImplTest {
         Assert.assertEquals(StatementImpl.escapedSQLToNative("SELECT{fn ABS(-1)"), "SELECT{fn ABS(-1)");
         Assert.assertEquals(StatementImpl.escapedSQLToNative("SELECT{fn  ABS(-1)"), "SELECT{fn  ABS(-1)");
         Assert.assertEquals(StatementImpl.escapedSQLToNative("{fn  ABS(-1)"), "{fn  ABS(-1)");
+        // A closed inner escape must not leak its separator flag into the restore
+        // of an unclosed outer escape
+        Assert.assertEquals(StatementImpl.escapedSQLToNative("SELECT{fn CONCAT({fn UCASE('a')},'b')"),
+                "SELECT{fn CONCAT(UCASE('a'),'b')");
+        Assert.assertEquals(StatementImpl.escapedSQLToNative("SELECT {fn CONCAT(x{fn UCASE('a')})"),
+                "SELECT {fn CONCAT(x UCASE('a'))");
     }
 }

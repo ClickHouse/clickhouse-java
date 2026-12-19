@@ -168,6 +168,9 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
                     sb.append(ch);
                     i++;
                 } else {
+                    // The escape is closed, so its separator flag must not leak into the
+                    // restore of an unclosed outer escape
+                    separatorInserted.pop();
                     // Dropped closing brace of a function escape: keep the token boundary it made, so
                     // {fn ABS(-2) -}-- x does not turn the '-' into part of a comment (--- x).
                     i++;
