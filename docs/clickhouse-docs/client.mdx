@@ -1277,6 +1277,63 @@ try (QueryResponse response = client.query("SELECT * FROM my_table").get()) {
 }
 ```
 
+### Reading Values as Primitives {#reading-primitives}
+
+`RowBinaryPrimitiveReader` reads a `RowBinaryWithNamesAndTypes` response and returns each value as a Java primitive, as the value is in the stream. It creates no Java object for a value, does not convert types and does not use a time zone. Use it when your application writes the values into its own row or column format, for example in a connector for a query engine. For other applications, `ClickHouseBinaryFormatReader` is easier to use.
+
+`client.createRowBinaryPrimitiveReader(response)` reads the header of the response. Your application then reads the values of each row in the order of the columns of `getSchema()`, and converts them. `isAtEnd()` is the only signal of the end of the result: call it between two rows.
+
+```java
+try (QueryResponse response = client.query("SELECT id, name, created_at FROM events").get()) {
+    RowBinaryPrimitiveReader in = client.createRowBinaryPrimitiveReader(response);
+    // in.getSchema(): id UInt64, name String, created_at DateTime64(3)
+    while (!in.isAtEnd()) {
+        long id = in.readLongLE();                   // UInt64: the raw bits
+        byte[] name = in.readBytes(in.readVarInt()); // String: the length, then the UTF-8 bytes
+        long createdAt = in.readLongLE();            // DateTime64(3): milliseconds since 1970-01-01 00:00:00 UTC
+        // write the values to the row of the application
+    }
+}
+```
+
+| Call | Java type | ClickHouse types |
+|------|-----------|------------------|
+| `readByte()` | `byte` | `Int8`, `Bool` (0 or 1), `Enum8` (code), `Nullable` flag (1 = null) |
+| `readUnsignedByte()` | `short` | `UInt8` |
+| `readShortLE()` | `short` | `Int16`, `Enum16` (code) |
+| `readUnsignedShortLE()` | `int` | `UInt16`, `Date` (days since 1970-01-01) |
+| `readIntLE()` | `int` | `Int32`, `Date32` (days since 1970-01-01), `Decimal` with precision 1 to 9 (unscaled value) |
+| `readUnsignedIntLE()` | `long` | `UInt32`, `DateTime` (seconds since 1970-01-01 00:00:00 UTC), `IPv4` |
+| `readLongLE()` | `long` | `Int64`, `UInt64` (raw bits), `DateTime64(p)` (ticks of 10<sup>-p</sup> seconds), `Decimal` with precision 10 to 18 (unscaled value), `UUID` (2 calls: the high bits, then the low bits) |
+| 2 or 4 calls of `readLongLE()` | `long` for each word, the low word first | `Int128`, `UInt128`, `Decimal` with precision 19 to 38 (2 words); `Int256`, `UInt256`, `Decimal` with precision 39 to 76 (4 words) |
+| `readFloatLE()` | `float` | `Float32` |
+| `readDoubleLE()` | `double` | `Float64` |
+| `readVarInt()` | `int` | The length of a `String`, the item count of an `Array` or a `Map` |
+| `readBytes(int)`, `readBytes(byte[], int, int)` | `byte[]` | `String`, `FixedString(N)`, `IPv6` (16 bytes, big-endian) |
+
+A call for an unsigned type returns the next wider Java type, so its result is not negative. `UInt64` has no wider primitive type: a value of 2<sup>63</sup> or more is negative. `readBytes(int)` returns a new array that belongs to your application.
+
+- `Nullable(T)`: read the flag, then `T` if the flag is 0.
+- `Array(T)` and `Map(K, V)`: `readVarInt()` gives the item count. Then read each `T`, or each `K` and `V`.
+- `Tuple(...)`: read its fields in order. `LowCardinality(T)`: read it as `T`.
+
+For a value of a type that your application does not decode (for example `JSON`, `Variant`, `Dynamic`, `Time` or a geo type), `RowBinaryObjectDecoder` reads that one value from the same reader and returns the Java object that `ClickHouseBinaryFormatReader#readValue` returns for the column type. The next value starts at the position of the reader. `RowBinaryObjectDecoder` takes the time zone, the `JSON` layout and `binary_string_support` from the settings of the response. To use the type hints of the client, give them to its second constructor.
+
+```java
+RowBinaryPrimitiveReader in = client.createRowBinaryPrimitiveReader(response);
+RowBinaryObjectDecoder objects = new RowBinaryObjectDecoder(response.getSettings());
+ClickHouseColumn payloadColumn = in.getSchema().getColumnByName("payload");
+while (!in.isAtEnd()) {
+    long id = in.readLongLE();                                          // Int64
+    Map<String, Object> payload = objects.readValue(in, payloadColumn);  // JSON
+    long createdAt = in.readLongLE();                                   // DateTime64(3)
+}
+```
+
+**Errors.** The result ends correctly only between two rows. A stream that ends in a value causes an `EOFException`, and a failure of the stream is thrown, also from `isAtEnd()`. After a call throws an `IOException`, the reader cannot continue: each subsequent call that needs bytes of the stream throws the same exception. `RowBinaryObjectDecoder#readValue` throws the same `IOException` when the stream ends in the value or fails, and a `ClientException` when the bytes are not a value of the column that the client can read. After an exception from `readValue`, do not read from the reader again.
+
+**Limitations.** The reader supports only the `RowBinaryWithNamesAndTypes` format (the default format of the client): `createRowBinaryPrimitiveReader` throws `IllegalArgumentException` for a response in a different format. The reader does not close the stream: close the `QueryResponse`. It is not thread-safe.
+
 ### Reading Totals of `WITH TOTALS` Queries {#reading-totals}
 
 The server writes the totals row of a `GROUP BY ... WITH TOTALS` query only in some formats (see [WITH TOTALS modifier](/reference/statements/select/group-by#with-totals-modifier)). Many formats do not have it, for example the `RowBinary` formats, `Native` and `JSONEachRow`. When the format has no totals row, the result has only the group rows, and the client does not raise an error.
