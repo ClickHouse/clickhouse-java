@@ -1624,6 +1624,73 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
     }
 
     @Test(groups = {"integration"})
+    public void testMapParameter() throws Exception {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        map.put("k", 1);
+        map.put("j", 2);
+
+        try (Connection conn = getJdbcConnection()) {
+            // Map as an SQL expression outside INSERT ... VALUES
+            try (PreparedStatement stmt = conn.prepareStatement("SELECT CAST(? AS Map(String, Int32))")) {
+                stmt.setObject(1, map);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getObject(1) instanceof Map, "Map value is expected");
+                    assertEquals(rs.getObject(1), map);
+                    assertFalse(rs.next());
+                }
+            }
+
+            // Empty map as an SQL expression
+            try (PreparedStatement stmt = conn.prepareStatement("SELECT CAST(? AS Map(String, Int32))")) {
+                stmt.setObject(1, new LinkedHashMap<String, Integer>());
+                try (ResultSet rs = stmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertTrue(rs.getObject(1) instanceof Map, "Map value is expected");
+                    assertEquals(rs.getObject(1), new LinkedHashMap<String, Integer>());
+                    assertFalse(rs.next());
+                }
+            }
+
+            // Map as a function argument
+            try (PreparedStatement stmt = conn.prepareStatement("SELECT mapKeys(?)")) {
+                stmt.setObject(1, map);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(Arrays.asList((Object[]) rs.getArray(1).getArray()), Arrays.asList("k", "j"));
+                    assertFalse(rs.next());
+                }
+            }
+
+            // Map in INSERT ... SELECT, read back from a Map column
+            final String table = tablePrefix() + "map_parameter";
+            try (Statement ddl = conn.createStatement()) {
+                ddl.execute("DROP TABLE IF EXISTS " + table + " SYNC");
+                // No explicit engine: in cluster mode the test database defaults to a replicated
+                // engine, so the row is visible on every replica behind the load balancer.
+                ddl.execute("CREATE TABLE " + table + " (id Int32, m Map(String, Int32)) ORDER BY id");
+            }
+            try {
+                waitForTableOnAllReplicas(table);
+                try (PreparedStatement stmt = conn.prepareStatement("INSERT INTO " + table + " SELECT 1, ?")) {
+                    stmt.setObject(1, map);
+                    assertEquals(stmt.executeUpdate(), 1);
+                }
+
+                try (Statement stmt = conn.createStatement();
+                     ResultSet rs = stmt.executeQuery("SELECT id, m FROM " + table + " WHERE m['k'] = 1")) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getInt(1), 1);
+                    assertEquals(rs.getObject(2), map);
+                    assertFalse(rs.next());
+                }
+            } finally {
+                runQuery("DROP TABLE IF EXISTS " + table + " SYNC");
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testSetAsciiStream() throws Exception {
         final String value = "Some long string with '' to check quote escaping";
         try (Connection conn = getJdbcConnection()) {
