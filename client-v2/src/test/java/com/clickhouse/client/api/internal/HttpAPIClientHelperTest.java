@@ -567,6 +567,37 @@ public class HttpAPIClientHelperTest {
                 "an insert body is compressed, so the request must declare the content encoding");
     }
 
+    /**
+     * Apache HttpClient closes its whole connection manager when an {@link Error} escapes while it writes a
+     * request body. The client must preserve and rethrow the original error without letting it cross the Apache
+     * execution boundary, so a failure of one streaming insert does not make every later request fail.
+     */
+    @Test
+    public void testRequestBodyErrorDoesNotCloseConnectionPool() throws Exception {
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort()
+                .notifier(new ConsoleNotifier(false)));
+        HttpAPIClientHelper helper = newHelper();
+        try {
+            server.start();
+            server.stubFor(WireMock.post(WireMock.anyUrl()).willReturn(WireMock.ok()));
+            Endpoint endpoint = new HttpEndpoint("localhost", server.port(), false, "/");
+            AssertionError expected = new AssertionError("request body failed");
+
+            AssertionError thrown = Assert.expectThrows(AssertionError.class,
+                    () -> helper.executeRequest(helper.createRequest(endpoint, new HashMap<>(), out -> {
+                        throw expected;
+                    })));
+            assertSame(thrown, expected, "the caller must receive the original Error instance");
+
+            helper.executeRequest(helper.createRequest(endpoint, new HashMap<>(), "SELECT 1")).close();
+            server.verify(1, WireMock.postRequestedFor(WireMock.anyUrl())
+                    .withRequestBody(WireMock.equalTo("SELECT 1")));
+        } finally {
+            helper.close();
+            server.stop();
+        }
+    }
+
     private static HttpAPIClientHelper newHelper() {
         return HttpAPIClientHelperFactory.newHelper(new HashMap<>(), LZ4Factory.fastestInstance());
     }
