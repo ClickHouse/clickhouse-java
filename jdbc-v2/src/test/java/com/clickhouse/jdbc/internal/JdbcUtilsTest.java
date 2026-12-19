@@ -40,6 +40,31 @@ public class JdbcUtilsTest {
         assertEquals(JdbcUtils.convert(1.0d, BigDecimal.class), new BigDecimal("1.0"));
     }
 
+    @Test(groups = {"unit"})
+    public void testConvertEnumValueUsesNumberForBooleanAndNumericTargets() throws SQLException {
+        // Member names deliberately disagree with their numbers: conversion must use the number,
+        // as getBoolean/getInt do, not the name returned by EnumValue.toString().
+        BinaryStreamReader.EnumValue inactive = new BinaryStreamReader.EnumValue("inactive", 0);
+        BinaryStreamReader.EnumValue falseNamed = new BinaryStreamReader.EnumValue("false", 1);
+
+        assertEquals(JdbcUtils.convert(inactive, Boolean.class), Boolean.FALSE);
+        assertEquals(JdbcUtils.convert(inactive, boolean.class), Boolean.FALSE);
+        assertEquals(JdbcUtils.convert(falseNamed, Boolean.class), Boolean.TRUE);
+
+        assertEquals(JdbcUtils.convert(inactive, Integer.class), Integer.valueOf(0));
+        assertEquals(JdbcUtils.convert(falseNamed, Byte.class), Byte.valueOf((byte) 1));
+        assertEquals(JdbcUtils.convert(falseNamed, Short.class), Short.valueOf((short) 1));
+        assertEquals(JdbcUtils.convert(falseNamed, Long.class), Long.valueOf(1L));
+        assertEquals(JdbcUtils.convert(falseNamed, Float.class), Float.valueOf(1.0f));
+        assertEquals(JdbcUtils.convert(falseNamed, Double.class), Double.valueOf(1.0d));
+        assertEquals(JdbcUtils.convert(falseNamed, BigDecimal.class), BigDecimal.valueOf(1L));
+        assertEquals(JdbcUtils.convert(falseNamed, BigInteger.class), BigInteger.valueOf(1L));
+
+        // String target keeps returning the member name.
+        assertEquals(JdbcUtils.convert(inactive, String.class), "inactive");
+        assertEquals(JdbcUtils.convert(falseNamed, String.class), "false");
+    }
+
 
     @Test(groups = {"unit"})
     public void testConvertToArray() throws Exception {
