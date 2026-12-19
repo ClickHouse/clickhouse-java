@@ -24,7 +24,6 @@ import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
 import com.clickhouse.client.api.internal.ServerSettings;
-import com.clickhouse.client.api.internal.SslContextProvider;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
@@ -436,7 +435,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
         String[] defaultProtocols = SSLContext.getDefault().getDefaultSSLParameters().getProtocols();
         if (defaultProtocols == null || !Arrays.asList(defaultProtocols).contains("TLSv1.3")) {
-            throw new SkipException("TLS 1.3 is not a TLS client default of Java " + System.getProperty("java.version"));
+            throw new SkipException("TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
         }
         try (TlsSocketObserver observer = new TlsSocketObserver(false)) {
             querySecureServer();
@@ -455,6 +455,28 @@ public class HttpTransportTests extends BaseIntegrationTest {
         if (isCloud()) {
             throw new SkipException("Test uses a self-signed certificate, not applicable to cloud");
         }
+        hybridDefaultGroupsOrSkip();
+        try (TlsSocketObserver observer = new TlsSocketObserver(true)) {
+            try {
+                querySecureServer();
+            } catch (ClientException e) {
+                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof SSLException) {
+                        throw new AssertionError("A TLS 1.3 handshake that offers only " + HYBRID_GROUP
+                                + " failed (ClickHouse servers have this group from 25.11 and 25.8.23)", e);
+                    }
+                }
+                throw e;
+            }
+            observer.assertSockets(new String[]{HYBRID_GROUP});
+        }
+    }
+
+    /**
+     * Returns the default named groups of the TLS clients of the JDK, or skips the test when they do not offer
+     * {@link #HYBRID_GROUP} with TLS 1.3.
+     */
+    private static String[] hybridDefaultGroupsOrSkip() throws Exception {
         SSLParameters defaults = SSLContext.getDefault().getDefaultSSLParameters();
         String[] defaultGroups = null;
         try {
@@ -468,20 +490,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             throw new SkipException(HYBRID_GROUP + " with TLS 1.3 is not a TLS client default of Java "
                     + System.getProperty("java.version"));
         }
-        try (TlsSocketObserver observer = new TlsSocketObserver(true)) {
-            try {
-                querySecureServer();
-            } catch (ClientException e) {
-                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof SSLException) {
-                        throw new AssertionError("The server did not accept a TLS 1.3 connection that offers only "
-                                + HYBRID_GROUP + " (ClickHouse supports this group from 25.11 and 25.8.23)", e);
-                    }
-                }
-                throw e;
-            }
-            observer.assertSockets(new String[]{HYBRID_GROUP});
-        }
+        return defaultGroups;
     }
 
     private void querySecureServer() {
@@ -525,14 +534,21 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
 
         void assertSockets(String[] namedGroups) throws ReflectiveOperationException {
-            Assert.assertFalse(sockets.isEmpty(), "The client made no TLS socket");
+            int handshakes = 0;
             for (SSLSocket socket : sockets) {
-                Assert.assertEquals(socket.getSession().getProtocol(), "TLSv1.3");
                 if (namedGroups != null) {
-                    Assert.assertEquals((String[]) SSLParameters.class.getMethod("getNamedGroups")
-                            .invoke(socket.getSSLParameters()), namedGroups);
+                    Assert.assertEquals(Arrays.toString((String[]) SSLParameters.class.getMethod("getNamedGroups")
+                            .invoke(socket.getSSLParameters())), Arrays.toString(namedGroups),
+                            "Named groups of a socket of the client");
                 }
+                String protocol = socket.getSession().getProtocol();
+                if ("NONE".equals(protocol)) {
+                    continue; // the handshake did not complete, for example with another address of the host
+                }
+                handshakes++;
+                Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
             }
+            Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake through the provider of the test");
         }
 
         @Override
@@ -3043,20 +3059,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
      */
     @Test(groups = {"integration"})
     public void testHybridPostQuantumKeyExchange() throws Exception {
-        String hybridGroup = "X25519MLKEM768";
-        SSLParameters defaults = SSLContext.getDefault().getDefaultSSLParameters();
-        String[] defaultGroups = null;
-        try {
-            defaultGroups = (String[]) SSLParameters.class.getMethod("getNamedGroups").invoke(defaults);
-        } catch (NoSuchMethodException e) {
-            // Java 8 to 19: SSLParameters has no named groups
-        }
-        if (defaultGroups == null || defaults.getProtocols() == null
-                || !Arrays.asList(defaultGroups).contains(hybridGroup)
-                || !Arrays.asList(defaults.getProtocols()).contains("TLSv1.3")) {
-            throw new SkipException(hybridGroup + " with TLS 1.3 is not a TLS client default of Java "
-                    + System.getProperty("java.version"));
-        }
+        String hybridGroup = HYBRID_GROUP;
+        String[] defaultGroups = hybridDefaultGroupsOrSkip();
         Method setNamedGroups = SSLParameters.class.getMethod("setNamedGroups", String[].class);
         InetAddress loopback = InetAddress.getLoopbackAddress();
         String host = loopback.getHostAddress();
