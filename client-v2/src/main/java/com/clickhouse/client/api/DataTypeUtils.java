@@ -393,7 +393,7 @@ public class DataTypeUtils {
     private static final long MAX_EPOCH_SECONDS_WITHOUT_OVERFLOW = (Long.MAX_VALUE - Integer.MAX_VALUE) / 1_000_000_000L;
 
     public static String toUnixTimestampString(long seconds, int nanos) {
-        if (seconds <= MAX_EPOCH_SECONDS_WITHOUT_OVERFLOW) {
+        if (seconds >= -MAX_EPOCH_SECONDS_WITHOUT_OVERFLOW && seconds <= MAX_EPOCH_SECONDS_WITHOUT_OVERFLOW) {
             return String.valueOf(TimeUnit.SECONDS.toNanos(seconds) + nanos);
         } else {
             return BigInteger.valueOf(seconds).multiply(NANOS_IN_SECOND).add(BigInteger.valueOf(nanos)).toString();
