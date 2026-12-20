@@ -103,7 +103,7 @@ public class ClickHouseLongValue implements ClickHouseValue {
             if (value == null) {
                 resetToNullOrEmpty();
             } else if (value.isEmpty()) {
-                resetToDefault();
+                resetToNullOrEmpty();
             } else {
                 set(false, Long.parseUnsignedLong(value));
             }
@@ -405,7 +405,7 @@ public class ClickHouseLongValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(false, Long.parseLong(value));
         }

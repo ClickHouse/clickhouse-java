@@ -89,7 +89,7 @@ public class ClickHouseByteValue implements ClickHouseValue {
             if (value == null) {
                 resetToNullOrEmpty();
             } else if (value.isEmpty()) {
-                resetToDefault();
+                resetToNullOrEmpty();
             } else {
                 set(false, UnsignedByte.valueOf(value).byteValue());
             }
@@ -386,7 +386,7 @@ public class ClickHouseByteValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(false, Byte.parseByte(value));
         }

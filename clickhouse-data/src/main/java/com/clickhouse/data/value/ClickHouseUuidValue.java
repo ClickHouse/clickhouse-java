@@ -239,7 +239,7 @@ public class ClickHouseUuidValue extends ClickHouseObjectValue<UUID> {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(UUID.fromString(value));
         }

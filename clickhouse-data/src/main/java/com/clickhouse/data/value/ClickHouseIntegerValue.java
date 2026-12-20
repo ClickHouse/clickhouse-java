@@ -88,7 +88,7 @@ public class ClickHouseIntegerValue implements ClickHouseValue {
             if (value == null) {
                 resetToNullOrEmpty();
             } else if (value.isEmpty()) {
-                resetToDefault();
+                resetToNullOrEmpty();
             } else {
                 set(false, Integer.parseUnsignedInt(value));
             }
@@ -359,7 +359,7 @@ public class ClickHouseIntegerValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(false, Integer.parseInt(value));
         }

@@ -89,7 +89,7 @@ public class ClickHouseShortValue implements ClickHouseValue {
             if (value == null) {
                 resetToNullOrEmpty();
             } else if (value.isEmpty()) {
-                resetToDefault();
+                resetToNullOrEmpty();
             } else {
                 set(false, UnsignedShort.valueOf(value).shortValue());
             }
@@ -391,7 +391,7 @@ public class ClickHouseShortValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(false, Short.parseShort(value));
         }
