@@ -1374,7 +1374,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
     @DataProvider(name = "insertTargetNames")
     Object[][] insertTargetNames() {
         boolean threePartNames = isVersionMatch("[26.12,)");
-        // {INSERT target, databases, tables (the first one gets the row), the error of the insert (null: no error)}
+        // {INSERT target, databases, tables (the first one gets the row; the others have an Int64 column),
+        // the error of the insert (null: no error)}
         Object[][] targets = {
                 {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, null},
                 {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, null},
@@ -1385,7 +1386,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, null},
                 {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, null},
                 {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, null},
-                {"wq.d%s.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"},
+                {"wq_%s.d.t", new String[]{"`wq_%s.d`"}, new String[]{"`wq_%s.d`.t"},
                         threePartNames ? "UNKNOWN_DATABASE" : "SYNTAX_ERROR"},
                 {"wq_%s.d.t", new String[]{"wq_%s", "`wq_%s.d`"}, new String[]{"wq_%s.`d.t`", "`wq_%s.d`.t"},
                         threePartNames ? null : "SYNTAX_ERROR"},
@@ -1414,10 +1415,11 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     stmt.execute("CREATE DATABASE " + String.format(database, suffix) + onCluster());
                 }
                 int tablesInTestDatabase = 0;
-                for (String table : tables) {
+                for (int i = 0; i < tables.length; i++) {
+                    String table = tables[i];
                     boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
                     stmt.execute("CREATE TABLE " + String.format(table, suffix) + (inOtherDatabase ? onCluster() : "")
-                            + " (id Int32) ORDER BY ()");
+                            + (i == 0 ? " (id Int32)" : " (id Int64)") + " ORDER BY ()");
                     if (!inOtherDatabase) {
                         tablesInTestDatabase++;
                     }
