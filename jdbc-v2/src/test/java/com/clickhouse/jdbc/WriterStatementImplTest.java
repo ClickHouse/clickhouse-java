@@ -1373,7 +1373,6 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "insertTargetNames")
     Object[][] insertTargetNames() {
-        // From 26.12 the server reads a.b.c as database a, table `b.c`. Older servers reject it.
         boolean threePartNames = isVersionMatch("[26.12,)");
         // {INSERT target, databases, tables (the first one gets the row), the error of the insert (null: no error)}
         Object[][] targets = {
