@@ -50,7 +50,7 @@ public class ArrayResultSet implements ResultSet {
     private int fetchDirection = ResultSet.FETCH_FORWARD;
     private int fetchSize = 0;
     private boolean wasNull = false;
-    private Map<Class<?>, Function<Object, Object>> converterMap;
+    private final Map<Class<?>, Function<Object, Object>> componentConverters;
     private final Map<Class<?>, Function<Object, Object>> indexConverterMap;
     private final ClickHouseDataType componentDataType;
     private final Class<?> defaultClass;
@@ -81,6 +81,10 @@ public class ArrayResultSet implements ResultSet {
                 , "", "", "", JdbcUtils.DATA_TYPE_CLASS_MAP, java.util.Collections.emptyMap());
         this.componentDataType = valueColumn.getDataType();
         this.defaultClass = JdbcUtils.DATA_TYPE_CLASS_MAP.get(componentDataType);
+        Class<?> componentClass = array.getClass().getComponentType();
+        this.componentConverters = componentClass == Object.class
+                ? null
+                : defaultValueConverters.getConvertersForType(componentClass);
         indexConverterMap = defaultValueConverters.getConvertersForType(Integer.class);
     }
 
@@ -129,15 +133,11 @@ public class ArrayResultSet implements ResultSet {
         }
     }
 
-    private Map<Class<?>, Function<Object, Object>> initValueConverterMapIfNeeded(Object nonNullValue) {
-        if (converterMap == null) {
-            if (array.getClass().getComponentType() == Object.class) {
-                converterMap = defaultValueConverters.getConvertersForType(nonNullValue.getClass());
-            } else {
-                converterMap = defaultValueConverters.getConvertersForType(array.getClass().getComponentType());
-            }
-        }
-        return converterMap;
+    private Map<Class<?>, Function<Object, Object>> getValueConverters(Object nonNullValue) {
+        // An Object[] can hold a different Java type in every row.
+        return componentConverters == null
+                ? defaultValueConverters.getConvertersForType(nonNullValue.getClass())
+                : componentConverters;
     }
 
     private Object convertValue(Object value, Class<?> targetType, Map<Class<?>, Function<Object, Object>> valueConverterMap) throws SQLException {
@@ -175,7 +175,7 @@ public class ArrayResultSet implements ResultSet {
                 return new com.clickhouse.jdbc.types.Array(elementColumn(column), JdbcUtils.arrayToObjectArray(value),
                         multiDimensionalElementType);
             } else {
-                Map<Class<?>, Function<Object, Object>> valueConverterMap = initValueConverterMapIfNeeded(value);
+                Map<Class<?>, Function<Object, Object>> valueConverterMap = getValueConverters(value);
                 return convertValue(value, type, valueConverterMap);
             }
         }
