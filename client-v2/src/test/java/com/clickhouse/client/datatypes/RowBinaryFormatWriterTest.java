@@ -46,6 +46,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static org.testng.Assert.assertEquals;
 
 public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
@@ -112,6 +113,7 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + tableName, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
         client.execute(createTableSQL, settings).get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS);
+        waitForTableOnAllReplicas(client, tableName);
     }
 
     private static void assertEqualsKinda(Object actual, Object expected) {

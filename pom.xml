@@ -75,7 +75,7 @@
     </ciManagement>
     
     <properties>
-        <revision>0.12.0-rc1-SNAPSHOT</revision>
+        <revision>0.0.0-SNAPSHOT</revision>
         <project.current.year>2026</project.current.year>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -88,6 +88,7 @@
         <brotli.version>0.1.2</brotli.version>
         <brotli4j.version>1.24.0</brotli4j.version>
         <caffeine.version>3.1.7</caffeine.version>
+        <commons-codec.version>1.23.0</commons-codec.version>
         <compress.version>1.28.0</compress.version>
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <dnsjava.version>3.6.0</dnsjava.version>
@@ -157,6 +158,8 @@
         <skipTests>false</skipTests>
         <skipITs>${skipTests}</skipITs>
         <skipUTs>${skipTests}</skipUTs>
+        <maven.test.redirectTestOutputToFile>true</maven.test.redirectTestOutputToFile>
+        <testng.verbose>0</testng.verbose>
 
         <sonar.projectKey>ClickHouse_clickhouse-jdbc</sonar.projectKey>
         <sonar.moduleKey>${project.artifactId}</sonar.moduleKey>
@@ -186,6 +189,12 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-compress</artifactId>
                 <version>${compress.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>commons-codec</groupId>
+                <artifactId>commons-codec</artifactId>
+                <version>${commons-codec.version}</version>
             </dependency>
 
             <dependency>
@@ -446,7 +455,13 @@
                         <skipITs>${skipITs}</skipITs>
                         <useSystemClassLoader>true</useSystemClassLoader>
                         <useModulePath>false</useModulePath>
-                        <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                        <redirectTestOutputToFile>${maven.test.redirectTestOutputToFile}</redirectTestOutputToFile>
+                        <properties>
+                            <property>
+                                <name>surefire.testng.verbose</name>
+                                <value>${testng.verbose}</value>
+                            </property>
+                        </properties>
                     </configuration>
                     <executions>
                         <execution>
@@ -468,7 +483,13 @@
                         <excludedGroups>integration</excludedGroups>
                         <skipTests>${skipUTs}</skipTests>
                         <useModulePath>false</useModulePath>
-                        <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                        <redirectTestOutputToFile>${maven.test.redirectTestOutputToFile}</redirectTestOutputToFile>
+                        <properties>
+                            <property>
+                                <name>surefire.testng.verbose</name>
+                                <value>${testng.verbose}</value>
+                            </property>
+                        </properties>
                     </configuration>
                 </plugin>
                 <plugin>
@@ -955,7 +976,7 @@
                     <plugin>
                         <groupId>org.sonatype.central</groupId>
                         <artifactId>central-publishing-maven-plugin</artifactId>
-                        <version>0.8.0</version>
+                        <version>0.12.0</version>
                         <extensions>true</extensions>
                         <configuration>
                             <publishingServerId>central</publishingServerId>

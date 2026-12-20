@@ -238,11 +238,92 @@ public class TsvRendererTest {
         assertEquals(render(type, value), expected);
     }
 
+    @DataProvider
+    public Object[][] trimmedFixedStrings() {
+        // jdbc-v2 gives the text of a FixedString column without the trailing zero bytes. The server writes all N
+        // bytes.
+        return new Object[][] {
+                {"FixedString(4)", "ab", "ab\\0\\0"},
+                {"Nullable(FixedString(3))", "é", "é\\0"},
+                {"LowCardinality(FixedString(2))", "", "\\0\\0"},
+                {"LowCardinality(Nullable(FixedString(2)))", "z", "z\\0"},
+                {"SimpleAggregateFunction(any, Nullable(FixedString(3)))", "w", "w\\0\\0"},
+                {"Nullable(FixedString(2))", null, "\\N"},
+                {"FixedString(4)", "\0a", "\\0a\\0\\0"},
+                // A value of N bytes gets no more zero bytes.
+                {"FixedString(4)", "ab\0\0", "ab\\0\\0"},
+                // A value of more than N bytes is not cut. (Bytes that are not valid UTF-8 read as U+FFFD, 3 bytes;
+                // the server writes the original bytes: [string-invalid-utf8] in allowlist.txt.)
+                {"FixedString(2)", "\uFFFDa", "\uFFFDa"},
+                // A FixedString value in a container keeps its N bytes in jdbc-v2. A String member of a Variant and
+                // a String column get no zero bytes.
+                {"Array(FixedString(3))", Arrays.asList("x\0\0", null), "['x\\0\\0',NULL]"},
+                {"Variant(FixedString(4), String, UInt8)", "ab", "ab"},
+                {"String", "ab", "ab"},
+        };
+    }
+
+    @Test(dataProvider = "trimmedFixedStrings")
+    public void testRenderTrimmedFixedString(String type, Object value, String expected) {
+        TsvOutput out = new TsvOutput();
+        new TsvRenderer(type, true).render(out, value, false);
+        assertEquals(out.toString(), expected);
+    }
+
+    @Test
+    public void testRenderFixedStringOfClient() {
+        // client-v2 gives all N bytes. A shorter value is written as the client gives it, so that the diff shows it.
+        assertEquals(render("FixedString(4)", "ab\0\0"), "ab\\0\\0");
+        assertEquals(render("FixedString(4)", "ab"), "ab");
+    }
+
     @Test
     public void testRenderRaw() {
         TsvOutput out = new TsvOutput();
         new TsvRenderer("Nullable(String)").render(out, "a\tb", true);
         assertEquals(out.toString(), "a\tb");
+        out = new TsvOutput();
+        new TsvRenderer("Nullable(FixedString(4))", true).render(out, "a\tb", true);
+        assertEquals(out.toString(), "a\tb\0");
+    }
+
+    @DataProvider
+    public Object[][] rawValues() {
+        // The expected text is what ClickHouse 26.10 writes for FORMAT TSVRaw and for FORMAT TSV.
+        BinaryStreamReader.EnumValue quote = new BinaryStreamReader.EnumValue("a'b", 1);
+        return new Object[][] {
+                {"SimpleAggregateFunction(any, String)", "a\tb", "a\tb", "a\\tb"},
+                {"SimpleAggregateFunction(anyLast, Nullable(String))", "c\\d", "c\\d", "c\\\\d"},
+                {"SimpleAggregateFunction(any, LowCardinality(String))", "e\nf", "e\nf", "e\\nf"},
+                {"SimpleAggregateFunction(max, FixedString(3))", "g\th", "g\th", "g\\th"},
+                {"SimpleAggregateFunction(any, LowCardinality(Nullable(String)))", "i'j", "i'j", "i\\'j"},
+                {"Nullable(Enum8('a\\'b' = 1))", quote, "a'b", "a\\'b"},
+                {"Nullable(Enum16('a\\'b' = 300))", new BinaryStreamReader.EnumValue("a'b", 300), "a'b", "a\\'b"},
+                {"SimpleAggregateFunction(any, Enum8('a\\'b' = 1))", quote, "a'b", "a\\'b"},
+                // jdbc-v2 gives the label of an Enum as a String.
+                {"SimpleAggregateFunction(any, Enum8('a\\'b' = 1))", "a'b", "a'b", "a\\'b"},
+                {"Variant(String, UInt8)", "a\tb", "a\tb", "a\\tb"},
+                {"Variant(FixedString(3), UInt8)", "c\\d", "c\\d", "c\\\\d"},
+                // Contrast: the values that are not top-level strings are written as in TSV.
+                {"Variant(String, UInt8)", (short) 1, "1", "1"},
+                {"SimpleAggregateFunction(sum, UInt64)", BigInteger.valueOf(5), "5", "5"},
+                {"SimpleAggregateFunction(any, Nullable(String))", null, "\\N", "\\N"},
+                {"Nullable(Enum8('a' = 1))", null, "\\N", "\\N"},
+                {"Array(SimpleAggregateFunction(any, String))", Arrays.asList("a\tb"), "['a\\tb']", "['a\\tb']"},
+                {"Tuple(Nullable(Enum8('a\\'b' = 1)))", new Object[] {quote}, "('a\\'b')", "('a\\'b')"},
+                {"Array(Variant(String, UInt8))", Arrays.asList("a\tb", (short) 1), "['a\\tb',1]", "['a\\tb',1]"},
+                {"Map(String, Nullable(String))", new LinkedHashMap<>(Collections.singletonMap("k\t", "v\n")),
+                        "{'k\\t':'v\\n'}", "{'k\\t':'v\\n'}"},
+        };
+    }
+
+    /** A Raw format writes a top-level string without escapes, also in a wrapper type. Nested values are escaped. */
+    @Test(dataProvider = "rawValues")
+    public void testRenderRawWrapped(String type, Object value, String raw, String escaped) {
+        TsvOutput out = new TsvOutput();
+        new TsvRenderer(type).render(out, value, true);
+        assertEquals(out.toString(), raw);
+        assertEquals(render(type, value), escaped);
     }
 
     @Test

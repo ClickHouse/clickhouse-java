@@ -449,7 +449,7 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | Self-signed server cert | `sslrootcert=/path/to/ca.crt`                                                |
 | Client certificate (mTLS) | `sslcert`, `ssl_key`, `ssl_authentication=true`                              |
 | Trust store | `trust_store`, `key_store_password`, `key_store_type`                        |
-| HTTP proxy | `proxy_type=http`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` |
+| HTTP proxy | `proxy_type=HTTP`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` |
 
 See [examples/jdbc SSLExamples](../examples/jdbc/src/main/java/com/clickhouse/examples/jdbc/SSLExamples.java) and [authentication.md](authentication.md). See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 
@@ -508,7 +508,9 @@ The response format can be configured using the `format` connection property (`C
 
 ### Usage of `JSONEachRow` in JDBC
 
-JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in and requires configuring a `JsonParserFactory`.
+JDBC V2 supports streaming `JSONEachRow` responses as standard `ResultSet` instances. This feature is opt-in, is in beta, and requires configuring a `JsonParserFactory`. The parser of the factory decides the Java class of each value.
+
+The driver has only the `JsonParserFactory` interface and the two factories (`JacksonJsonParserFactory`, `GsonJsonParserFactory`), not the JSON libraries: Jackson and Gson are `provided` dependencies. Add `com.fasterxml.jackson.core:jackson-databind` (2.11 or a later 2.x version) or `com.google.code.gson:gson` (2.8.9 or later) to the application. The `clickhouse-jdbc` `all` jar has neither library.
 
 1. **Configure Driver Properties:**
    Set `jdbc_json_parser_factory` (`DriverProperties.JSON_PARSER_FACTORY`) to the fully-qualified class name of a `JsonParserFactory` implementation (such as `JacksonJsonParserFactory` or `GsonJsonParserFactory`).
@@ -546,7 +548,12 @@ public void readJsonEachRowResultSet(Connection conn) throws Exception {
 }
 ```
 
-See also example [application in repo](../examples/jdbc-v2-json-processors).
+3. **Check the number classes of the parser:**
+   - `JacksonJsonParserFactory` reads a `Decimal` value with a fraction as `Double`, and the value can lose precision with no error. For exact values, set `clickhouse_setting_output_format_json_quote_decimals=1` and do not set `json_disable_number_quoting` (it sets that setting back to `0`), or use `GsonJsonParserFactory`.
+   - `ResultSet.getObject(...)` converts each value to the class of the type taken from the first row, so read numbers with `getBigDecimal` or `getString` (`getLong` and `getInt` do not check the range).
+   - With the `clickhouse-jdbc` `all` jar of version `0.11.3` and earlier, use `JacksonJsonParserFactory`: those jars relocate the Gson references, so `GsonJsonParserFactory` fails with `NoClassDefFoundError`.
+
+See also example [application in repo](../examples/jdbc-v2-json-processors), and the [JSONEachRow Result Sets](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#jsoneachrow) section of the JDBC docs.
 
 ### When JDBC's format contract is not enough
 
@@ -588,6 +595,7 @@ This hybrid approach allows you to use standard JDBC for simple CRUD and metadat
 <common-pitfalls>
 - **Format selection scope** — format selection can be configured via connection properties (`format=JSONEachRow` or setting `jdbc_json_parser_factory`), but standard JDBC `ResultSet` requires compatible row formats (`RowBinaryWithNamesAndTypes` or `JSONEachRow`). Other wire formats like `Native` or `Parquet` require dropping down to the Java Client.
 - **Row-oriented output only** — no column-oriented or parallel block consumption.
+- **No `WITH TOTALS` row** — a `ResultSet` has no totals row, because the server does not write it in the binary formats or `JSONEachRow`, and the driver raises no error. Use `WITH ROLLUP` (one key) or `GROUPING SETS ((key1, key2), ())` and select `grouping(...)` to find the grand total row, or read a `JSON` response through the Java Client ([Reading Totals](https://clickhouse.com/docs/integrations/language-clients/java/client#reading-totals)).
 - **Type mapping layer** may lose precision or structure for complex types.
 - **Text INSERT overhead** — default SQL-based inserts are slower than binary streaming. Use the [Java Client](integration-client.md) for maximum throughput.
 
@@ -642,6 +650,39 @@ public void readSpecialTypes(ResultSet rs) throws SQLException {
 }
 ```
 
+### PreparedStatement internals
+
+[`ConnectionImpl#prepareStatement`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/ConnectionImpl.java) selects how the `?` values are sent:
+- [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) sends the rows in RowBinary format. The driver uses it only when `beta.row_binary_for_simple_insert=true` and the statement is an `INSERT INTO <table> [(columns)] VALUES (?, ...)` with one `VALUES` list of only `?` values, into a table (not a table function).
+- [`PreparedStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/PreparedStatementImpl.java) puts the `?` values into the SQL text on the client side. The driver uses it for all other statements: `SELECT`, `INSERT ... SELECT`, a literal, a function or an expression in `VALUES`, more than one `VALUES` list.
+
+The same rule applies to `executeBatch()`.
+
+### Decimal parameters in queries
+
+In the SQL text, `setBigDecimal()` and `setObject()` write a `BigDecimal` without quotes, with `BigDecimal.toString()`. ClickHouse reads an unquoted number with a decimal point or an exponent, or one that does not fit in 64 bits, as `Float64` (15–17 significant digits). Thus, `WHERE col_decimal < ?` can give a wrong result for high-precision `Decimal` columns. A `?` that is a full value in `INSERT INTO ... VALUES (?, ?)` keeps the full precision.
+
+Send the value as a string and cast it to the type of the column. The expression keeps its `Decimal` type, also in `SELECT` and in arithmetic:
+
+```java
+public List<BigDecimal> findBelowThreshold(Connection conn, BigDecimal threshold) throws SQLException {
+    String sql = "SELECT col_decimal FROM test_table WHERE col_decimal < CAST(? AS Decimal(38, 10))";
+    List<BigDecimal> results = new ArrayList<>();
+    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+        // toPlainString() prevents scientific notation (for example 1E+20)
+        ps.setString(1, threshold.toPlainString());
+        try (ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                results.add(rs.getBigDecimal(1));
+            }
+        }
+    }
+    return results;
+}
+```
+
+`toDecimal128(?, S)` and `toDecimal256(?, S)` with `setString()` also work. Without a cast, a string value works only in a comparison with a `Decimal` column. With the [Java Client](integration-client.md), a typed query parameter such as `{threshold:Decimal(38, 10)}` keeps the full precision. For details, see [Decimal and Float64 Values in Queries](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#decimal-and-float64-values-in-queries).
+
 ### Operation configuration — tuning heavy reads
 
 | Setting | Property / method | Notes                              |
@@ -654,6 +695,10 @@ public void readSpecialTypes(ResultSet rs) throws SQLException {
 | Fetch size | `Statement.setFetchSize(n)` | Streaming batch-size hint          |
 
 **Tip:** enforce row limits in SQL (`LIMIT n`). With `jdbc_use_max_result_rows` disabled, the driver stops reading at the limit but the server may still send remaining data.
+
+### Closing a result set before the end
+
+If the application closes a `ResultSet` before it reads all rows, the driver reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `Statement#close()`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, use `Statement#setMaxRows` with `jdbc_use_max_result_rows=true` or `Statement#setQueryTimeout` (with `async=false`, the default), or call `Statement#cancel()` from another thread while `ResultSet#close()` runs. After `Statement#close()` starts, `cancel()` does nothing. See [Closing a `ResultSet` Before the End](https://clickhouse.com/docs/integrations/language-clients/java/jdbc#closing-a-resultset-before-the-end) in the official documentation.
 
 ### Read Specific Features 
 
@@ -684,6 +729,8 @@ Avoid using this option until absolutely needed. This setting puts pressure on i
 
 <common-pitfalls>
 - **`getInt()` on `UInt64`/`Int128`** overflows — use `getBigDecimal`/`BigInteger` or a custom mapping.
+- **`setBigDecimal()` in a query condition** can lose precision — the value is a `Float64` literal; use `CAST(? AS Decimal(P, S))` with `setString()` ([Decimal parameters in queries](#decimal-parameters-in-queries)).
+- **`getString()` on `Float64`** uses `Double.toString()` — for example `1.0E-4` and `1.0E7`, not the text of the server (`0.0001`, `10000000`).
 - **Complex types** (`Array`, `Tuple`, `Map`, `Nested`, `Variant`, `Dynamic`, geometry) require `getObject()`/`getArray()`, not primitive getters.
 - **Scrollable/updatable result sets are unsupported** — forward-only, read-only.
 - **No server-side cursors** — the server streams the full result set.
@@ -732,6 +779,11 @@ public void insertEventsBatch(Connection conn, List<Event> events) throws SQLExc
 ```
 
 **RowBinary streaming insert (beta):** enable `beta.row_binary_for_simple_insert=true` so simple `INSERT INTO t VALUES (?, ?, ?)` statements serialize as RowBinary via [`WriterStatementImpl`](../jdbc-v2/src/main/java/com/clickhouse/jdbc/WriterStatementImpl.java) instead of SQL text.
+
+Bind each value with the setter of a Java type that holds all values of the column type, for example `setInt` for `Int32`, `setLong` for `Int64` and `UInt32`, `setObject` with a `BigInteger` for `UInt64` and wider types, `setBigDecimal` for `Decimal`, and `setObject` with a `UUID` for `UUID`. Casts between different types are the responsibility of the application. The two insert paths are different here:
+
+- With the RowBinary writer, the driver knows the column types of the table. It writes a `String` only to a `String`, `FixedString`, `Enum8`, `Enum16`, `JSON`, `Dynamic` or `Variant` column (also in `Nullable`, `LowCardinality` and `SimpleAggregateFunction`). For a column of another type, `setString`, `setNString` and the `setObject` methods with a non-`null` `String` throw `SQLException`. This check is only for the value of the column itself, not for the elements of an `Array`, `Tuple` or `Map`. It is also not done for the text of `setAsciiStream`, `setUnicodeStream`, `setCharacterStream`, `setNCharacterStream` and `setURL`: the writer parses that text for an integer, `Float32`, `Float64`, `Decimal`, `UUID` or `Time` column, and `addBatch` throws `SQLException` for other types.
+- With SQL text, the driver does not know the column types. It sends a `String` as a quoted literal, and the server converts it to the column type with its own rules. Thus a `String` such as `"18446744073709551615"` is accepted for a `UInt64` column, a number that is out of the range of the column type can be wrapped (`"300"` for a `UInt8` column is stored as `44`), and a `String` that the server cannot parse (for example `"-1"` for an unsigned column) fails on the server.
 
 ```java
 public Connection createRowBinaryInsertConnection() throws SQLException {
@@ -837,6 +889,8 @@ public void safeAsyncInsert(Connection conn) throws SQLException {
 Most operations retried by the JDBC driver are **network-level failures** — for example, timeouts, connection drops, and intermediate transport errors.  
 The underlying Java Client (`client-v2`) already implements robust automatic retry logic for such network and transient issues, so in almost all cases **explicit retry logic in application code is unnecessary**.
 
+Exception: a retry can run a write two times. After `NoHttpResponse` (in the default `client_retry_on_failures`) and some other failures in that list, the server can have run the statement already, and the driver sends it again: a mutation runs two times, and an `INSERT` can store its rows two times, also in `executeBatch`. For a connection that runs writes that must not run two times, set the connection property `client_retry_on_failures=None` (it turns off all retries of the connection). The statement then fails with the first error, for example a `SQLException` caused by `ConnectionInitiationException` (caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id (`statement.unwrap(StatementImpl.class).getLastQueryId()`) in `system.processes` and `system.query_log`; an `INSERT` that failed can have stored a part of its rows. `Statement#executeBatch` can send each entry as a request of its own: then the entries before the failed one have run, the entries after it are not sent, and `getLastQueryId()` gives only the query id of the last request. See "Retry Policy" in [integration-client.md](integration-client.md#retry-policy).
+
 Some server-side errors, however, may also be transient and suitable for retry, depending on the use case:
 
 - **Execution timeout errors**: If a query fails due to a timeout (e.g., server-side `max_execution_time` or too aggressive timeout settings), the operation may be retried with adjusted settings or after a backoff delay.
@@ -844,7 +898,7 @@ Some server-side errors, however, may also be transient and suitable for retry, 
 - **Server overloads or resource spikes**: Very occasionally, a server might return a retryable error indicating temporary overload; review the exception chain for details.
 
 > **Best Practice:**  
-> - Trust the client's network retry strategy for network or I/O failures.
+> - Trust the client's network retry strategy for network or I/O failures of reads. For writes, see the exception above.
 > - For retrying queries after **server-side errors**, examine the exception code and context to determine whether a retry makes sense — especially for timeouts, schema mismatches, or temporary overloads.
 > - Avoid blanket retries of all `SQLException`s, since some are non-retriable (invalid SQL, authentication failure, etc.), and indiscriminate retrying can produce duplicate writes if idempotency is not ensured.
 

@@ -31,6 +31,11 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/scripts/**"
 
+  schedule:
+    # Every day on main, so that a failure on main shows within a day, also when nobody pushes.
+    # Not at minute 0, when GitHub delays or drops the most scheduled runs.
+    - cron: "47 1 * * *"
+
   workflow_dispatch:
     inputs:
       pr:
@@ -159,6 +164,9 @@ jobs:
 
   test-java-client:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     needs: [compile, build-artifacts]
     strategy:
       matrix:
@@ -168,7 +176,7 @@ jobs:
         project: ["clickhouse-http-client", "client-v2"]
       fail-fast: false
     timeout-minutes: 15
-    name: Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
+    name: &test-java-client-name Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -217,9 +225,17 @@ jobs:
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
         run: |
           mvn --also-make --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-java-client-name
 
   test-with-cluster:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     needs: [compile, build-artifacts]
     strategy:
       matrix:
@@ -227,7 +243,7 @@ jobs:
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
     timeout-minutes: 40
-    name: ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
+    name: &test-with-cluster-name ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
     env:
       TEST_CLICKHOUSE_CONTAINER: cluster
       TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
@@ -277,9 +293,17 @@ jobs:
       - name: Test ${{ matrix.project }}
         run: |
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-with-cluster-name
 
   test-jdbc-driver:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     needs: build-artifacts
     strategy:
       matrix:
@@ -289,7 +313,7 @@ jobs:
         protocol: ["apache_http_client"]
       fail-fast: false
     timeout-minutes: 20
-    name: JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
+    name: &test-jdbc-driver-name JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -338,9 +362,17 @@ jobs:
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ matrix.clickhouse }}
         run: |
           mvn --batch-mode --no-transfer-progress --projects clickhouse-jdbc,jdbc-v2 -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-jdbc-driver-name
 
   test-r2dbc-driver:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     needs: build-artifacts
     strategy:
       matrix:
@@ -350,7 +382,7 @@ jobs:
         r2dbc: ["1.0.0.RELEASE"]
       fail-fast: false
     timeout-minutes: 10
-    name: R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
+    name: &test-r2dbc-driver-name R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -400,3 +432,8 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress --projects clickhouse-r2dbc \
             -D'r2dbc-spi.version=${{ matrix.r2dbc }}' -Dprotocol=${{ matrix.protocol }} -Dmaven.javadoc.skip=true verify
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-report
+        with:
+          job_name: *test-r2dbc-driver-name

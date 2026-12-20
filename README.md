@@ -45,7 +45,7 @@ Historically, there are two versions of both components. The previous version of
 | Connection Pool                              |✔       |✔      | Apache HTTP Client only |
 | Named Parameters                             |✔       |✔      | |
 | Retry on failure                             |✔       |✔      | |
-| Failover                                     |✗       |✔      | |
+| Failover                                     |✗       |✔      | Client V2 quarantines a failing endpoint for 30 s |
 | Load-balancing                               |✗       |✔      | |
 | Server auto-discovery                        |✗       |✔      | |
 | Log Comment                                  |✔       |✔      | |
@@ -78,7 +78,7 @@ Artifact `com.clickhouse:clickhouse-jdbc:0.9.0:all` will contain all required cl
 
 Releases: Maven Central (web site https://mvnrepository.com/artifact/com.clickhouse)
 
-Nightly Builds: https://s01.oss.sonatype.org/content/repositories/snapshots/com/clickhouse/
+Nightly Builds: https://central.sonatype.com/repository/maven-snapshots/com/clickhouse/
 
 ## Client V2
 

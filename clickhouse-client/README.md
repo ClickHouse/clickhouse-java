@@ -76,13 +76,21 @@ values: the column with most values wins and other columns repeat their values c
 
 Supported types:
 
-- `Int8`..`Int256`, `UInt8`..`UInt256`, `Float32`, `Float64`, `Bool`
+- `Int8`..`Int256`, `UInt8`..`UInt256`, `Float32`, `Float64`, `BFloat16`, `Bool`
 - `Decimal(P[, S])`, `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)`
 - `String`, `FixedString(N)`, `BinaryString` (not a ClickHouse type: a `String` column with arbitrary bytes)
 - `Date`, `Date32`, `Time`, `Time64(P)`, `DateTime[('tz')]`, `DateTime64(P[, 'tz'])` (timezone defaults to `UTC`)
 - `IPv4`, `IPv6`, `UUID`, `Enum8`, `Enum16` (with built-in constants), `Enum8All`, `Enum8Single`, `Enum8Unsorted`, `Enum16Many`, `EnumNearMax8`, `EnumNearMax16`, or `Enum('a' = 1, ...)` / `Enum8('a' = 1, ...)` / `Enum16('a' = 1, ...)`
 - `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString`, `MultiPolygon`
+- `QBit(T, N[, S])` with an `Int8`, `BFloat16`, `Float32` or `Float64` element type (the data set sets
+  `allow_experimental_qbit_type = 1`; ClickHouse 25.10+, and 26.7+ for an `Int8` element or a stride, see
+  `GenerateTestDataSet.getQBitMinServerVersion`)
 - `Array(T)`, `Tuple(T, ...)`, `Tuple(name T, ...)`, `Map(K, V)`, `Nested(name T, ...)`, `Nullable(T)`, `LowCardinality(T)`
+- `Variant(T, ...)` and `AmbiguousVariant(T, ...)` (not a ClickHouse type: a `Variant` of similar types, for example
+  different numeric or date types, that needs `allow_suspicious_variant_types = 1`). The generator supports a `Variant`
+  only as a column type. Its values are written to the table with `INSERT ... SELECT`: the rows of each alternative are
+  read with `format(Values, ...)` with the alternative type and cast to the `Variant` type, because `INSERT ... VALUES`
+  can store a value in another, similar alternative. The data is in the query, so `max_query_size` is raised.
 - `Interval<Unit>` and `Nothing` - cannot be stored in a table, so only with `-f values` or `-f tsv`
 
 The `sql` output can be loaded with `clickhouse client --multiquery < data.sql`.
@@ -91,7 +99,10 @@ The `sql` output can be loaded with `clickhouse client --multiquery < data.sql`.
 
 `src/test/resources/datasets` contains a data set for every supported type, with the data in a single
 `value` column. Files are named after the type with words separated by underscores, for example
-`array_nullable_string.*` for `Array(Nullable(String))` and `interval_day.*` for `IntervalDay`.
+`array_nullable_string.*` for `Array(Nullable(String))` and `interval_day.*` for `IntervalDay`. A name longer than
+100 characters is cut and ends with the hash of the type, for example the names of `Variant` data sets.
+The `Variant` and `AmbiguousVariant` data sets hold values of most types above: the first ones types that a
+`Variant` accepts by default, the others similar types, where only the stored alternative tells how to read a value.
 `index.tsv` lists every generated data set with tab-separated columns `name`, `type`,
 `clickhouse_type`, and `kind` (`storable` or `values-only`), so tests in Java and other languages can
 discover what data sets were generated and their ClickHouse SQL types. Every data set

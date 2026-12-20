@@ -1805,6 +1805,7 @@ keywordForAlias
     | SHA256_HASH
     | SHA256_PASSWORD
     | SHARD
+    | SHARDS
     | SHOW
     | SOURCE
     | SQL
