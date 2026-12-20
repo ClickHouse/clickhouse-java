@@ -213,26 +213,6 @@ public class CompressedBlockInputStreamTest {
         Assert.assertEquals(out.toByteArray(), expected);
     }
 
-    @Test(dataProvider = "compressionAlgorithms")
-    public void testAvailableIsRestOfCurrentBlock(byte magic) throws IOException {
-        ByteArrayOutputStream combined = new ByteArrayOutputStream();
-        combined.write(createBlock(magic, generateData(500)));
-        combined.write(createBlock(magic, generateData(700)));
-
-        CompressedBlockInputStream input = new CompressedBlockInputStream(
-                new ByteArrayInputStream(combined.toByteArray()),
-                LZ4_FACTORY.fastDecompressor(),
-                256);
-
-        Assert.assertEquals(input.available(), 0);
-        Assert.assertEquals(input.read(new byte[100], 0, 100), 100);
-        Assert.assertEquals(input.available(), 400);
-        Assert.assertEquals(input.read(new byte[400], 0, 400), 400);
-        Assert.assertEquals(input.available(), 0);
-        Assert.assertEquals(input.read(), 'A');
-        Assert.assertEquals(input.available(), 699);
-    }
-
     @Test
     public void testRoundTripWithOutputStream() throws IOException {
         byte[] payload = generateData(4096);

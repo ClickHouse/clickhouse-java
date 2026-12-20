@@ -191,22 +191,20 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
 
     @DataProvider(name = "buffersAndStreams")
     public static Object[][] buffersAndStreams() {
-        // size of the buffer, bytes that the stream gives in one read, what available() of the stream returns
+        // size of the buffer, bytes that the stream gives in one read
         return new Object[][] {
-                {8, 1, Available.ZERO},
-                {8, 3, Available.COUNT},
-                {8, 2, Available.FLAG},
-                {16, 5, Available.ZERO},
-                {64, 1000, Available.COUNT},
-                {RowBinaryPrimitiveReader.DEFAULT_BUFFER_SIZE, 7, Available.COUNT},
-                {RowBinaryPrimitiveReader.DEFAULT_BUFFER_SIZE, Integer.MAX_VALUE, Available.ZERO},
-                {RowBinaryPrimitiveReader.DEFAULT_BUFFER_SIZE, Integer.MAX_VALUE, Available.FLAG},
+                {8, 1},
+                {8, 2},
+                {8, 3},
+                {16, 5},
+                {64, 1000},
+                {RowBinaryPrimitiveReader.DEFAULT_BUFFER_SIZE, 7},
+                {RowBinaryPrimitiveReader.DEFAULT_BUFFER_SIZE, Integer.MAX_VALUE},
         };
     }
 
     @Test(dataProvider = "buffersAndStreams")
-    public void testReadsValuesSplitBetweenReads(int bufferSize, int pieceSize, Available available)
-            throws IOException {
+    public void testReadsValuesSplitBetweenReads(int bufferSize, int pieceSize) throws IOException {
         byte[] text = "héllo wörld, stream reader".getBytes(StandardCharsets.UTF_8);
         int rows = 40;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -227,7 +225,7 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
         }
 
         RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(
-                new PiecewiseStream(out.toByteArray(), pieceSize, available, null), bufferSize);
+                new PiecewiseStream(out.toByteArray(), pieceSize, null), bufferSize);
         Assert.assertEquals(names(in), Arrays.asList("number", "text"));
         for (int i = 0; i < rows; i++) {
             Assert.assertFalse(in.isAtEnd());
@@ -251,40 +249,7 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
     }
 
     @Test
-    public void testAsksStreamWithCountOfHeldBytesOnlyForHeldOrNeededBytes() throws IOException {
-        byte[] header = header("id", "Int64", "text", "String");
-        byte[] text = new byte[100_000];
-        Arrays.fill(text, (byte) 'x');
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.write(header);
-        BinaryStreamUtils.writeInt64(out, 1);
-        BinaryStreamUtils.writeString(out, text);
-        BinaryStreamUtils.writeInt64(out, 2);
-
-        // A value starts in one piece of 1000 bytes and ends in the next piece. The text is longer than the buffer.
-        PiecewiseStream stream = new PiecewiseStream(out.toByteArray(), 1000, Available.COUNT, null);
-        stream.neededBytes = header.length;
-        RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(stream);
-        stream.neededBytes = Long.BYTES;
-        Assert.assertEquals(in.readLongLE(), 1);
-        stream.neededBytes = 3;
-        int length = in.readVarInt();
-        stream.neededBytes = length;
-        Assert.assertEquals(in.readBytes(length), text);
-        stream.neededBytes = Long.BYTES;
-        Assert.assertEquals(in.readLongLE(), 2);
-        stream.neededBytes = 1;
-        Assert.assertTrue(in.isAtEnd());
-        Assert.assertEquals(stream.largestRequestBeyondHeldAndNeeded, 0);
-    }
-
-    @DataProvider(name = "streamsWithNoCountOfHeldBytes")
-    public static Object[][] streamsWithNoCountOfHeldBytes() {
-        return new Object[][] {{Available.ZERO}, {Available.FLAG}};
-    }
-
-    @Test(dataProvider = "streamsWithNoCountOfHeldBytes")
-    public void testAsksStreamWithNoCountOfHeldBytesForFullBuffer(Available available) throws IOException {
+    public void testFillsFreePartOfBufferWithOneRead() throws IOException {
         int rows = 1000;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(header("id", "Int64"));
@@ -292,7 +257,7 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
             BinaryStreamUtils.writeInt64(out, i);
         }
 
-        PiecewiseStream stream = new PiecewiseStream(out.toByteArray(), Integer.MAX_VALUE, available, null);
+        PiecewiseStream stream = new PiecewiseStream(out.toByteArray(), Integer.MAX_VALUE, null);
         RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(stream, 1024);
         for (int i = 0; i < rows; i++) {
             Assert.assertEquals(in.readLongLE(), i);
@@ -336,7 +301,7 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
         BinaryStreamUtils.writeInt32(out, 1);
         out.write(new byte[] {2, 0});
         RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(
-                new PiecewiseStream(out.toByteArray(), Integer.MAX_VALUE, Available.COUNT, failure));
+                new PiecewiseStream(out.toByteArray(), Integer.MAX_VALUE, failure));
 
         Assert.assertEquals(in.readIntLE(), 1);
         Assert.assertSame(Assert.expectThrows(IOException.class, in::readIntLE), failure);
@@ -346,13 +311,13 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
 
     @DataProvider(name = "cutsOfSecondBlock")
     public static Object[][] cutsOfSecondBlock() {
-        // number of bytes of the second compressed block that the stream has: a part of its header of 25 bytes,
-        // the header only, the header and a part of the data
-        return new Object[][] {{10}, {25}, {30}};
+        // number of bytes of the second compressed block that the stream has (a part of its header of 25 bytes, the
+        // header only, the header and a part of the data), size of the buffer of the reader
+        return new Object[][] {{10, 8}, {25, 8}, {30, 8}, {30, RowBinaryPrimitiveReader.DEFAULT_BUFFER_SIZE}};
     }
 
     @Test(dataProvider = "cutsOfSecondBlock")
-    public void testCutCompressedBlockIsNotEndOfResult(int bytesOfSecondBlock) throws IOException {
+    public void testCutCompressedBlockIsNotEndOfResult(int bytesOfSecondBlock, int bufferSize) throws IOException {
         ByteArrayOutputStream plain = new ByteArrayOutputStream();
         plain.write(header("x", "Int32"));
         for (int i = 0; i < 50; i++) {
@@ -370,12 +335,12 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
                 new ByteArrayInputStream(Arrays.copyOf(blocks, firstBlock + bytesOfSecondBlock)),
                 LZ4_FACTORY.fastDecompressor(), 64 * 1024);
 
-        RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(cut);
-        for (int i = 0; i < 10; i++) {
-            Assert.assertFalse(in.isAtEnd());
-            Assert.assertEquals(in.readIntLE(), i);
-        }
-        IOException failure = Assert.expectThrows(IOException.class, in::isAtEnd);
+        IOException failure = Assert.expectThrows(IOException.class, () -> {
+            RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(cut, bufferSize);
+            for (int i = 0; !in.isAtEnd(); i++) {
+                Assert.assertEquals(in.readIntLE(), i);
+            }
+        });
         Assert.assertFalse(failure instanceof EOFException);
     }
 
@@ -523,46 +488,23 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
     }
 
     /**
-     * What {@link InputStream#available()} of a stream returns: the count of the bytes that the stream holds, 0 at
-     * all times, or 1 while the stream has not ended.
-     */
-    private enum Available { COUNT, ZERO, FLAG }
-
-    /**
-     * Gives the data in pieces. Before the first read from a piece the stream holds no bytes; after it, the stream
-     * holds the rest of the piece. At the end of the data, the stream ends or throws {@code failure}.
+     * Gives the data in pieces: a read returns at most the rest of the current piece. At the end of the data, the
+     * stream ends or throws {@code failure}.
      */
     private static final class PiecewiseStream extends InputStream {
 
         private final byte[] data;
         private final int pieceSize;
-        private final Available available;
         private final IOException failure;
 
         private int position;
         private int held;
         private int reads;
-        // number of bytes that the current value needs; a test sets it
-        private int neededBytes = Integer.MAX_VALUE;
-        private int largestRequestBeyondHeldAndNeeded;
 
-        PiecewiseStream(byte[] data, int pieceSize, Available available, IOException failure) {
+        PiecewiseStream(byte[] data, int pieceSize, IOException failure) {
             this.data = data;
             this.pieceSize = pieceSize;
-            this.available = available;
             this.failure = failure;
-        }
-
-        @Override
-        public int available() {
-            switch (available) {
-                case COUNT:
-                    return held;
-                case FLAG:
-                    return position < data.length ? 1 : 0;
-                default:
-                    return 0;
-            }
         }
 
         @Override
@@ -574,8 +516,6 @@ public class RowBinaryPrimitiveReaderTest extends BaseIntegrationTest {
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
             reads++;
-            largestRequestBeyondHeldAndNeeded = Math.max(largestRequestBeyondHeldAndNeeded,
-                    len - Math.max(held, neededBytes));
             if (position == data.length) {
                 if (failure != null) {
                     throw failure;

@@ -38,6 +38,8 @@ import java.time.LocalDateTime;
 import java.time.Period;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,13 +54,16 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
 
     @BeforeClass(groups = {"integration"})
     public void setUp() {
+        client = createClientBuilder().build();
+    }
+
+    private Client.Builder createClientBuilder() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        client = new Client.Builder()
+        return new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
-                .build();
+                .setDefaultDatabase(ClickHouseServerForTest.getDatabase());
     }
 
     @AfterClass(groups = {"integration"})
@@ -131,6 +136,29 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
         }
     }
 
+    @Test(groups = {"integration"})
+    public void testUsesTypeHints() throws Exception {
+        Map<ClickHouseDataType, Class<?>> typeHints = Collections.singletonMap(ClickHouseDataType.Array, List.class);
+        String sql = "SELECT CAST([1, 2, 3] AS Array(Int32)) AS v";
+        try (Client hintedClient = createClientBuilder().typeHintMapping(typeHints).build()) {
+            Object expected;
+            try (QueryResponse response = hintedClient.query(sql).get(30, TimeUnit.SECONDS)) {
+                ClickHouseBinaryFormatReader reader = hintedClient.newBinaryFormatReader(response);
+                Assert.assertNotNull(reader.next());
+                expected = reader.readValue("v");
+            }
+
+            try (QueryResponse response = hintedClient.query(sql).get(30, TimeUnit.SECONDS)) {
+                RowBinaryPrimitiveReader in = hintedClient.createRowBinaryPrimitiveReader(response);
+                Object value = new RowBinaryObjectDecoder(response.getSettings(), typeHints)
+                        .readValue(in, in.getSchema().getColumnByName("v"));
+                Assert.assertTrue(in.isAtEnd());
+                Assert.assertEquals(value, Arrays.asList(1, 2, 3));
+                Assert.assertEquals(value, expected);
+            }
+        }
+    }
+
     @DataProvider(name = "cutValues")
     public static Object[][] cutValues() {
         // bytes of a Nullable(Int64) value that the stream has: none, the null flag only, the flag and 7 of 8 bytes
@@ -169,18 +197,30 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
         Assert.assertSame(Assert.expectThrows(IOException.class, in::isAtEnd), failure);
     }
 
-    @Test
-    public void testValueOfUnknownTypeFails() throws IOException {
-        ByteArrayOutputStream value = new ByteArrayOutputStream();
-        value.write(ClickHouseDataType.CUSTOM_TYPE_BIN_TAG);
-        BinaryStreamUtils.writeString(value, "NoSuchType");
+    @DataProvider(name = "valuesThatCannotBeRead")
+    public static Object[][] valuesThatCannotBeRead() throws IOException {
+        // Dynamic values of a custom type: a type that the client does not know, and a length of the type name that
+        // is too large for an int
+        ByteArrayOutputStream unknownType = new ByteArrayOutputStream();
+        unknownType.write(ClickHouseDataType.CUSTOM_TYPE_BIN_TAG);
+        BinaryStreamUtils.writeString(unknownType, "NoSuchType");
+        byte[] nameLengthTooLarge = {ClickHouseDataType.CUSTOM_TYPE_BIN_TAG, (byte) 0x80, (byte) 0x80, (byte) 0x80,
+                (byte) 0x80, 0x08};
+        return new Object[][] {
+                {unknownType.toByteArray(), IllegalArgumentException.class},
+                {nameLengthTooLarge, IOException.class},
+        };
+    }
+
+    @Test(dataProvider = "valuesThatCannotBeRead")
+    public void testValueThatCannotBeReadFails(byte[] value, Class<?> cause) throws IOException {
         RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(
-                new ByteArrayInputStream(stream("Dynamic", value.toByteArray())));
+                new ByteArrayInputStream(stream("Dynamic", value)));
         RowBinaryObjectDecoder objects = new RowBinaryObjectDecoder(new QuerySettings().setUseTimeZone("UTC"));
 
         ClientException failure = Assert.expectThrows(ClientException.class,
                 () -> objects.readValue(in, in.getSchema().getColumnByName("v")));
-        Assert.assertTrue(failure.getCause() instanceof IllegalArgumentException);
+        Assert.assertEquals(failure.getCause().getClass(), cause);
     }
 
     @Test

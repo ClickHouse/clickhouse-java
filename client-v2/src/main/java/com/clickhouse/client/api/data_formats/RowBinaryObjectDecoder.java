@@ -87,14 +87,16 @@ public final class RowBinaryObjectDecoder {
         input.reader = in;
         try {
             return valueReader.readValue(column);
-        } catch (RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             if (input.failure != null) {
-                // The value reader wraps a failure of the stream; the caller gets it as the reader throws it.
+                // The stream ended or failed. The value reader can wrap this failure; the caller gets it as the
+                // reader throws it.
                 throw input.failure;
             }
             if (e instanceof ClientException) {
-                throw e;
+                throw (ClientException) e;
             }
+            // Bytes that are not a value, for example a length that is too large for an int.
             throw new ClientException("Failed to read value for column " + column.getColumnName(), e);
         } finally {
             input.reader = null;

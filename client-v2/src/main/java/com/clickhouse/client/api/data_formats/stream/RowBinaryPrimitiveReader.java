@@ -35,7 +35,7 @@ import java.util.Objects;
  *     emit(row);
  * }
  * // one plan entry, DateTime64(3) to microseconds:
- * ColumnReader ts = (in, row, i) -> row.setLong(i, in.readLongLE() * 1000);
+ * ColumnReader ts = (reader, row, i) -> row.setLong(i, reader.readLongLE() * 1000);
  * }</pre>
  *
  * <table>
@@ -81,12 +81,13 @@ import java.util.Objects;
  * stream that ends in a value causes an {@link EOFException}. After a call throws an {@link IOException}, the
  * reader cannot continue: each subsequent call that needs bytes of the stream throws the same exception.</p>
  *
- * <p>The reader decodes the values from a buffer, which it fills from the stream. With the stream of a
- * {@link com.clickhouse.client.api.query.QueryResponse} that has no compression or ClickHouse compression (the
- * default), the reader does not wait for, and does not fail on, bytes that the caller did not ask for: a row
- * that the stream has is available to the caller before the stream waits or fails. With other streams (for
- * example, with HTTP compression), the reader asks the stream for a full buffer, as a
- * {@link java.io.BufferedInputStream} does.</p>
+ * <p>The reader decodes the values from a buffer of {@link #DEFAULT_BUFFER_SIZE} bytes, or of the size that the
+ * caller gives. Only when the buffer does not hold all bytes of a value, the reader reads from the stream: one read
+ * into the free part of the buffer, as a {@link java.io.BufferedInputStream} does. A read can wait until the stream
+ * has all the bytes that the read asks for. For example, the stream of a response with ClickHouse compression (the
+ * default) does this. Thus, with a slow result, the rows can arrive later than with the record layer. A smaller
+ * buffer makes this delay shorter. If the stream fails during a read, the reader does not return the rows of that
+ * read: it throws the failure.</p>
  *
  * <p>The reader keeps only its buffer and the schema. A returned array belongs to the caller. The reader does not
  * close the stream. It is not thread-safe.</p>
@@ -120,11 +121,6 @@ public final class RowBinaryPrimitiveReader {
     private boolean endOfStream;
 
     private IOException failure;
-
-    // available() of the stream gave a count of the bytes that the stream holds; see readIntoBuffer.
-    private boolean streamCountsHeldBytes;
-
-    private boolean streamWasRead;
 
     /**
      * Creates a reader with a buffer of {@link #DEFAULT_BUFFER_SIZE} bytes and reads the header.
@@ -398,7 +394,7 @@ public final class RowBinaryPrimitiveReader {
                 // All these bytes are for the caller: read them into the array of the caller.
                 done += readFromStream(destination, offset + done, missing);
             } else {
-                if (!readIntoBuffer(missing)) {
+                if (!readIntoBuffer()) {
                     throw fail(new EOFException(END_OF_STREAM));
                 }
                 int copied = Math.min(missing, limit);
@@ -432,7 +428,7 @@ public final class RowBinaryPrimitiveReader {
             position = 0;
         }
         while (limit < count) {
-            if (!readIntoBuffer(count - limit)) {
+            if (!readIntoBuffer()) {
                 return false;
             }
         }
@@ -440,25 +436,12 @@ public final class RowBinaryPrimitiveReader {
     }
 
     /**
-     * Reads one time from the stream into the free part of the buffer.
-     *
-     * <p>A stream of ClickHouse compressed blocks fills one read from as many blocks as the read asks for. Thus
-     * a read that asks for more than the current block waits for the next block, and loses the bytes of the
-     * current block if the next block fails. For such a stream, {@link InputStream#available()} is the count of
-     * the bytes of the current block. For other streams, the number can be 0 at all times, or only a flag: 1 while
-     * the stream has not ended. The reader takes a number larger than the {@code needed} bytes as a count:</p>
-     * <ul>
-     * <li>The stream holds more than the {@code needed} bytes: the read asks for the bytes that it holds.</li>
-     * <li>If not, and the stream gave a count before: the stream must get bytes from its source. The read asks only
-     *     for the {@code needed} bytes. The first read does the same, because a stream holds no bytes before
-     *     it.</li>
-     * <li>If not, and the stream gave no count until now: the read asks for all the free bytes of the buffer, as a
-     *     {@link java.io.BufferedInputStream} does. A read of such a stream returns when it has some bytes.</li>
-     * </ul>
+     * Reads one time from the stream into the free part of the buffer. The read returns the bytes that the stream
+     * has, which can be fewer than the free part.
      *
      * @return {@code false} at the end of the stream
      */
-    private boolean readIntoBuffer(int needed) throws IOException {
+    private boolean readIntoBuffer() throws IOException {
         if (failure != null) {
             throw failure;
         }
@@ -467,19 +450,7 @@ public final class RowBinaryPrimitiveReader {
         }
         int read;
         try {
-            int free = buffer.length - limit;
-            int held = input.available();
-            int length;
-            if (held > needed) {
-                streamCountsHeldBytes = true;
-                length = Math.min(held, free);
-            } else if (streamCountsHeldBytes || !streamWasRead) {
-                length = needed;
-            } else {
-                length = free;
-            }
-            streamWasRead = true;
-            read = input.read(buffer, limit, length);
+            read = input.read(buffer, limit, buffer.length - limit);
         } catch (IOException e) {
             throw fail(e);
         }
