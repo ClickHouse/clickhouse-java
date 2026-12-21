@@ -60,6 +60,17 @@ public class NumberConverterTests {
         Assert.assertEquals(NumberConverter.toBigInteger(new BigDecimal("1.9")), BigInteger.ONE);
     }
 
+    @Test
+    public void testEnumValueConvertsByOrdinalNotNumericName() {
+        // EnumValue.toString() returns the member name; a member named "5" with
+        // ordinal 2 must convert as 2, not 5.
+        BinaryStreamReader.EnumValue enumValue = new BinaryStreamReader.EnumValue("5", 2);
+        Assert.assertEquals(NumberConverter.toInt(enumValue), 2);
+        Assert.assertEquals(NumberConverter.toLong(enumValue), 2L);
+        Assert.assertEquals(NumberConverter.toBigInteger(enumValue), BigInteger.valueOf(2));
+        Assert.assertEquals(NumberConverter.toBigDecimal(enumValue), BigDecimal.valueOf(2));
+    }
+
     private static final class CustomNumber extends Number {
         private final BigDecimal value;
 

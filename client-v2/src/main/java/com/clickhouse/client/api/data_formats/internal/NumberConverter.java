@@ -34,7 +34,11 @@ public class NumberConverter {
      * can range-check the result against the target type.
      */
     private static BigInteger integerPart(Number number, Object value) {
-        if (number instanceof BigInteger) {
+        if (number instanceof BinaryStreamReader.EnumValue) {
+            // EnumValue.toString() is the member name, which may itself look like a
+            // number; the stored ordinal is the numeric value.
+            return BigInteger.valueOf(((BinaryStreamReader.EnumValue) number).value);
+        } else if (number instanceof BigInteger) {
             return (BigInteger) number;
         } else if (number instanceof BigDecimal) {
             return ((BigDecimal) number).toBigInteger();
@@ -162,6 +166,8 @@ public class NumberConverter {
             return (BigDecimal) value;
         } else if (value instanceof BigInteger) {
             return new BigDecimal((BigInteger) value);
+        } else if (value instanceof BinaryStreamReader.EnumValue) {
+            return BigDecimal.valueOf(((BinaryStreamReader.EnumValue) value).value);
         } else if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
             return BigDecimal.valueOf(((Number) value).longValue());
         } else if (value instanceof Number) {
