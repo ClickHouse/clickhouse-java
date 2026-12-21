@@ -117,6 +117,47 @@ public class SerializerUtilsTests {
     }
 
     @Test
+    public void testRowBinaryFormatSerializer512BitMethods() throws IOException {
+        BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        BigDecimal decimal512 = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE).negate(), 4);
+        String[] names = new String[]{"i", "u", "d", "tail"};
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(out, names.length);
+        for (String name : names) {
+            BinaryStreamUtils.writeString(out, name);
+        }
+        for (String type : new String[]{"Int512", "UInt512", "Decimal512(4)", "Int32"}) {
+            BinaryStreamUtils.writeString(out, type);
+        }
+        RowBinaryFormatSerializer serializer = new RowBinaryFormatSerializer(out);
+        serializer.writeInt512(int512Min);
+        serializer.writeUInt512(uint512Max);
+        serializer.writeDecimal512(decimal512, 4);
+        serializer.writeInt32(42);
+
+        RowBinaryWithNamesAndTypesFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(
+                new ByteArrayInputStream(out.toByteArray()),
+                new QuerySettings().setUseTimeZone(TimeZone.getTimeZone("UTC").toZoneId().getId()),
+                new BinaryStreamReader.CachingByteBufferAllocator());
+        reader.next();
+        Assert.assertEquals(reader.getBigInteger("i"), int512Min);
+        Assert.assertEquals(reader.getBigInteger("u"), uint512Max);
+        Assert.assertEquals(reader.getBigDecimal("d"), decimal512);
+        Assert.assertEquals(reader.getInteger("tail"), 42);
+        Assert.assertFalse(reader.hasNext());
+    }
+
+    @Test
+    public void testRowBinaryFormatSerializer512BitMethodsRejectOutOfRange() {
+        RowBinaryFormatSerializer serializer = new RowBinaryFormatSerializer(new ByteArrayOutputStream());
+        Assert.expectThrows(IllegalArgumentException.class,
+                () -> serializer.writeInt512(BigInteger.ONE.shiftLeft(511)));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeUInt512(BigInteger.valueOf(-1)));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(BigDecimal.ONE, 154));
+    }
+
+    @Test
     public void testSerializeIntegerWidths8To256RoundTripAsBigDecimal() throws IOException {
         String[] names = new String[]{
                 "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "i128", "u128", "i256", "u256"
