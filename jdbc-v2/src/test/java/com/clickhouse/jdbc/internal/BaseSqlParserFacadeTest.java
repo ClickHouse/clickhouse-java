@@ -36,6 +36,10 @@ public abstract class BaseSqlParserFacadeTest {
         grammarParamsBackend = SqlParserFacade.SQLParser.ANTLR4_PARAMS_PARSER.name().equals(name);
     }
 
+    protected SqlParserFacade getParser() {
+        return parser;
+    }
+
     @Test
     public void testParseInsertPrepared() throws Exception {
         String sql = "INSERT INTO \n`table` (id, \nnum1, col3) \nVALUES    (?, ?, ?)   ";
