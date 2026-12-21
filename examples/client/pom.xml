@@ -44,7 +44,7 @@
              Replace it with the version you want to try out, such as a release from Maven Central. -->
         <clickhouse-java.version>0.0.0-SNAPSHOT</clickhouse-java.version>
 
-        <apache-httpclient.version>5.6.3</apache-httpclient.version>
+        <apache-httpclient.version>5.6.4</apache-httpclient.version>
 
         <compiler-plugin.version>3.8.1</compiler-plugin.version>
 
