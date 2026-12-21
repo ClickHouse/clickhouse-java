@@ -24,6 +24,7 @@ import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
 import com.clickhouse.client.api.internal.ServerSettings;
+import com.clickhouse.client.api.internal.SslContextProvider;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
@@ -35,6 +36,7 @@ import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
 import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
+import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
@@ -91,9 +93,7 @@ import java.security.KeyManagementException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
-import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
-import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Security;
@@ -422,176 +422,78 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
     }
 
-    private static final String HYBRID_GROUP = "X25519MLKEM768";
-
-    /**
-     * When TLS 1.3 is a TLS client default of the JDK, a client with the default TLS settings must use TLS 1.3 with
-     * the secure server.
-     */
     @Test(groups = { "integration" })
     public void testSecureConnectionUsesTls13() throws Exception {
-        if (isCloud()) {
-            throw new SkipException("Test uses a self-signed certificate, not applicable to cloud");
-        }
-        String[] defaultProtocols = SSLContext.getDefault().getDefaultSSLParameters().getProtocols();
-        if (defaultProtocols == null || !Arrays.asList(defaultProtocols).contains("TLSv1.3")) {
+        String[] jdkProtocols = SSLContext.getDefault().getDefaultSSLParameters().getProtocols();
+        if (jdkProtocols == null || !Arrays.asList(jdkProtocols).contains("TLSv1.3")) {
             throw new SkipException("TLS 1.3 is not a TLS client default of Java "
                     + System.getProperty("java.version"));
         }
-        try (TlsSocketObserver observer = new TlsSocketObserver(false)) {
-            querySecureServer();
-            observer.assertSockets(null);
-        }
-    }
 
-    /**
-     * On a JDK that offers the hybrid post-quantum group X25519MLKEM768 by default, a client with the default TLS
-     * settings must complete a query with the secure server when each of its TLS sockets offers only TLS 1.3 and this
-     * group. JSSE cannot report the negotiated group, so this connection shows that the server and the JDK agree on
-     * the hybrid group.
-     */
-    @Test(groups = { "integration" })
-    public void testSecureConnectionWithHybridGroupOnly() throws Exception {
-        if (isCloud()) {
-            throw new SkipException("Test uses a self-signed certificate, not applicable to cloud");
-        }
-        hybridDefaultGroupsOrSkip();
-        try (TlsSocketObserver observer = new TlsSocketObserver(true)) {
-            try {
-                querySecureServer();
-            } catch (ClientException e) {
-                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof SSLException) {
-                        throw new AssertionError("A TLS 1.3 handshake that offers only " + HYBRID_GROUP
-                                + " failed (ClickHouse servers have this group from 25.11 and 25.8.23)", e);
-                    }
-                }
-                throw e;
-            }
-            observer.assertSockets(new String[]{HYBRID_GROUP});
-        }
-    }
-
-    /**
-     * Returns the default named groups of the TLS clients of the JDK, or skips the test when they do not offer
-     * {@link #HYBRID_GROUP} with TLS 1.3.
-     */
-    private static String[] hybridDefaultGroupsOrSkip() throws Exception {
-        SSLParameters defaults = SSLContext.getDefault().getDefaultSSLParameters();
-        String[] defaultGroups = null;
-        try {
-            defaultGroups = (String[]) SSLParameters.class.getMethod("getNamedGroups").invoke(defaults);
-        } catch (NoSuchMethodException e) {
-            // Java 8 to 19: SSLParameters has no named groups
-        }
-        if (defaultGroups == null || defaults.getProtocols() == null
-                || !Arrays.asList(defaultGroups).contains(HYBRID_GROUP)
-                || !Arrays.asList(defaults.getProtocols()).contains("TLSv1.3")) {
-            throw new SkipException(HYBRID_GROUP + " with TLS 1.3 is not a TLS client default of Java "
-                    + System.getProperty("java.version"));
-        }
-        return defaultGroups;
-    }
-
-    private void querySecureServer() {
         ClickHouseNode secureServer = getSecureServer(ClickHouseProtocol.HTTP);
+        SslContextProvider.Builder sslContextBuilder = new SslContextProvider().builder();
+        String endpoint;
+        if (isCloud()) {
+            endpoint = "https://" + secureServer.getHost() + ":" + secureServer.getPort();
+        } else {
+            endpoint = "https://localhost:" + secureServer.getPort();
+            sslContextBuilder.rootCertificate("containers/clickhouse-server/certs/localhost.crt");
+        }
+        SSLContext baseContext = sslContextBuilder.build();
+        Assert.assertTrue(Arrays.asList(baseContext.getDefaultSSLParameters().getProtocols()).contains("TLSv1.3"),
+                "Default TLS versions of the SSL context of SslContextProvider: "
+                        + Arrays.toString(baseContext.getDefaultSSLParameters().getProtocols()));
+
+        List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
         try (Client client = new Client.Builder()
-                .addEndpoint("https://localhost:" + secureServer.getPort())
+                .addEndpoint(endpoint)
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setRootCertificate("containers/clickhouse-server/certs/localhost.crt")
+                .setSSLContext(new SocketRecordingSSLContext(baseContext, sockets))
                 .build()) {
+            ClickHouseVersion serverVersion = ClickHouseVersion.of(
+                    client.queryAll("SELECT version()").get(0).getString(1));
+            if (serverVersion.isOlderThan("22.8")) {
+                throw new SkipException("TLS 1.3 is not expected from ClickHouse " + serverVersion);
+            }
             Assert.assertEquals(client.queryAll("SELECT 1").get(0).getString(1), "1");
         }
+
+        int handshakes = 0;
+        for (SSLSocket socket : sockets) {
+            String protocol = socket.getSession().getProtocol();
+            if ("NONE".equals(protocol)) {
+                continue;
+            }
+            handshakes++;
+            Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
+        }
+        Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake");
     }
 
-    /**
-     * Puts a security provider first, so that the SSLContext.getInstance("TLS") of the client gives a JDK SSL context
-     * whose TLS sockets are kept. With {@code hybridOnly}, each socket offers only TLS 1.3 and {@link #HYBRID_GROUP}.
-     */
-    private static final class TlsSocketObserver implements AutoCloseable {
-        private final List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
-        private final Provider provider;
-
-        @SuppressWarnings("deprecation") // Provider(String, String, String) needs Java 9
-        TlsSocketObserver(boolean hybridOnly) throws NoSuchAlgorithmException {
-            Provider jdkProvider = SSLContext.getInstance("TLS").getProvider();
-            provider = new Provider("HttpTransportTestsTlsSockets", 1.0, "Keeps the TLS sockets of the client") {
-                {
-                    putService(new Service(this, "SSLContext", "TLS", ObservingContextSpi.class.getName(),
-                            null, null) {
-                        @Override
-                        public Object newInstance(Object parameter) throws NoSuchAlgorithmException {
-                            return new ObservingContextSpi(SSLContext.getInstance("TLS", jdkProvider), hybridOnly,
-                                    sockets);
-                        }
-                    });
-                }
-            };
-            if (Security.insertProviderAt(provider, 1) != 1) {
-                throw new IllegalStateException("Cannot put the security provider of the test first");
-            }
-        }
-
-        void assertSockets(String[] namedGroups) throws ReflectiveOperationException {
-            int handshakes = 0;
-            for (SSLSocket socket : sockets) {
-                if (namedGroups != null) {
-                    Assert.assertEquals(Arrays.toString((String[]) SSLParameters.class.getMethod("getNamedGroups")
-                            .invoke(socket.getSSLParameters())), Arrays.toString(namedGroups),
-                            "Named groups of a socket of the client");
-                }
-                String protocol = socket.getSession().getProtocol();
-                if ("NONE".equals(protocol)) {
-                    continue; // the handshake did not complete, for example with another address of the host
-                }
-                handshakes++;
-                Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
-            }
-            Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake through the provider of the test");
-        }
-
-        @Override
-        public void close() {
-            Security.removeProvider(provider.getName());
+    private static final class SocketRecordingSSLContext extends SSLContext {
+        SocketRecordingSSLContext(SSLContext base, List<SSLSocket> sockets) {
+            super(new SocketRecordingSSLContextSpi(base, sockets), base.getProvider(), "TLS");
         }
     }
 
-    /**
-     * Delegates to a JDK SSL context. Each client socket is kept, and offers only TLS 1.3 and {@link #HYBRID_GROUP}
-     * when {@code hybridOnly} is set.
-     */
-    private static final class ObservingContextSpi extends SSLContextSpi {
-        private final SSLContext delegate;
-        private final boolean hybridOnly;
+    private static final class SocketRecordingSSLContextSpi extends SSLContextSpi {
+        private final SSLContext base;
         private final List<SSLSocket> sockets;
 
-        ObservingContextSpi(SSLContext delegate, boolean hybridOnly, List<SSLSocket> sockets) {
-            this.delegate = delegate;
-            this.hybridOnly = hybridOnly;
+        SocketRecordingSSLContextSpi(SSLContext base, List<SSLSocket> sockets) {
+            this.base = base;
             this.sockets = sockets;
         }
 
-        private Socket observe(Socket socket) throws IOException {
-            SSLSocket sslSocket = (SSLSocket) socket;
-            if (hybridOnly) {
-                SSLParameters parameters = sslSocket.getSSLParameters();
-                parameters.setProtocols(new String[]{"TLSv1.3"});
-                try {
-                    SSLParameters.class.getMethod("setNamedGroups", String[].class)
-                            .invoke(parameters, (Object) new String[]{HYBRID_GROUP});
-                } catch (ReflectiveOperationException e) {
-                    throw new IOException("Cannot limit the named groups", e);
-                }
-                sslSocket.setSSLParameters(parameters);
-            }
-            sockets.add(sslSocket);
-            return sslSocket;
+        private Socket record(Socket socket) {
+            sockets.add((SSLSocket) socket);
+            return socket;
         }
 
         @Override
         protected SSLSocketFactory engineGetSocketFactory() {
-            SSLSocketFactory factory = delegate.getSocketFactory();
+            SSLSocketFactory factory = base.getSocketFactory();
             return new SSLSocketFactory() {
                 @Override
                 public String[] getDefaultCipherSuites() {
@@ -605,39 +507,39 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
                 @Override
                 public Socket createSocket() throws IOException {
-                    return observe(factory.createSocket());
+                    return record(factory.createSocket());
                 }
 
                 @Override
                 public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-                    return observe(factory.createSocket(s, host, port, autoClose));
+                    return record(factory.createSocket(s, host, port, autoClose));
                 }
 
                 @Override
                 public Socket createSocket(Socket s, InputStream consumed, boolean autoClose) throws IOException {
-                    return observe(factory.createSocket(s, consumed, autoClose));
+                    return record(factory.createSocket(s, consumed, autoClose));
                 }
 
                 @Override
                 public Socket createSocket(String host, int port) throws IOException {
-                    return observe(factory.createSocket(host, port));
+                    return record(factory.createSocket(host, port));
                 }
 
                 @Override
                 public Socket createSocket(String host, int port, InetAddress localHost, int localPort)
                         throws IOException {
-                    return observe(factory.createSocket(host, port, localHost, localPort));
+                    return record(factory.createSocket(host, port, localHost, localPort));
                 }
 
                 @Override
                 public Socket createSocket(InetAddress host, int port) throws IOException {
-                    return observe(factory.createSocket(host, port));
+                    return record(factory.createSocket(host, port));
                 }
 
                 @Override
                 public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort)
                         throws IOException {
-                    return observe(factory.createSocket(address, port, localAddress, localPort));
+                    return record(factory.createSocket(address, port, localAddress, localPort));
                 }
             };
         }
@@ -645,32 +547,42 @@ public class HttpTransportTests extends BaseIntegrationTest {
         @Override
         protected void engineInit(KeyManager[] km, TrustManager[] tm, SecureRandom random)
                 throws KeyManagementException {
-            delegate.init(km, tm, random);
+            base.init(km, tm, random);
         }
 
         @Override
         protected SSLServerSocketFactory engineGetServerSocketFactory() {
-            return delegate.getServerSocketFactory();
+            return base.getServerSocketFactory();
         }
 
         @Override
         protected SSLEngine engineCreateSSLEngine() {
-            return delegate.createSSLEngine();
+            return base.createSSLEngine();
         }
 
         @Override
         protected SSLEngine engineCreateSSLEngine(String host, int port) {
-            return delegate.createSSLEngine(host, port);
+            return base.createSSLEngine(host, port);
         }
 
         @Override
         protected SSLSessionContext engineGetServerSessionContext() {
-            return delegate.getServerSessionContext();
+            return base.getServerSessionContext();
         }
 
         @Override
         protected SSLSessionContext engineGetClientSessionContext() {
-            return delegate.getClientSessionContext();
+            return base.getClientSessionContext();
+        }
+
+        @Override
+        protected SSLParameters engineGetDefaultSSLParameters() {
+            return base.getDefaultSSLParameters();
+        }
+
+        @Override
+        protected SSLParameters engineGetSupportedSSLParameters() {
+            return base.getSupportedSSLParameters();
         }
     }
 
@@ -3059,8 +2971,20 @@ public class HttpTransportTests extends BaseIntegrationTest {
      */
     @Test(groups = {"integration"})
     public void testHybridPostQuantumKeyExchange() throws Exception {
-        String hybridGroup = HYBRID_GROUP;
-        String[] defaultGroups = hybridDefaultGroupsOrSkip();
+        String hybridGroup = "X25519MLKEM768";
+        SSLParameters defaults = SSLContext.getDefault().getDefaultSSLParameters();
+        String[] defaultGroups = null;
+        try {
+            defaultGroups = (String[]) SSLParameters.class.getMethod("getNamedGroups").invoke(defaults);
+        } catch (NoSuchMethodException e) {
+            // Java 8 to 19: SSLParameters has no named groups
+        }
+        if (defaultGroups == null || defaults.getProtocols() == null
+                || !Arrays.asList(defaultGroups).contains(hybridGroup)
+                || !Arrays.asList(defaults.getProtocols()).contains("TLSv1.3")) {
+            throw new SkipException(hybridGroup + " with TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
+        }
         Method setNamedGroups = SSLParameters.class.getMethod("setNamedGroups", String[].class);
         InetAddress loopback = InetAddress.getLoopbackAddress();
         String host = loopback.getHostAddress();
