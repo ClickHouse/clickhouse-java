@@ -45,14 +45,14 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-public class RowBinaryDecoderTest extends BaseIntegrationTest {
+public class BufferedRowBinaryDecoderTest extends BaseIntegrationTest {
 
     private static final LZ4Factory LZ4_FACTORY = LZ4Factory.fastestInstance();
 
     private Client client;
 
     private interface Read {
-        Object from(ClickHouseBinaryDecoder in) throws IOException;
+        Object from(ClickHouseRowBinaryDecoder in) throws IOException;
     }
 
     @BeforeClass(groups = {"integration"})
@@ -77,32 +77,32 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         map.put("a", 1);
         map.put("b", 2);
         return new Object[][] {
-                {"toInt8(-8)", "Int8", (Read) ClickHouseBinaryDecoder::readByte, (byte) -8},
-                {"true", "Bool", (Read) ClickHouseBinaryDecoder::readByte, (byte) 1},
+                {"toInt8(-8)", "Int8", (Read) ClickHouseRowBinaryDecoder::readByte, (byte) -8},
+                {"true", "Bool", (Read) ClickHouseRowBinaryDecoder::readByte, (byte) 1},
                 {"CAST('b' AS Enum8('a' = 1, 'b' = -2))", "Enum8('b' = -2, 'a' = 1)",
-                        (Read) ClickHouseBinaryDecoder::readByte, (byte) -2},
-                {"toUInt8(200)", "UInt8", (Read) ClickHouseBinaryDecoder::readUnsignedByte, (short) 200},
-                {"toInt16(-300)", "Int16", (Read) ClickHouseBinaryDecoder::readShortLE, (short) -300},
+                        (Read) ClickHouseRowBinaryDecoder::readByte, (byte) -2},
+                {"toUInt8(200)", "UInt8", (Read) ClickHouseRowBinaryDecoder::readUnsignedByte, (short) 200},
+                {"toInt16(-300)", "Int16", (Read) ClickHouseRowBinaryDecoder::readShortLE, (short) -300},
                 {"CAST('y' AS Enum16('x' = 1, 'y' = -1000))", "Enum16('y' = -1000, 'x' = 1)",
-                        (Read) ClickHouseBinaryDecoder::readShortLE, (short) -1000},
-                {"toUInt16(65000)", "UInt16", (Read) ClickHouseBinaryDecoder::readUnsignedShortLE, 65000},
-                {"toDate('2024-02-29')", "Date", (Read) ClickHouseBinaryDecoder::readUnsignedShortLE,
+                        (Read) ClickHouseRowBinaryDecoder::readShortLE, (short) -1000},
+                {"toUInt16(65000)", "UInt16", (Read) ClickHouseRowBinaryDecoder::readUnsignedShortLE, 65000},
+                {"toDate('2024-02-29')", "Date", (Read) ClickHouseRowBinaryDecoder::readUnsignedShortLE,
                         (int) LocalDate.of(2024, 2, 29).toEpochDay()},
-                {"toInt32(-70000)", "Int32", (Read) ClickHouseBinaryDecoder::readIntLE, -70000},
-                {"toDate32('1900-01-01')", "Date32", (Read) ClickHouseBinaryDecoder::readIntLE,
+                {"toInt32(-70000)", "Int32", (Read) ClickHouseRowBinaryDecoder::readIntLE, -70000},
+                {"toDate32('1900-01-01')", "Date32", (Read) ClickHouseRowBinaryDecoder::readIntLE,
                         (int) LocalDate.of(1900, 1, 1).toEpochDay()},
-                {"toDecimal32('-123.45', 2)", "Decimal(9, 2)", (Read) ClickHouseBinaryDecoder::readIntLE, -12345},
-                {"toUInt32(4000000000)", "UInt32", (Read) ClickHouseBinaryDecoder::readUnsignedIntLE, 4000000000L},
+                {"toDecimal32('-123.45', 2)", "Decimal(9, 2)", (Read) ClickHouseRowBinaryDecoder::readIntLE, -12345},
+                {"toUInt32(4000000000)", "UInt32", (Read) ClickHouseRowBinaryDecoder::readUnsignedIntLE, 4000000000L},
                 {"toDateTime('2024-02-29 12:34:56', 'UTC')", "DateTime('UTC')",
-                        (Read) ClickHouseBinaryDecoder::readUnsignedIntLE,
+                        (Read) ClickHouseRowBinaryDecoder::readUnsignedIntLE,
                         LocalDateTime.of(2024, 2, 29, 12, 34, 56).toEpochSecond(ZoneOffset.UTC)},
-                {"toIPv4('192.168.1.2')", "IPv4", (Read) ClickHouseBinaryDecoder::readUnsignedIntLE, 0xC0A80102L},
-                {"toInt64(-9000000000)", "Int64", (Read) ClickHouseBinaryDecoder::readLongLE, -9000000000L},
-                {"toUInt64(18446744073709551615)", "UInt64", (Read) ClickHouseBinaryDecoder::readLongLE, -1L},
+                {"toIPv4('192.168.1.2')", "IPv4", (Read) ClickHouseRowBinaryDecoder::readUnsignedIntLE, 0xC0A80102L},
+                {"toInt64(-9000000000)", "Int64", (Read) ClickHouseRowBinaryDecoder::readLongLE, -9000000000L},
+                {"toUInt64(18446744073709551615)", "UInt64", (Read) ClickHouseRowBinaryDecoder::readLongLE, -1L},
                 {"toDateTime64('2024-02-29 12:34:56.789', 3, 'UTC')", "DateTime64(3, 'UTC')",
-                        (Read) ClickHouseBinaryDecoder::readLongLE,
+                        (Read) ClickHouseRowBinaryDecoder::readLongLE,
                         LocalDateTime.of(2024, 2, 29, 12, 34, 56).toEpochSecond(ZoneOffset.UTC) * 1000 + 789},
-                {"toDecimal64('-12345.678901', 6)", "Decimal(18, 6)", (Read) ClickHouseBinaryDecoder::readLongLE,
+                {"toDecimal64('-12345.678901', 6)", "Decimal(18, 6)", (Read) ClickHouseRowBinaryDecoder::readLongLE,
                         -12345678901L},
                 {"toUUID('00112233-4455-6677-8899-aabbccddeeff')", "UUID",
                         (Read) in -> new UUID(in.readLongLE(), in.readLongLE()),
@@ -123,9 +123,9 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
                 {"toDecimal256('-12345678901234567890123456789012345678901234567890.123456789', 9)",
                         "Decimal(76, 9)", (Read) in -> readWords(in, 4, false),
                         new BigInteger("-12345678901234567890123456789012345678901234567890123456789")},
-                {"toFloat32(1.5)", "Float32", (Read) ClickHouseBinaryDecoder::readFloatLE, 1.5f},
-                {"toFloat64(-2.25)", "Float64", (Read) ClickHouseBinaryDecoder::readDoubleLE, -2.25d},
-                {"'héllo'", "String", (Read) RowBinaryDecoderTest::readString, "héllo"},
+                {"toFloat32(1.5)", "Float32", (Read) ClickHouseRowBinaryDecoder::readFloatLE, 1.5f},
+                {"toFloat64(-2.25)", "Float64", (Read) ClickHouseRowBinaryDecoder::readDoubleLE, -2.25d},
+                {"'héllo'", "String", (Read) BufferedRowBinaryDecoderTest::readString, "héllo"},
                 {"toFixedString('ab', 4)", "FixedString(4)",
                         (Read) in -> new String(in.readBytes(4), StandardCharsets.UTF_8), "ab\0\0"},
                 {"toIPv6('2001:db8::1')", "IPv6", (Read) in -> InetAddress.getByAddress(in.readBytes(16)),
@@ -135,7 +135,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
                 {"CAST(5 AS Nullable(Int32))", "Nullable(Int32)",
                         (Read) in -> in.readByte() == 1 ? null : in.readIntLE(), 5},
                 {"CAST([1, 2, 65535] AS Array(UInt16))", "Array(UInt16)",
-                        (Read) in -> readItems(in, ClickHouseBinaryDecoder::readUnsignedShortLE),
+                        (Read) in -> readItems(in, ClickHouseRowBinaryDecoder::readUnsignedShortLE),
                         Arrays.asList(1, 2, 65535)},
                 {"CAST([NULL, 'a'] AS Array(Nullable(String)))", "Array(Nullable(String))",
                         (Read) in -> readItems(in, item -> item.readByte() == 1 ? null : readString(item)),
@@ -150,7 +150,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
                 {"CAST((7, 'x') AS Tuple(Int32, String))", "Tuple(Int32, String)",
                         (Read) in -> Arrays.<Object>asList(in.readIntLE(), readString(in)),
                         Arrays.<Object>asList(7, "x")},
-                {"toLowCardinality('lc')", "LowCardinality(String)", (Read) RowBinaryDecoderTest::readString,
+                {"toLowCardinality('lc')", "LowCardinality(String)", (Read) BufferedRowBinaryDecoderTest::readString,
                         "lc"},
         };
     }
@@ -159,7 +159,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
     public void testReadsWireValue(String expression, String type, Read read, Object expected) throws Exception {
         String sql = "SELECT toInt32(-1) AS head, " + expression + " AS v, toFloat64(2.5) AS tail";
         try (QueryResponse response = client.query(sql).get(30, TimeUnit.SECONDS)) {
-            ClickHouseBinaryDecoder in = client.createRowBinaryDecoder(response);
+            ClickHouseRowBinaryDecoder in = client.createRowBinaryDecoder(response);
             Assert.assertEquals(names(in), Arrays.asList("head", "v", "tail"));
             Assert.assertEquals(types(in), Arrays.asList("Int32", type, "Float64"));
             Assert.assertFalse(in.isAtEnd());
@@ -174,7 +174,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
     public void testResultWithNoRowsHasSchemaAndIsAtEnd() throws Exception {
         try (QueryResponse response = client.query("SELECT toInt32(1) AS a, 'x' AS b WHERE 0")
                 .get(30, TimeUnit.SECONDS)) {
-            ClickHouseBinaryDecoder in = client.createRowBinaryDecoder(response);
+            ClickHouseRowBinaryDecoder in = client.createRowBinaryDecoder(response);
             Assert.assertEquals(names(in), Arrays.asList("a", "b"));
             Assert.assertEquals(types(in), Arrays.asList("Int32", "String"));
             Assert.assertTrue(in.isAtEnd());
@@ -198,8 +198,8 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
                 {8, 3},
                 {16, 5},
                 {64, 1000},
-                {RowBinaryDecoder.DEFAULT_BUFFER_SIZE, 7},
-                {RowBinaryDecoder.DEFAULT_BUFFER_SIZE, Integer.MAX_VALUE},
+                {BufferedRowBinaryDecoder.DEFAULT_BUFFER_SIZE, 7},
+                {BufferedRowBinaryDecoder.DEFAULT_BUFFER_SIZE, Integer.MAX_VALUE},
         };
     }
 
@@ -224,7 +224,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
             out.write(text, 0, 3);
         }
 
-        RowBinaryDecoder in = new RowBinaryDecoder(
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(
                 new PiecewiseStream(out.toByteArray(), pieceSize, null), bufferSize);
         Assert.assertEquals(names(in), Arrays.asList("number", "text"));
         for (int i = 0; i < rows; i++) {
@@ -258,7 +258,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         }
 
         PiecewiseStream stream = new PiecewiseStream(out.toByteArray(), Integer.MAX_VALUE, null);
-        RowBinaryDecoder in = new RowBinaryDecoder(stream, 1024);
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(stream, 1024);
         for (int i = 0; i < rows; i++) {
             Assert.assertEquals(in.readLongLE(), i);
         }
@@ -270,14 +270,14 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
     @DataProvider(name = "cutValues")
     public static Object[][] cutValues() {
         return new Object[][] {
-                {new byte[0], (Read) ClickHouseBinaryDecoder::readByte},
-                {new byte[1], (Read) ClickHouseBinaryDecoder::readShortLE},
-                {new byte[3], (Read) ClickHouseBinaryDecoder::readIntLE},
-                {new byte[7], (Read) ClickHouseBinaryDecoder::readLongLE},
-                {new byte[] {(byte) 0x80}, (Read) ClickHouseBinaryDecoder::readVarInt},
+                {new byte[0], (Read) ClickHouseRowBinaryDecoder::readByte},
+                {new byte[1], (Read) ClickHouseRowBinaryDecoder::readShortLE},
+                {new byte[3], (Read) ClickHouseRowBinaryDecoder::readIntLE},
+                {new byte[7], (Read) ClickHouseRowBinaryDecoder::readLongLE},
+                {new byte[] {(byte) 0x80}, (Read) ClickHouseRowBinaryDecoder::readVarInt},
                 {new byte[3], (Read) in -> in.readBytes(4)},
                 // more bytes than the buffer holds
-                {new byte[3], (Read) in -> in.readBytes(2 * RowBinaryDecoder.DEFAULT_BUFFER_SIZE)},
+                {new byte[3], (Read) in -> in.readBytes(2 * BufferedRowBinaryDecoder.DEFAULT_BUFFER_SIZE)},
         };
     }
 
@@ -286,7 +286,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(header("v", "Int64"));
         out.write(startOfValue);
-        RowBinaryDecoder in = new RowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
 
         EOFException failure = Assert.expectThrows(EOFException.class, () -> read.from(in));
         Assert.assertSame(Assert.expectThrows(EOFException.class, in::isAtEnd), failure);
@@ -300,7 +300,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         out.write(header("v", "Int32"));
         BinaryStreamUtils.writeInt32(out, 1);
         out.write(new byte[] {2, 0});
-        RowBinaryDecoder in = new RowBinaryDecoder(
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(
                 new PiecewiseStream(out.toByteArray(), Integer.MAX_VALUE, failure));
 
         Assert.assertEquals(in.readIntLE(), 1);
@@ -313,7 +313,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
     public static Object[][] cutsOfSecondBlock() {
         // number of bytes of the second compressed block that the stream has (a part of its header of 25 bytes, the
         // header only, the header and a part of the data), size of the buffer of the decoder
-        return new Object[][] {{10, 8}, {25, 8}, {30, 8}, {30, RowBinaryDecoder.DEFAULT_BUFFER_SIZE}};
+        return new Object[][] {{10, 8}, {25, 8}, {30, 8}, {30, BufferedRowBinaryDecoder.DEFAULT_BUFFER_SIZE}};
     }
 
     @Test(dataProvider = "cutsOfSecondBlock")
@@ -336,7 +336,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
                 LZ4_FACTORY.fastDecompressor(), 64 * 1024);
 
         IOException failure = Assert.expectThrows(IOException.class, () -> {
-            RowBinaryDecoder in = new RowBinaryDecoder(cut, bufferSize);
+            BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(cut, bufferSize);
             for (int i = 0; !in.isAtEnd(); i++) {
                 Assert.assertEquals(in.readIntLE(), i);
             }
@@ -356,7 +356,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         out.write(header("v", "String"));
         BinaryStreamUtils.writeVarInt(out, value);
         BinaryStreamUtils.writeInt8(out, 42);
-        RowBinaryDecoder in = new RowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
 
         Assert.assertEquals(in.readVarInt(), value);
         Assert.assertEquals(in.readByte(), (byte) 42);
@@ -378,7 +378,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(header("v", "String"));
         out.write(varInt);
-        RowBinaryDecoder in = new RowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
 
         IOException failure = Assert.expectThrows(IOException.class, in::readVarInt);
         Assert.assertEquals(failure.getMessage(), "VarInt is too large for int");
@@ -388,17 +388,17 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
     public void testReadsHeader() throws IOException {
         byte[] header = header("id", "UInt64", "naïve name", "Array(Nullable(String))", "t",
                 "Tuple(a Int8, b String)");
-        RowBinaryDecoder in = new RowBinaryDecoder(new ByteArrayInputStream(header), 8);
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(new ByteArrayInputStream(header), 8);
         Assert.assertEquals(names(in), Arrays.asList("id", "naïve name", "t"));
         Assert.assertEquals(types(in), Arrays.asList("UInt64", "Array(Nullable(String))", "Tuple(a Int8, b String)"));
         Assert.assertTrue(in.isAtEnd());
 
         for (int length = 1; length < header.length; length++) {
             byte[] cut = Arrays.copyOf(header, length);
-            Assert.expectThrows(EOFException.class, () -> new RowBinaryDecoder(new ByteArrayInputStream(cut)));
+            Assert.expectThrows(EOFException.class, () -> new BufferedRowBinaryDecoder(new ByteArrayInputStream(cut)));
         }
         Assert.expectThrows(IllegalArgumentException.class,
-                () -> new RowBinaryDecoder(new ByteArrayInputStream(header("v", "NoSuchType"))));
+                () -> new BufferedRowBinaryDecoder(new ByteArrayInputStream(header("v", "NoSuchType"))));
     }
 
     @DataProvider(name = "headersThatCannotBeRead")
@@ -426,7 +426,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
 
     @Test
     public void testStreamWithNoBytesHasNoColumns() throws IOException {
-        RowBinaryDecoder in = new RowBinaryDecoder(new ByteArrayInputStream(new byte[0]));
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(new ByteArrayInputStream(new byte[0]));
         Assert.assertTrue(in.getSchema().getColumns().isEmpty());
         Assert.assertTrue(in.isAtEnd());
     }
@@ -436,13 +436,13 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(header("v", "Int8"));
         out.write(7);
-        RowBinaryDecoder in = new RowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
+        BufferedRowBinaryDecoder in = new BufferedRowBinaryDecoder(new ByteArrayInputStream(out.toByteArray()));
 
         Assert.expectThrows(IllegalArgumentException.class, () -> in.readBytes(-1));
         Assert.expectThrows(IndexOutOfBoundsException.class, () -> in.readBytes(new byte[4], 2, 3));
         Assert.expectThrows(IndexOutOfBoundsException.class, () -> in.readBytes(new byte[4], -1, 1));
         Assert.expectThrows(IllegalArgumentException.class,
-                () -> new RowBinaryDecoder(new ByteArrayInputStream(new byte[0]), 7));
+                () -> new BufferedRowBinaryDecoder(new ByteArrayInputStream(new byte[0]), 7));
         Assert.assertEquals(in.readByte(), (byte) 7);
     }
 
@@ -457,20 +457,20 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
         return out.toByteArray();
     }
 
-    private static List<String> names(ClickHouseBinaryDecoder in) {
+    private static List<String> names(ClickHouseRowBinaryDecoder in) {
         return in.getSchema().getColumns().stream().map(ClickHouseColumn::getColumnName).collect(Collectors.toList());
     }
 
-    private static List<String> types(ClickHouseBinaryDecoder in) {
+    private static List<String> types(ClickHouseRowBinaryDecoder in) {
         return in.getSchema().getColumns().stream().map(ClickHouseColumn::getOriginalTypeName)
                 .collect(Collectors.toList());
     }
 
-    private static String readString(ClickHouseBinaryDecoder in) throws IOException {
+    private static String readString(ClickHouseRowBinaryDecoder in) throws IOException {
         return new String(in.readBytes(in.readVarInt()), StandardCharsets.UTF_8);
     }
 
-    private static List<Object> readItems(ClickHouseBinaryDecoder in, Read item) throws IOException {
+    private static List<Object> readItems(ClickHouseRowBinaryDecoder in, Read item) throws IOException {
         List<Object> items = new ArrayList<>();
         for (int i = in.readVarInt(); i > 0; i--) {
             items.add(item.from(in));
@@ -479,7 +479,7 @@ public class RowBinaryDecoderTest extends BaseIntegrationTest {
     }
 
     // A value of 128 or 256 bits is 2 or 4 words, the low word first.
-    private static BigInteger readWords(ClickHouseBinaryDecoder in, int words, boolean unsigned) throws IOException {
+    private static BigInteger readWords(ClickHouseRowBinaryDecoder in, int words, boolean unsigned) throws IOException {
         ByteBuffer bigEndian = ByteBuffer.allocate(words * Long.BYTES);
         for (int i = words - 1; i >= 0; i--) {
             bigEndian.putLong(i * Long.BYTES, in.readLongLE());

@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Decodes the values of a {@code RowBinaryWithNamesAndTypes} stream. See {@link ClickHouseBinaryDecoder} for the
+ * Decodes the values of a {@code RowBinaryWithNamesAndTypes} stream. See {@link ClickHouseRowBinaryDecoder} for the
  * calls and for the ClickHouse types that each call reads.
  *
  * <p>The constructor reads the header. The caller then reads the values of each row in the order of the columns of
@@ -36,7 +36,7 @@ import java.util.Objects;
  *
  * <p>The decoder does not close the stream. It is not thread-safe.</p>
  */
-public final class RowBinaryDecoder implements ClickHouseBinaryDecoder {
+public final class BufferedRowBinaryDecoder implements ClickHouseRowBinaryDecoder {
 
     /**
      * Default size of the buffer in bytes.
@@ -75,7 +75,7 @@ public final class RowBinaryDecoder implements ClickHouseBinaryDecoder {
      * @throws IOException              if the header cannot be read
      * @throws IllegalArgumentException if the header has a column type that the client does not know
      */
-    public RowBinaryDecoder(InputStream input) throws IOException {
+    public BufferedRowBinaryDecoder(InputStream input) throws IOException {
         this(input, DEFAULT_BUFFER_SIZE);
     }
 
@@ -88,7 +88,7 @@ public final class RowBinaryDecoder implements ClickHouseBinaryDecoder {
      * @throws IllegalArgumentException if the buffer is too small, or the header has a column type that the
      *                                  client does not know
      */
-    public RowBinaryDecoder(InputStream input, int bufferSize) throws IOException {
+    public BufferedRowBinaryDecoder(InputStream input, int bufferSize) throws IOException {
         this.input = Objects.requireNonNull(input, "input");
         if (bufferSize < MIN_BUFFER_SIZE) {
             throw new IllegalArgumentException("Buffer size " + bufferSize + " is less than " + MIN_BUFFER_SIZE);

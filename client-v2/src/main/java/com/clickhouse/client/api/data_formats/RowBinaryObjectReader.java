@@ -3,7 +3,7 @@ package com.clickhouse.client.api.data_formats;
 import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.data_formats.internal.AbstractBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
-import com.clickhouse.client.api.data_formats.stream.ClickHouseBinaryDecoder;
+import com.clickhouse.client.api.data_formats.stream.ClickHouseRowBinaryDecoder;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
@@ -13,16 +13,16 @@ import java.io.InputStream;
 import java.util.Map;
 
 /**
- * Reads one value of a {@link ClickHouseBinaryDecoder} as a Java object.
+ * Reads one value of a {@link ClickHouseRowBinaryDecoder} as a Java object.
  *
  * <p>This is the part of the record layer for a caller of the stream layer. A caller reads the values of most
- * columns as primitives from the {@link ClickHouseBinaryDecoder}. For a value that the caller does not decode
+ * columns as primitives from the {@link ClickHouseRowBinaryDecoder}. For a value that the caller does not decode
  * ({@code JSON}, {@code Variant}, {@code Dynamic}, {@code Time}, geo types, and others), {@link #readValue} reads
  * that one value from the same decoder, at its current position, and returns the Java object that
  * {@link ClickHouseBinaryFormatReader#readValue(int)} returns for this column type. Then the next value starts at
  * the position of the decoder:</p>
  * <pre>{@code
- * ClickHouseBinaryDecoder in = client.createRowBinaryDecoder(response);
+ * ClickHouseRowBinaryDecoder in = client.createRowBinaryDecoder(response);
  * RowBinaryObjectReader objects = new RowBinaryObjectReader(response.getSettings());
  * ClickHouseColumn payloadColumn = in.getSchema().getColumnByName("payload");
  * while (!in.isAtEnd()) {
@@ -34,7 +34,7 @@ import java.util.Map;
  *
  * <p>This class holds the settings that only the building of objects uses: the time zone, the type hints, the
  * layout of {@code JSON} values ({@code output_format_binary_write_json_as_string}), and binary string support
- * ({@code binary_string_support}). An instance can read from more than one {@link ClickHouseBinaryDecoder}. It is
+ * ({@code binary_string_support}). An instance can read from more than one {@link ClickHouseRowBinaryDecoder}. It is
  * not thread-safe.</p>
  */
 public final class RowBinaryObjectReader {
@@ -76,14 +76,14 @@ public final class RowBinaryObjectReader {
      * value.</p>
      *
      * @param in     decoder positioned at the start of the value
-     * @param column column of the value, from {@link ClickHouseBinaryDecoder#getSchema()}
+     * @param column column of the value, from {@link ClickHouseRowBinaryDecoder#getSchema()}
      * @param <T>    Java type of the value
      * @return the value, or {@code null} for a null value
      * @throws IOException     if the stream ends in the value or fails; {@code in} throws the same exception
      *                         from then on
      * @throws ClientException if the bytes are not a value of the column that the client can read
      */
-    public <T> T readValue(ClickHouseBinaryDecoder in, ClickHouseColumn column) throws IOException {
+    public <T> T readValue(ClickHouseRowBinaryDecoder in, ClickHouseColumn column) throws IOException {
         input.decoder = in;
         try {
             return valueReader.readValue(column);
@@ -105,13 +105,13 @@ public final class RowBinaryObjectReader {
     }
 
     /**
-     * Gives the bytes of a {@link ClickHouseBinaryDecoder}, from its current position, as an {@link InputStream}.
+     * Gives the bytes of a {@link ClickHouseRowBinaryDecoder}, from its current position, as an {@link InputStream}.
      * A read takes from the decoder exactly the bytes that it returns. The stream has no end: a value that the
      * decoder cannot give is a failure of the decoder, which the decoder keeps.
      */
     private static final class DecoderInputStream extends InputStream {
 
-        private ClickHouseBinaryDecoder decoder;
+        private ClickHouseRowBinaryDecoder decoder;
 
         private IOException failure;
 

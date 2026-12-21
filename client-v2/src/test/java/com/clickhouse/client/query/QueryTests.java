@@ -14,7 +14,7 @@ import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
-import com.clickhouse.client.api.data_formats.stream.ClickHouseBinaryDecoder;
+import com.clickhouse.client.api.data_formats.stream.ClickHouseRowBinaryDecoder;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.insert.InsertResponse;
@@ -208,7 +208,7 @@ public class QueryTests extends BaseIntegrationTest {
                 + " ORDER BY n";
 
         try (QueryResponse response = client.query(sql, settings).get(60, TimeUnit.SECONDS)) {
-            ClickHouseBinaryDecoder in = client.createRowBinaryDecoder(response);
+            ClickHouseRowBinaryDecoder in = client.createRowBinaryDecoder(response);
             Assert.assertEquals(in.getSchema().getColumns().size(), 4);
             for (int row = 0; row < rows; row++) {
                 if (in.isAtEnd()) {

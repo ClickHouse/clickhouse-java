@@ -5,19 +5,19 @@ import com.clickhouse.client.api.metadata.TableSchema;
 import java.io.IOException;
 
 /**
- * Reads the values of a binary ClickHouse stream as Java primitives.
+ * Reads the values of a {@code RowBinaryWithNamesAndTypes} stream as Java primitives.
  *
  * <p>Each call returns one value as it is in the stream, with no Java object for the value and no type conversion.
  * The caller reads the values of each row in the order of the columns of {@link #getSchema()} and converts them.
  * {@link #isAtEnd()} is the only signal of the end of the stream. After a call throws an {@link IOException}, the
  * decoder cannot continue: each subsequent call that needs bytes of the stream throws the same exception.</p>
  *
- * <p>The description of each method names the ClickHouse types that the method reads. {@link RowBinaryDecoder} is
- * the decoder for the {@code RowBinaryWithNamesAndTypes} format. Its description shows how to read {@code Nullable},
- * {@code Array}, {@code Map} and {@code Tuple} values.
+ * <p>The description of each method names the ClickHouse types that the method reads. {@link BufferedRowBinaryDecoder}
+ * implements this interface and reads the stream through a buffer. Its description shows how to read
+ * {@code Nullable}, {@code Array}, {@code Map} and {@code Tuple} values.
  * {@link com.clickhouse.client.api.Client#createRowBinaryDecoder} returns this type.</p>
  */
-public interface ClickHouseBinaryDecoder {
+public interface ClickHouseRowBinaryDecoder {
 
     /**
      * Returns the columns of the header, in the order of the values of each row.
