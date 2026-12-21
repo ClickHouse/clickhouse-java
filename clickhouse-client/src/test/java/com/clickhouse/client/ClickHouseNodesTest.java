@@ -535,7 +535,9 @@ public class ClickHouseNodesTest {
     public void testHealthCheck() {
         Map<String, String> options = new HashMap<>();
         options.put(ClickHouseClientOption.CHECK_ALL_NODES.getKey(), "true");
-        ClickHouseNodes nodes = ClickHouseNodes.of("http://a,http://b", options);
+        // ClickHouseNodes.of() returns a cached instance, and check() below moves its nodes to faultyNodes; a cached
+        // instance from an earlier run in the same JVM would start with no healthy nodes. Use a fresh instance.
+        ClickHouseNodes nodes = ClickHouseNodes.create("http://a,http://b", options);
         Assert.assertEquals(nodes.nodes.size(), 2);
         Assert.assertEquals(nodes.faultyNodes.size(), 0);
 
