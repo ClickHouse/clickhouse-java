@@ -121,19 +121,20 @@ public class SerializerUtilsTests {
         BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
         BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
         BigDecimal decimal512 = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE).negate(), 4);
-        String[] names = new String[]{"i", "u", "d", "tail"};
+        String[] names = new String[]{"i", "u", "d", "d2", "tail"};
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         BinaryStreamUtils.writeVarInt(out, names.length);
         for (String name : names) {
             BinaryStreamUtils.writeString(out, name);
         }
-        for (String type : new String[]{"Int512", "UInt512", "Decimal512(4)", "Int32"}) {
+        for (String type : new String[]{"Int512", "UInt512", "Decimal512(4)", "Decimal512(4)", "Int32"}) {
             BinaryStreamUtils.writeString(out, type);
         }
         RowBinaryFormatSerializer serializer = new RowBinaryFormatSerializer(out);
         serializer.writeInt512(int512Min);
         serializer.writeUInt512(uint512Max);
         serializer.writeDecimal512(decimal512, 4);
+        serializer.writeDecimal512(new BigDecimal("1.5"), 4);
         serializer.writeInt32(42);
 
         RowBinaryWithNamesAndTypesFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(
@@ -144,6 +145,7 @@ public class SerializerUtilsTests {
         Assert.assertEquals(reader.getBigInteger("i"), int512Min);
         Assert.assertEquals(reader.getBigInteger("u"), uint512Max);
         Assert.assertEquals(reader.getBigDecimal("d"), decimal512);
+        Assert.assertEquals(reader.getBigDecimal("d2"), new BigDecimal("1.5000"));
         Assert.assertEquals(reader.getInteger("tail"), 42);
         Assert.assertFalse(reader.hasNext());
     }
@@ -154,7 +156,11 @@ public class SerializerUtilsTests {
         Assert.expectThrows(IllegalArgumentException.class,
                 () -> serializer.writeInt512(BigInteger.ONE.shiftLeft(511)));
         Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeUInt512(BigInteger.valueOf(-1)));
-        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(BigDecimal.ONE, 154));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(BigDecimal.ZERO, 154));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(BigDecimal.ZERO, -1));
+        BigDecimal twoE153 = new BigDecimal(BigInteger.TEN.pow(153).shiftLeft(1));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(twoE153, 0));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(twoE153.negate(), 0));
     }
 
     @Test
