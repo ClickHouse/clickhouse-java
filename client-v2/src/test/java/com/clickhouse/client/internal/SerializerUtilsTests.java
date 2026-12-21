@@ -75,6 +75,26 @@ public class SerializerUtilsTests {
         }
     }
 
+    @Test
+    public void testSerialize512BitValuesRoundTrip() throws IOException {
+        BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        BigDecimal decimal100 = new BigDecimal(BigInteger.TEN.pow(100).subtract(BigInteger.ONE).negate(), 2);
+        BigDecimal decimal512 = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE), 4);
+        RowBinaryWithNamesAndTypesFormatReader reader = serializeRow(
+                new String[]{"i", "u", "d100", "d512", "n", "tail"},
+                new String[]{"Int512", "UInt512", "Decimal(100, 2)", "Decimal512(4)", "Nullable(Int512)", "Int32"},
+                new Object[]{int512Min, uint512Max, decimal100, decimal512, null, 42});
+        reader.next();
+
+        Assert.assertEquals(reader.getBigInteger("i"), int512Min);
+        Assert.assertEquals(reader.getBigInteger("u"), uint512Max);
+        Assert.assertEquals(reader.getBigDecimal("d100"), decimal100);
+        Assert.assertEquals(reader.getBigDecimal("d512"), decimal512);
+        Assert.assertNull(reader.readValue("n"));
+        Assert.assertEquals(reader.getInteger("tail"), 42);
+    }
+
     @DataProvider
     public Object[][] outOfRange512BitValues() {
         BigInteger int512Max = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);

@@ -968,6 +968,30 @@ public final class BinaryStreamUtils {
     }
 
     /**
+     * Read a big integer(64 bytes) from given input stream.
+     *
+     * @param input non-null input stream
+     * @return big integer
+     * @throws IOException when failed to read value from input stream or reached
+     *                     end of the stream
+     */
+    public static BigInteger readInt512(ClickHouseInputStream input) throws IOException {
+        return input.readBuffer(64).asBigInteger();
+    }
+
+    /**
+     * Read an unsigned big integer(64 bytes) from given input stream.
+     *
+     * @param input non-null input stream
+     * @return big integer
+     * @throws IOException when failed to read value from input stream or reached
+     *                     end of the stream
+     */
+    public static BigInteger readUnsignedInt512(ClickHouseInputStream input) throws IOException {
+        return input.readBuffer(64).asUnsignedBigInteger();
+    }
+
+    /**
      * Write a big integer(64 bytes) to given output stream.
      *
      * @param output non-null output stream
@@ -1109,7 +1133,7 @@ public final class BinaryStreamUtils {
     }
 
     /**
-     * Read big decimal(4 - 32 bytes) from given input stream.
+     * Read big decimal(4 - 64 bytes) from given input stream.
      *
      * @param input     non-null input stream
      * @param precision precision of the decimal
@@ -1127,8 +1151,10 @@ public final class BinaryStreamUtils {
             v = readDecimal64(input, scale);
         } else if (precision <= ClickHouseDataType.Decimal128.getMaxScale()) {
             v = readDecimal128(input, scale);
-        } else {
+        } else if (precision <= ClickHouseDataType.Decimal256.getMaxScale()) {
             v = readDecimal256(input, scale);
+        } else {
+            v = readDecimal512(input, scale);
         }
 
         return v;
@@ -1289,6 +1315,20 @@ public final class BinaryStreamUtils {
                                 ClickHouseDataType.Decimal256.getMaxScale()) == 0 ? value
                                         : value.multiply(BigDecimal.TEN.pow(scale)),
                         ClickHouseValues.TYPE_BIG_DECIMAL, DECIMAL256_MIN, DECIMAL256_MAX).toBigInteger());
+    }
+
+    /**
+     * Read big decimal(64 bytes) from given input stream.
+     *
+     * @param input non-null input stream
+     * @param scale scale of the decimal
+     * @return big decimal
+     * @throws IOException when failed to read value from input stream or reached
+     *                     end of the stream
+     */
+    public static BigDecimal readDecimal512(ClickHouseInputStream input, int scale) throws IOException {
+        return new BigDecimal(readInt512(input), ClickHouseChecker.between(scale, ClickHouseValues.PARAM_SCALE, 0,
+                ClickHouseDataType.Decimal512.getMaxScale()));
     }
 
     /**

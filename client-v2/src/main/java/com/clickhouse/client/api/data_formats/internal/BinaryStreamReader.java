@@ -1519,7 +1519,7 @@ public class BinaryStreamReader {
      */
     public static class CachingByteBufferAllocator implements ByteBufferAllocator {
 
-        private static final int MAX_PREALLOCATED_SIZE = INT512_SIZE;
+        private static final int MAX_PREALLOCATED_SIZE = 32;
         private final byte[][] preallocated = new byte[MAX_PREALLOCATED_SIZE + 1][];
 
         public CachingByteBufferAllocator() {
