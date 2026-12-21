@@ -4,6 +4,7 @@ import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 
 public class NumberConverterTests {
 
@@ -24,6 +25,39 @@ public class NumberConverterTests {
         Assert.assertEquals(NumberConverter.toBigDecimal(0.0256f).compareTo(new BigDecimal("0.0256")), 0);
         Assert.assertEquals(NumberConverter.toBigDecimal(6.5536f).compareTo(new BigDecimal("6.5536")), 0);
         Assert.assertEquals(NumberConverter.toBigDecimal(838.8608f).compareTo(new BigDecimal("838.8608")), 0);
+    }
+
+    @Test
+    public void testNarrowingConvertersThrowWhenLowBitsFitButValueDoesNot() {
+        // The overflow check must not compare two already narrowed values: both drop the
+        // same high bits, so these used to return the low bits (5, -1, 5, 7) silently.
+        Assert.assertThrows(ArithmeticException.class, () -> NumberConverter.toShort(4294967301L));
+        Assert.assertThrows(ArithmeticException.class, () -> NumberConverter.toShort(4294967295L));
+        Assert.assertThrows(ArithmeticException.class, () -> NumberConverter.toByte(65541));
+        Assert.assertThrows(ArithmeticException.class,
+                () -> NumberConverter.toInt(BigInteger.ONE.shiftLeft(200).add(BigInteger.valueOf(7))));
+        Assert.assertThrows(ArithmeticException.class,
+                () -> NumberConverter.toLong(BigInteger.ONE.shiftLeft(64).add(BigInteger.valueOf(5))));
+        Assert.assertThrows(ArithmeticException.class, () -> NumberConverter.toByte(1e30));
+        Assert.assertThrows(ArithmeticException.class, () -> NumberConverter.toInt(Double.NaN));
+    }
+
+    @Test
+    public void testToBigIntegerDoesNotConvertThroughLong() {
+        BigInteger huge = BigInteger.ONE.shiftLeft(200).add(BigInteger.valueOf(7));
+        Assert.assertEquals(NumberConverter.toBigInteger(new BigDecimal(huge)), huge);
+        Assert.assertEquals(NumberConverter.toBigInteger(1e30),
+                new BigInteger("1000000000000000019884624838656"));
+    }
+
+    @Test
+    public void testNarrowingConvertersKeepInRangeAndTruncationBehaviour() {
+        Assert.assertEquals(NumberConverter.toByte(127), (byte) 127);
+        Assert.assertEquals(NumberConverter.toByte(new BigDecimal("-128.9")), (byte) -128);
+        Assert.assertEquals(NumberConverter.toShort(32767L), (short) 32767);
+        Assert.assertEquals(NumberConverter.toInt(-5L), -5);
+        Assert.assertEquals(NumberConverter.toLong(BigInteger.valueOf(Long.MAX_VALUE)), Long.MAX_VALUE);
+        Assert.assertEquals(NumberConverter.toBigInteger(new BigDecimal("1.9")), BigInteger.ONE);
     }
 
     private static final class CustomNumber extends Number {
