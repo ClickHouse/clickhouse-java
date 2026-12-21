@@ -76,7 +76,6 @@ import org.testng.annotations.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringWriter;
 import java.lang.reflect.Method;
@@ -89,7 +88,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyManagementException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
@@ -115,7 +113,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -128,18 +125,11 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
-import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLContextSpi;
-import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
-import javax.net.ssl.SSLServerSocketFactory;
-import javax.net.ssl.SSLSessionContext;
 import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
 import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
@@ -444,12 +434,12 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 "Default TLS versions of the SSL context of SslContextProvider: "
                         + Arrays.toString(baseContext.getDefaultSSLParameters().getProtocols()));
 
-        List<SSLSocket> sockets = new CopyOnWriteArrayList<>();
+        SocketRecordingSSLContext sslContext = new SocketRecordingSSLContext(baseContext);
         try (Client client = new Client.Builder()
                 .addEndpoint(endpoint)
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
-                .setSSLContext(new SocketRecordingSSLContext(baseContext, sockets))
+                .setSSLContext(sslContext)
                 .build()) {
             ClickHouseVersion serverVersion = ClickHouseVersion.of(
                     client.queryAll("SELECT version()").get(0).getString(1));
@@ -460,7 +450,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
         }
 
         int handshakes = 0;
-        for (SSLSocket socket : sockets) {
+        for (SSLSocket socket : sslContext.getSockets()) {
             String protocol = socket.getSession().getProtocol();
             if ("NONE".equals(protocol)) {
                 continue;
@@ -469,121 +459,6 @@ public class HttpTransportTests extends BaseIntegrationTest {
             Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
         }
         Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake");
-    }
-
-    private static final class SocketRecordingSSLContext extends SSLContext {
-        SocketRecordingSSLContext(SSLContext base, List<SSLSocket> sockets) {
-            super(new SocketRecordingSSLContextSpi(base, sockets), base.getProvider(), "TLS");
-        }
-    }
-
-    private static final class SocketRecordingSSLContextSpi extends SSLContextSpi {
-        private final SSLContext base;
-        private final List<SSLSocket> sockets;
-
-        SocketRecordingSSLContextSpi(SSLContext base, List<SSLSocket> sockets) {
-            this.base = base;
-            this.sockets = sockets;
-        }
-
-        private Socket record(Socket socket) {
-            sockets.add((SSLSocket) socket);
-            return socket;
-        }
-
-        @Override
-        protected SSLSocketFactory engineGetSocketFactory() {
-            SSLSocketFactory factory = base.getSocketFactory();
-            return new SSLSocketFactory() {
-                @Override
-                public String[] getDefaultCipherSuites() {
-                    return factory.getDefaultCipherSuites();
-                }
-
-                @Override
-                public String[] getSupportedCipherSuites() {
-                    return factory.getSupportedCipherSuites();
-                }
-
-                @Override
-                public Socket createSocket() throws IOException {
-                    return record(factory.createSocket());
-                }
-
-                @Override
-                public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-                    return record(factory.createSocket(s, host, port, autoClose));
-                }
-
-                @Override
-                public Socket createSocket(Socket s, InputStream consumed, boolean autoClose) throws IOException {
-                    return record(factory.createSocket(s, consumed, autoClose));
-                }
-
-                @Override
-                public Socket createSocket(String host, int port) throws IOException {
-                    return record(factory.createSocket(host, port));
-                }
-
-                @Override
-                public Socket createSocket(String host, int port, InetAddress localHost, int localPort)
-                        throws IOException {
-                    return record(factory.createSocket(host, port, localHost, localPort));
-                }
-
-                @Override
-                public Socket createSocket(InetAddress host, int port) throws IOException {
-                    return record(factory.createSocket(host, port));
-                }
-
-                @Override
-                public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort)
-                        throws IOException {
-                    return record(factory.createSocket(address, port, localAddress, localPort));
-                }
-            };
-        }
-
-        @Override
-        protected void engineInit(KeyManager[] km, TrustManager[] tm, SecureRandom random)
-                throws KeyManagementException {
-            base.init(km, tm, random);
-        }
-
-        @Override
-        protected SSLServerSocketFactory engineGetServerSocketFactory() {
-            return base.getServerSocketFactory();
-        }
-
-        @Override
-        protected SSLEngine engineCreateSSLEngine() {
-            return base.createSSLEngine();
-        }
-
-        @Override
-        protected SSLEngine engineCreateSSLEngine(String host, int port) {
-            return base.createSSLEngine(host, port);
-        }
-
-        @Override
-        protected SSLSessionContext engineGetServerSessionContext() {
-            return base.getServerSessionContext();
-        }
-
-        @Override
-        protected SSLSessionContext engineGetClientSessionContext() {
-            return base.getClientSessionContext();
-        }
-
-        @Override
-        protected SSLParameters engineGetDefaultSSLParameters() {
-            return base.getDefaultSSLParameters();
-        }
-
-        @Override
-        protected SSLParameters engineGetSupportedSSLParameters() {
-            return base.getSupportedSSLParameters();
-        }
     }
 
     @Test(groups = { "integration" })
