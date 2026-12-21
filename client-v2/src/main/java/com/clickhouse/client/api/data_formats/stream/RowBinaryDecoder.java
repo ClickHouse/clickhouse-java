@@ -14,91 +14,35 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Reads the values of a {@code RowBinaryWithNamesAndTypes} stream as Java primitives.
+ * Decodes the values of a {@code RowBinaryWithNamesAndTypes} stream. See {@link ClickHouseBinaryDecoder} for the
+ * calls and for the ClickHouse types that each call reads.
  *
- * <p>This is the stream layer of the binary readers. Each call returns one value as it is in the stream: epoch
- * days, seconds or ticks, unscaled decimals, raw {@code UInt64} bits. The reader creates no Java object for a
- * value, does not convert types and does not use a time zone. The record layer
- * ({@link com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader}) returns converted Java objects
- * instead. This package does not use the record layer.</p>
- *
- * <p>The caller owns the column order and the type conversion. The constructor reads the header. The caller makes
- * one read function for each column of {@link #getSchema()}, one time for a stream, and calls these functions in
- * the header order for each row:</p>
- * <pre>{@code
- * RowBinaryPrimitiveReader in = client.createRowBinaryPrimitiveReader(response);
- * ColumnReader[] plan = plan(in.getSchema());           // application code
- * while (!in.isAtEnd()) {
- *     for (int i = 0; i < plan.length; i++) {
- *         plan[i].read(in, row, i);
- *     }
- *     emit(row);
- * }
- * // one plan entry, DateTime64(3) to microseconds:
- * ColumnReader ts = (reader, row, i) -> row.setLong(i, reader.readLongLE() * 1000);
- * }</pre>
- *
- * <table>
- * <caption>Call for each ClickHouse type</caption>
- * <tr><th>Call</th><th>Java type</th><th>ClickHouse types</th></tr>
- * <tr><td>{@link #readByte()}</td><td>{@code byte}</td>
- *     <td>{@code Int8}, {@code Bool} (0 or 1), {@code Enum8} (code), {@code Nullable} flag (1 = null)</td></tr>
- * <tr><td>{@link #readUnsignedByte()}</td><td>{@code short}</td><td>{@code UInt8}</td></tr>
- * <tr><td>{@link #readShortLE()}</td><td>{@code short}</td><td>{@code Int16}, {@code Enum16} (code)</td></tr>
- * <tr><td>{@link #readUnsignedShortLE()}</td><td>{@code int}</td><td>{@code UInt16}, {@code Date} (days)</td></tr>
- * <tr><td>{@link #readIntLE()}</td><td>{@code int}</td>
- *     <td>{@code Int32}, {@code Date32} (days), {@code Decimal} with precision 1 to 9 (unscaled)</td></tr>
- * <tr><td>{@link #readUnsignedIntLE()}</td><td>{@code long}</td>
- *     <td>{@code UInt32}, {@code DateTime} (seconds), {@code IPv4}</td></tr>
- * <tr><td>{@link #readLongLE()}</td><td>{@code long}</td>
- *     <td>{@code Int64}, {@code UInt64} (raw bits), {@code DateTime64(p)} (ticks of 10<sup>-p</sup> s),
- *     {@code Decimal} with precision 10 to 18 (unscaled), {@code UUID} (2 calls: high bits, then low bits)</td></tr>
- * <tr><td>2 or 4 calls of {@link #readLongLE()}</td><td>{@code long} for each word, low word first</td>
- *     <td>{@code Int128}, {@code UInt128}, {@code Decimal} with precision 19 to 38 (2 words);
- *     {@code Int256}, {@code UInt256}, {@code Decimal} with precision 39 to 76 (4 words)</td></tr>
- * <tr><td>{@link #readFloatLE()}</td><td>{@code float}</td><td>{@code Float32}</td></tr>
- * <tr><td>{@link #readDoubleLE()}</td><td>{@code double}</td><td>{@code Float64}</td></tr>
- * <tr><td>{@link #readVarInt()}</td><td>{@code int}</td>
- *     <td>{@code String} length, {@code Array} and {@code Map} item count</td></tr>
- * <tr><td>{@link #readBytes(int)}, {@link #readBytes(byte[], int, int)}</td><td>{@code byte[]}</td>
- *     <td>{@code String}, {@code FixedString(N)}, {@code IPv6} (16 bytes, big-endian)</td></tr>
- * </table>
- *
- * <p>All values are little-endian, except {@code IPv6}. A call for an unsigned type returns the next wider Java
- * type, so its result is not negative. {@code UInt64} has no wider primitive type: a value of
- * 2<sup>63</sup> or more is negative.</p>
+ * <p>The constructor reads the header. The caller then reads the values of each row in the order of the columns of
+ * {@link #getSchema()}:</p>
  * <ul>
- * <li>{@code Nullable(T)}: the flag, then {@code T} if the flag is 0.</li>
+ * <li>{@code Nullable(T)}: {@link #readByte()} gives the flag (1 = null). Read {@code T} if the flag is 0.</li>
  * <li>{@code Array(T)}, {@code Map(K, V)}: {@link #readVarInt()} gives the item count. Then read each {@code T},
  *     or each {@code K} and {@code V}.</li>
- * <li>{@code Tuple(...)}: its fields in order. {@code LowCardinality(T)}: the same as {@code T}.</li>
- * <li>Other types ({@code JSON}, {@code Variant}, {@code Dynamic}, {@code Time}, geo types, and others):
- *     {@link com.clickhouse.client.api.data_formats.RowBinaryObjectDecoder} reads the value from this reader and
- *     returns a Java object.</li>
+ * <li>{@code Tuple(...)}: read its fields in order. {@code LowCardinality(T)}: read it as {@code T}.</li>
+ * <li>Other types ({@code JSON}, {@code Variant}, {@code Dynamic} and others):
+ *     {@link com.clickhouse.client.api.data_formats.RowBinaryObjectReader} reads the value as a Java object.</li>
  * </ul>
  *
- * <p>The stream ends correctly only between two rows, and {@link #isAtEnd()} is the only signal of this end. A
- * stream that ends in a value causes an {@link EOFException}. After a call throws an {@link IOException}, the
- * reader cannot continue: each subsequent call that needs bytes of the stream throws the same exception.</p>
+ * <p>The decoder takes the values from a buffer of {@link #DEFAULT_BUFFER_SIZE} bytes, or of the size given to the
+ * constructor. With ClickHouse compression of the response (the default), a read of the stream returns only when it
+ * has a full buffer or the result ends. Thus the rows can arrive later than with the record readers, and a smaller
+ * buffer makes this wait shorter. If the stream fails during a read, the decoder throws the failure and does not
+ * return the rows of that read. A stream that ends in a value causes an {@link EOFException}.</p>
  *
- * <p>The reader decodes the values from a buffer of {@link #DEFAULT_BUFFER_SIZE} bytes, or of the size that the
- * caller gives. Only when the buffer does not hold all bytes of a value, the reader reads from the stream: one read
- * into the free part of the buffer, as a {@link java.io.BufferedInputStream} does. A read can wait until the stream
- * has all the bytes that the read asks for. For example, the stream of a response with ClickHouse compression (the
- * default) does this. Thus, with a slow result, the rows can arrive later than with the record layer. A smaller
- * buffer makes this delay shorter. If the stream fails during a read, the reader does not return the rows of that
- * read: it throws the failure.</p>
- *
- * <p>The reader keeps only its buffer and the schema. A returned array belongs to the caller. The reader does not
- * close the stream. It is not thread-safe.</p>
+ * <p>The decoder does not close the stream. It is not thread-safe.</p>
  */
-public final class RowBinaryPrimitiveReader {
+public final class RowBinaryDecoder implements ClickHouseBinaryDecoder {
 
     /**
      * Default size of the buffer in bytes.
      */
     // 64 KiB was the fastest size in a rough timing with ClickHouse LZ4 blocks, and a larger buffer gave no gain.
-    // A smaller buffer makes the reader slower, and the wait for the stream shorter.
+    // A smaller buffer makes the decoder slower, and the wait for the stream shorter.
     public static final int DEFAULT_BUFFER_SIZE = 64 * 1024;
 
     // The buffer must hold the widest fixed-width value.
@@ -125,18 +69,18 @@ public final class RowBinaryPrimitiveReader {
     private IOException failure;
 
     /**
-     * Creates a reader with a buffer of {@link #DEFAULT_BUFFER_SIZE} bytes and reads the header.
+     * Creates a decoder with a buffer of {@link #DEFAULT_BUFFER_SIZE} bytes and reads the header.
      *
      * @param input stream of the {@code RowBinaryWithNamesAndTypes} format
      * @throws IOException              if the header cannot be read
      * @throws IllegalArgumentException if the header has a column type that the client does not know
      */
-    public RowBinaryPrimitiveReader(InputStream input) throws IOException {
+    public RowBinaryDecoder(InputStream input) throws IOException {
         this(input, DEFAULT_BUFFER_SIZE);
     }
 
     /**
-     * Creates a reader and reads the header. A stream with no bytes is a result with no columns and no rows.
+     * Creates a decoder and reads the header. A stream with no bytes is a result with no columns and no rows.
      *
      * @param input      stream of the {@code RowBinaryWithNamesAndTypes} format
      * @param bufferSize size of the buffer in bytes, at least 8
@@ -144,7 +88,7 @@ public final class RowBinaryPrimitiveReader {
      * @throws IllegalArgumentException if the buffer is too small, or the header has a column type that the
      *                                  client does not know
      */
-    public RowBinaryPrimitiveReader(InputStream input, int bufferSize) throws IOException {
+    public RowBinaryDecoder(InputStream input, int bufferSize) throws IOException {
         this.input = Objects.requireNonNull(input, "input");
         if (bufferSize < MIN_BUFFER_SIZE) {
             throw new IllegalArgumentException("Buffer size " + bufferSize + " is less than " + MIN_BUFFER_SIZE);
@@ -154,32 +98,17 @@ public final class RowBinaryPrimitiveReader {
         this.schema = readHeader();
     }
 
-    /**
-     * Returns the columns of the header, in the order of the values of each row.
-     *
-     * @return schema of the stream
-     */
+    @Override
     public TableSchema getSchema() {
         return schema;
     }
 
-    /**
-     * Tells if the stream has no more bytes. Call it only between two rows: there, {@code true} is the correct end
-     * of the result. The call can wait for the next byte of the stream.
-     *
-     * @return {@code true} if the stream ended
-     * @throws IOException if the stream fails
-     */
+    @Override
     public boolean isAtEnd() throws IOException {
         return position == limit && !fill(1);
     }
 
-    /**
-     * Reads 1 byte: {@code Int8}, {@code Bool} (0 or 1), {@code Enum8} (code), {@code Nullable} flag (1 = null).
-     *
-     * @return value
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public byte readByte() throws IOException {
         if (position == limit) {
             require(1);
@@ -187,22 +116,12 @@ public final class RowBinaryPrimitiveReader {
         return buffer[position++];
     }
 
-    /**
-     * Reads 1 byte as an unsigned value: {@code UInt8}.
-     *
-     * @return value from 0 to 255
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public short readUnsignedByte() throws IOException {
         return (short) (readByte() & 0xFF);
     }
 
-    /**
-     * Reads 2 bytes: {@code Int16}, {@code Enum16} (code).
-     *
-     * @return value
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public short readShortLE() throws IOException {
         if (limit - position < Short.BYTES) {
             require(Short.BYTES);
@@ -212,23 +131,12 @@ public final class RowBinaryPrimitiveReader {
         return value;
     }
 
-    /**
-     * Reads 2 bytes as an unsigned value: {@code UInt16}, {@code Date} (days since 1970-01-01).
-     *
-     * @return value from 0 to 65535
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public int readUnsignedShortLE() throws IOException {
         return readShortLE() & 0xFFFF;
     }
 
-    /**
-     * Reads 4 bytes: {@code Int32}, {@code Date32} (days since 1970-01-01), {@code Decimal} with precision 1 to 9
-     * (unscaled value).
-     *
-     * @return value
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public int readIntLE() throws IOException {
         if (limit - position < Integer.BYTES) {
             require(Integer.BYTES);
@@ -238,25 +146,12 @@ public final class RowBinaryPrimitiveReader {
         return value;
     }
 
-    /**
-     * Reads 4 bytes as an unsigned value: {@code UInt32}, {@code DateTime} (seconds since 1970-01-01 00:00:00 UTC),
-     * {@code IPv4}.
-     *
-     * @return value from 0 to 4294967295
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public long readUnsignedIntLE() throws IOException {
         return readIntLE() & 0xFFFFFFFFL;
     }
 
-    /**
-     * Reads 8 bytes: {@code Int64}, {@code UInt64} (raw bits), {@code DateTime64(p)} (ticks of 10<sup>-p</sup>
-     * seconds), {@code Decimal} with precision 10 to 18 (unscaled value), {@code UUID} (2 calls: high bits, then
-     * low bits), and each word of a 128-bit or 256-bit value (low word first).
-     *
-     * @return value
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public long readLongLE() throws IOException {
         if (limit - position < Long.BYTES) {
             require(Long.BYTES);
@@ -266,33 +161,17 @@ public final class RowBinaryPrimitiveReader {
         return value;
     }
 
-    /**
-     * Reads 4 bytes: {@code Float32}.
-     *
-     * @return value
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public float readFloatLE() throws IOException {
         return Float.intBitsToFloat(readIntLE());
     }
 
-    /**
-     * Reads 8 bytes: {@code Float64}.
-     *
-     * @return value
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public double readDoubleLE() throws IOException {
         return Double.longBitsToDouble(readLongLE());
     }
 
-    /**
-     * Reads an unsigned variable-length integer of 1 to 5 bytes: the length of a {@code String}, the item count of
-     * an {@code Array} or a {@code Map}.
-     *
-     * @return value from 0 to {@link Integer#MAX_VALUE}
-     * @throws IOException if the value does not fit in an {@code int}, or the stream ends or fails
-     */
+    @Override
     public int readVarInt() throws IOException {
         if (position < limit) {
             byte b = buffer[position];
@@ -304,14 +183,7 @@ public final class RowBinaryPrimitiveReader {
         return readVarIntOfManyBytes();
     }
 
-    /**
-     * Reads {@code length} bytes into a new array: {@code String}, {@code FixedString(N)}, {@code IPv6} (16 bytes,
-     * big-endian). The array belongs to the caller.
-     *
-     * @param length number of bytes
-     * @return new array of {@code length} bytes
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public byte[] readBytes(int length) throws IOException {
         if (length < 0) {
             throw new IllegalArgumentException("Negative length: " + length);
@@ -321,14 +193,7 @@ public final class RowBinaryPrimitiveReader {
         return bytes;
     }
 
-    /**
-     * Reads {@code length} bytes into the array of the caller.
-     *
-     * @param destination array that receives the bytes
-     * @param offset      index of the first byte in {@code destination}
-     * @param length      number of bytes
-     * @throws IOException if the stream ends or fails
-     */
+    @Override
     public void readBytes(byte[] destination, int offset, int length) throws IOException {
         if (offset < 0 || length < 0 || length > destination.length - offset) {
             throw new IndexOutOfBoundsException("offset " + offset + ", length " + length

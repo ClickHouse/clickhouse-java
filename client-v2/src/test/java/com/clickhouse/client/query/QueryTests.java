@@ -14,7 +14,7 @@ import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
-import com.clickhouse.client.api.data_formats.stream.RowBinaryPrimitiveReader;
+import com.clickhouse.client.api.data_formats.stream.ClickHouseBinaryDecoder;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.insert.InsertResponse;
@@ -192,12 +192,12 @@ public class QueryTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"})
-    public void testRowBinaryPrimitiveReaderReadsAllRows() throws Exception {
-        assertRowBinaryPrimitiveReaderReadsAllRows(new QuerySettings());
+    public void testRowBinaryDecoderReadsAllRows() throws Exception {
+        assertRowBinaryDecoderReadsAllRows(new QuerySettings());
     }
 
-    protected void assertRowBinaryPrimitiveReaderReadsAllRows(QuerySettings settings) throws Exception {
-        // The result is larger than the buffer of the reader and than one compressed block. One string is larger
+    protected void assertRowBinaryDecoderReadsAllRows(QuerySettings settings) throws Exception {
+        // The result is larger than the buffer of the decoder and than one compressed block. One string is larger
         // than the buffer.
         final int rows = 200_000;
         final int rowOfLongString = 150_000;
@@ -208,7 +208,7 @@ public class QueryTests extends BaseIntegrationTest {
                 + " ORDER BY n";
 
         try (QueryResponse response = client.query(sql, settings).get(60, TimeUnit.SECONDS)) {
-            RowBinaryPrimitiveReader in = client.createRowBinaryPrimitiveReader(response);
+            ClickHouseBinaryDecoder in = client.createRowBinaryDecoder(response);
             Assert.assertEquals(in.getSchema().getColumns().size(), 4);
             for (int row = 0; row < rows; row++) {
                 if (in.isAtEnd()) {

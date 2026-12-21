@@ -9,7 +9,8 @@ import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.data_formats.internal.StringValue;
-import com.clickhouse.client.api.data_formats.stream.RowBinaryPrimitiveReader;
+import com.clickhouse.client.api.data_formats.stream.ClickHouseBinaryDecoder;
+import com.clickhouse.client.api.data_formats.stream.RowBinaryDecoder;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.query.GenericRecord;
@@ -46,7 +47,7 @@ import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
-public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
+public class RowBinaryObjectReaderTest extends BaseIntegrationTest {
 
     private static final String NO_NEW_TYPES = "(,25.2]";
 
@@ -122,8 +123,8 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
 
         try (QueryResponse response = client.query(sql, settings).get(30, TimeUnit.SECONDS)) {
             // With a buffer of 8 bytes, the value is in more than one fill of the buffer.
-            RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(response.getInputStream(), 8);
-            RowBinaryObjectDecoder objects = new RowBinaryObjectDecoder(response.getSettings());
+            RowBinaryDecoder in = new RowBinaryDecoder(response.getInputStream(), 8);
+            RowBinaryObjectReader objects = new RowBinaryObjectReader(response.getSettings());
             ClickHouseColumn column = in.getSchema().getColumnByName("v");
 
             Assert.assertEquals(in.readIntLE(), -1);
@@ -149,8 +150,8 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
             }
 
             try (QueryResponse response = hintedClient.query(sql).get(30, TimeUnit.SECONDS)) {
-                RowBinaryPrimitiveReader in = hintedClient.createRowBinaryPrimitiveReader(response);
-                Object value = new RowBinaryObjectDecoder(response.getSettings(), typeHints)
+                ClickHouseBinaryDecoder in = hintedClient.createRowBinaryDecoder(response);
+                Object value = new RowBinaryObjectReader(response.getSettings(), typeHints)
                         .readValue(in, in.getSchema().getColumnByName("v"));
                 Assert.assertTrue(in.isAtEnd());
                 Assert.assertEquals(value, Arrays.asList(1, 2, 3));
@@ -167,9 +168,9 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
 
     @Test(dataProvider = "cutValues")
     public void testEndOfStreamInValueFails(byte[] startOfValue) throws IOException {
-        RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(
+        RowBinaryDecoder in = new RowBinaryDecoder(
                 new ByteArrayInputStream(stream("Nullable(Int64)", startOfValue)));
-        RowBinaryObjectDecoder objects = new RowBinaryObjectDecoder(new QuerySettings().setUseTimeZone("UTC"));
+        RowBinaryObjectReader objects = new RowBinaryObjectReader(new QuerySettings().setUseTimeZone("UTC"));
 
         EOFException failure = Assert.expectThrows(EOFException.class,
                 () -> objects.readValue(in, in.getSchema().getColumnByName("v")));
@@ -189,8 +190,8 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
                 return read;
             }
         };
-        RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(stream);
-        RowBinaryObjectDecoder objects = new RowBinaryObjectDecoder(new QuerySettings().setUseTimeZone("UTC"));
+        RowBinaryDecoder in = new RowBinaryDecoder(stream);
+        RowBinaryObjectReader objects = new RowBinaryObjectReader(new QuerySettings().setUseTimeZone("UTC"));
 
         Assert.assertSame(Assert.expectThrows(IOException.class,
                 () -> objects.readValue(in, in.getSchema().getColumnByName("v"))), failure);
@@ -214,9 +215,9 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
 
     @Test(dataProvider = "valuesThatCannotBeRead")
     public void testValueThatCannotBeReadFails(byte[] value, Class<?> cause) throws IOException {
-        RowBinaryPrimitiveReader in = new RowBinaryPrimitiveReader(
+        RowBinaryDecoder in = new RowBinaryDecoder(
                 new ByteArrayInputStream(stream("Dynamic", value)));
-        RowBinaryObjectDecoder objects = new RowBinaryObjectDecoder(new QuerySettings().setUseTimeZone("UTC"));
+        RowBinaryObjectReader objects = new RowBinaryObjectReader(new QuerySettings().setUseTimeZone("UTC"));
 
         ClientException failure = Assert.expectThrows(ClientException.class,
                 () -> objects.readValue(in, in.getSchema().getColumnByName("v")));
@@ -225,7 +226,7 @@ public class RowBinaryObjectDecoderTest extends BaseIntegrationTest {
 
     @Test
     public void testSettingsWithNoTimeZoneFail() {
-        Assert.expectThrows(ClientException.class, () -> new RowBinaryObjectDecoder(new QuerySettings()));
+        Assert.expectThrows(ClientException.class, () -> new RowBinaryObjectReader(new QuerySettings()));
     }
 
     // A stream with the header of the column v of the given type, and the bytes of rows.

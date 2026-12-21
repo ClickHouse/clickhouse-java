@@ -49,8 +49,8 @@ public class QueryServerHttpCompressionTests extends QueryTests {
     }
 
     @Test(groups = {"integration"}, dataProvider = "testQueryCompressedProvider")
-    public void testRowBinaryPrimitiveReaderReadsAllRowsOfCompressedResponse(String compressAlgo) throws Exception {
-        assertRowBinaryPrimitiveReaderReadsAllRows(
+    public void testRowBinaryDecoderReadsAllRowsOfCompressedResponse(String compressAlgo) throws Exception {
+        assertRowBinaryDecoderReadsAllRows(
                 new QuerySettings().httpHeader(HttpHeaders.ACCEPT_ENCODING, compressAlgo));
     }
 
