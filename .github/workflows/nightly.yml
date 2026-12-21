@@ -35,13 +35,22 @@ jobs:
             origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
         if: github.event.inputs.pr != ''
       - name: Install JDK and Maven
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: |
             8
             17
           cache: 'maven'
+          server-id: central
+          server-username-env-var: MAVEN_USERNAME
+          server-password-env-var: MAVEN_PASSWORD
+          # Maven 3.10 sends the credentials of a server only to the origins of that server.
+          # The snapshot upload goes to central.sonatype.com, not to repo.maven.apache.org.
+          mvn-server-repository-origins: |
+            central:https://central.sonatype.com
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase-env-var: MAVEN_GPG_PASSPHRASE
       - name: Setup Toolchain
         shell: bash
         run: |
@@ -96,16 +105,12 @@ jobs:
           echo "jdbc_version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Release Snapshot
         env:
+          MAVEN_USERNAME: ${{ secrets.SONATYPE_TOKEN_USER }}
+          MAVEN_PASSWORD: ${{ secrets.SONATYPE_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           TEST_CLICKHOUSE_IMAGE_VERSION: ${{ env.CH_VERSION }}
-        uses: samuelmeuli/action-maven-publish@v1
-        with:
-          maven_profiles: release
-          maven_args: -q --batch-mode -Drevision=${{ steps.publish-version.outputs.jdbc_version }}
-          server_id: central
-          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
-          gpg_passphrase: ${{ secrets.GPG_PASSPHRASE }}
-          nexus_username: ${{ secrets.SONATYPE_TOKEN_USER }}
-          nexus_password: ${{ secrets.SONATYPE_TOKEN }}
+          VERSION: ${{ steps.publish-version.outputs.jdbc_version }}
+        run: mvn -q --batch-mode -P release -Drevision="$VERSION" clean deploy
   # Mirror Tableau TDVT after publish (non-blocking).
   tdvt:
     name: "Tableau TDVT"
