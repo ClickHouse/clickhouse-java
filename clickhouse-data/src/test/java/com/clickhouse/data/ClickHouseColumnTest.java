@@ -735,4 +735,28 @@ public class ClickHouseColumnTest {
         Assert.assertEquals(column.getArrayBaseColumn().getDataType(), ClickHouseDataType.Int16);
         Assert.assertEquals(column.getPrecision(), 4);
     }
+
+    @Test(groups = { "unit" })
+    public void testVariantNegativeValueSelectsSignedMember() {
+        // Variant(Int64, UInt64) maps Long to the unsigned member by class alone, so a negative
+        // value must fall back to the signed member instead of failing the insert.
+        assertVariantMember("Variant(Int8, UInt8)", (byte) -1, ClickHouseDataType.Int8);
+        assertVariantMember("Variant(Int16, UInt16)", (short) -1, ClickHouseDataType.Int16);
+        assertVariantMember("Variant(Int32, UInt32)", -1, ClickHouseDataType.Int32);
+        assertVariantMember("Variant(Int64, UInt64)", -1L, ClickHouseDataType.Int64);
+        assertVariantMember("Variant(Int128, UInt128)", BigInteger.valueOf(-1), ClickHouseDataType.Int128);
+        assertVariantMember("Variant(Int256, UInt256)", BigInteger.valueOf(-1), ClickHouseDataType.Int256);
+        assertVariantMember("Variant(Int32, UInt64)", -1, ClickHouseDataType.Int32);
+        // Non-negative values keep the existing class-based mapping.
+        assertVariantMember("Variant(Int64, UInt64)", 1L, ClickHouseDataType.UInt64);
+        assertVariantMember("Variant(Int64, String)", -1L, ClickHouseDataType.Int64);
+    }
+
+    private void assertVariantMember(String typeName, Object value, ClickHouseDataType expected) {
+        ClickHouseColumn column = ClickHouseColumn.of("v", typeName);
+        int ordNum = column.getVariantOrdNum(value);
+        Assert.assertTrue(ordNum >= 0, typeName + " value " + value);
+        Assert.assertEquals(column.getNestedColumns().get(ordNum).getDataType(), expected,
+                typeName + " value " + value);
+    }
 }
