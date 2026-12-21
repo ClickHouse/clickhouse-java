@@ -1174,7 +1174,7 @@ try (Connection conn = DriverManager.getConnection(url, properties)) {
 | Bool                        | ✅                 | BOOLEAN                    | java.lang.Boolean          | BOOLEAN                    | java.lang.Boolean                       |
 
 - The biggest differences is that unsigned types are mapped to java types for better portability.
-- `Int512`, `UInt512` and `Decimal512` are new types in V2 (ClickHouse 26.12 or later). Not supported in V1.
+- `Int512`, `UInt512` and `Decimal512` are new types in V2 (ClickHouse 26.12 or later). Not supported in V1. V1 does not always give an error: it can read and insert a `Decimal512` value, or a `Decimal(P, S)` value with a precision above 76, with wrong values (see [Supported data types](/integrations/language-clients/java/index#supported-data-types)).
 
 **String Types**
 
