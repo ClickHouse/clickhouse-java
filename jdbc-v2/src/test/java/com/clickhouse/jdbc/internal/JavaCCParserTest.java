@@ -10,7 +10,6 @@ import org.testng.annotations.Ignore;
 import org.testng.annotations.Test;
 
 import java.sql.SQLException;
-import java.util.Properties;
 
 //@Ignore
 public class JavaCCParserTest extends BaseSqlParserFacadeTest {
@@ -26,8 +25,7 @@ public class JavaCCParserTest extends BaseSqlParserFacadeTest {
 
     @Test
     public void testMultipleStatementsThrowSqlException() throws Exception {
-        SqlParserFacade parser = SqlParserFacade.getParser(SqlParserFacade.SQLParser.JAVACC.name(),
-                new JdbcConfiguration("jdbc:ch:http://localhost:8123", new Properties()));
+        SqlParserFacade parser = getParser();
         try {
             parser.parsedStatement("select 1; select 2;");
             Assert.fail("Expected SQLException for multiple statements");
