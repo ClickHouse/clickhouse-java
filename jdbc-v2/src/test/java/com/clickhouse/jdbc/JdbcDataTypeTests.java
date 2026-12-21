@@ -484,9 +484,13 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
             assertEquals(meta.getColumnType(2), Types.NUMERIC);
             assertEquals(meta.getColumnTypeName(2), "Int512");
             assertEquals(meta.getColumnClassName(2), BigInteger.class.getName());
+            assertTrue(meta.isSigned(2));
+            assertEquals(meta.getPrecision(2), 154);
             assertEquals(meta.getColumnType(3), Types.NUMERIC);
             assertEquals(meta.getColumnTypeName(3), "UInt512");
             assertEquals(meta.getColumnClassName(3), BigInteger.class.getName());
+            assertFalse(meta.isSigned(3));
+            assertEquals(meta.getPrecision(3), 155);
             assertEquals(meta.getColumnType(4), Types.DECIMAL);
             assertEquals(meta.getColumnClassName(4), BigDecimal.class.getName());
             assertEquals(meta.getPrecision(4), 153);

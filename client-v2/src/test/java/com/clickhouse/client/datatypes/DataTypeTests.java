@@ -922,7 +922,6 @@ public class DataTypeTests extends BaseIntegrationTest {
                     Assert.assertEquals(dto.getTail(), expected.getTail());
                 });
 
-        // The server reads the written values as the same numbers.
         List<GenericRecord> rows = client.queryAll("SELECT toString(int512), toString(uint512), "
                 + "toString(decimal512), toString(decimal100), toString(int512Nullable), tail FROM " + table
                 + " ORDER BY rowId");
@@ -963,6 +962,77 @@ public class DataTypeTests extends BaseIntegrationTest {
             Assert.assertEquals(reader.getInteger("small"), -42);
             Assert.assertEquals(reader.getInteger("tail"), 7);
         }
+    }
+
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class DTOFor512BitContainerTests {
+        private int rowId;
+        private Object int512Variant;
+        private Object uint512Variant;
+        private Object decimal512Variant;
+        private List<BigInteger> int512Array;
+        private List<Object> wideTuple;
+        private int tail;
+
+        public static String tblCreateSQL(String table) {
+            return tableDefinition(table, "rowId Int32", "int512Variant Variant(String, Int512)",
+                    "uint512Variant Variant(String, UInt512)", "decimal512Variant Variant(String, Decimal512(4))",
+                    "int512Array Array(Nullable(Int512))", "wideTuple Tuple(Int32, UInt512, Decimal(100, 4))",
+                    "tail Int32");
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void test512BitTypesInContainers() throws Exception {
+        if (isVersionMatch(WIDE_512_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("Int512, UInt512 and Decimal512 require ClickHouse 26.12+");
+        }
+
+        final String table = "test_512_bit_containers";
+        client.execute("DROP TABLE IF EXISTS " + table).get();
+        client.execute(DTOFor512BitContainerTests.tblCreateSQL(table),
+                (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
+        client.register(DTOFor512BitContainerTests.class, client.getTableSchema(table));
+
+        BigDecimal decimal = new BigDecimal("-12345678901234567890.1234");
+        client.insert(table, Arrays.asList(
+                new DTOFor512BitContainerTests(0, INT512_MIN, UINT512_MAX, decimal,
+                        Arrays.asList(INT512_MAX, null, INT512_MIN), Arrays.asList(-1, UINT512_MAX, decimal), 7),
+                new DTOFor512BitContainerTests(1, "a", "b", "c", Collections.emptyList(),
+                        Arrays.asList(0, BigInteger.ZERO, BigDecimal.ZERO), 8))).get().close();
+
+        List<GenericRecord> rows = client.queryAll("SELECT variantType(int512Variant), toString(int512Variant), "
+                + "variantType(uint512Variant), toString(uint512Variant), variantType(decimal512Variant), "
+                + "toString(decimal512Variant), toString(int512Array), toString(wideTuple), tail FROM " + table
+                + " ORDER BY rowId");
+        Assert.assertEquals(rows.size(), 2);
+        String[] expected0 = {"Int512", INT512_MIN.toString(), "UInt512", UINT512_MAX.toString(), "Decimal(153, 4)",
+                decimal.toPlainString(), "[" + INT512_MAX + ",NULL," + INT512_MIN + "]",
+                "(-1," + UINT512_MAX + "," + decimal.toPlainString() + ")", "7"};
+        String[] expected1 = {"String", "a", "String", "b", "String", "c", "[]", "(0,0,0)", "8"};
+        for (int i = 0; i < expected0.length; i++) {
+            Assert.assertEquals(rows.get(0).getString(i + 1), expected0[i]);
+            Assert.assertEquals(rows.get(1).getString(i + 1), expected1[i]);
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT * FROM " + table + " ORDER BY rowId");
+        GenericRecord record = records.get(0);
+        Assert.assertEquals(record.getObject("int512Variant"), INT512_MIN);
+        Assert.assertEquals(record.getObject("uint512Variant"), UINT512_MAX);
+        Assert.assertEquals(record.getObject("decimal512Variant"), decimal);
+        Assert.assertEquals(record.getList("int512Array"), Arrays.asList(INT512_MAX, null, INT512_MIN));
+        Assert.assertEquals(record.getTuple("wideTuple"), new Object[]{-1, UINT512_MAX, decimal});
+        Assert.assertEquals(record.getInteger("tail"), 7);
+        record = records.get(1);
+        Assert.assertEquals(record.getObject("int512Variant"), "a");
+        Assert.assertEquals(record.getObject("uint512Variant"), "b");
+        Assert.assertEquals(record.getObject("decimal512Variant"), "c");
+        Assert.assertEquals(record.getList("int512Array"), Collections.emptyList());
+        Assert.assertEquals(record.getTuple("wideTuple"), new Object[]{0, BigInteger.ZERO, BigDecimal.ZERO.setScale(4)});
+        Assert.assertEquals(record.getInteger("tail"), 8);
     }
 
     @DataProvider(name = "dynamic512BitValues")
