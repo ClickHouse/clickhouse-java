@@ -975,6 +975,7 @@ public final class BinaryStreamUtils {
      * @throws IOException when failed to read value from input stream or reached
      *                     end of the stream
      */
+    @SuppressWarnings("deprecation")
     public static BigInteger readInt512(ClickHouseInputStream input) throws IOException {
         return input.readBuffer(64).asBigInteger();
     }
@@ -987,6 +988,7 @@ public final class BinaryStreamUtils {
      * @throws IOException when failed to read value from input stream or reached
      *                     end of the stream
      */
+    @SuppressWarnings("deprecation")
     public static BigInteger readUnsignedInt512(ClickHouseInputStream input) throws IOException {
         return input.readBuffer(64).asUnsignedBigInteger();
     }
@@ -999,6 +1001,7 @@ public final class BinaryStreamUtils {
      * @throws IOException when failed to write value to output stream or reached
      *                     end of the stream
      */
+    @SuppressWarnings("deprecation")
     public static void writeInt512(OutputStream output, BigInteger value) throws IOException {
         writeBigInteger(output,
                 ClickHouseChecker.between(value, ClickHouseValues.TYPE_BIG_INTEGER, INT512_MIN, INT512_MAX), 64);
@@ -1012,6 +1015,7 @@ public final class BinaryStreamUtils {
      * @throws IOException when failed to write value to output stream or reached
      *                     end of the stream
      */
+    @SuppressWarnings("deprecation")
     public static void writeUnsignedInt512(OutputStream output, BigInteger value) throws IOException {
         writeBigInteger(output,
                 ClickHouseChecker.between(value, ClickHouseValues.TYPE_BIG_INTEGER, BigInteger.ZERO, U_INT512_MAX), 64);
@@ -1326,6 +1330,7 @@ public final class BinaryStreamUtils {
      * @throws IOException when failed to read value from input stream or reached
      *                     end of the stream
      */
+    @SuppressWarnings("deprecation")
     public static BigDecimal readDecimal512(ClickHouseInputStream input, int scale) throws IOException {
         return new BigDecimal(readInt512(input), ClickHouseChecker.between(scale, ClickHouseValues.PARAM_SCALE, 0,
                 ClickHouseDataType.Decimal512.getMaxScale()));
@@ -1341,6 +1346,7 @@ public final class BinaryStreamUtils {
      * @throws IOException when failed to write value to output stream or reached
      *                     end of the stream
      */
+    @SuppressWarnings("deprecation")
     public static void writeDecimal512(OutputStream output, BigDecimal value, int scale) throws IOException {
         writeInt512(output,
                 ClickHouseChecker.between(
