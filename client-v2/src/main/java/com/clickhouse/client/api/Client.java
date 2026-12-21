@@ -2702,6 +2702,10 @@ public class Client implements AutoCloseable {
      *  caller reads the values of each row in the order of the columns of {@link RowBinaryPrimitiveReader#getSchema()}
      *  and converts them. To read a value as a Java object, use
      *  {@link com.clickhouse.client.api.data_formats.RowBinaryObjectDecoder}.</p>
+     * <p>With the default compression of the response, this method returns only when it has the first 64 KiB of the
+     *  result ({@link RowBinaryPrimitiveReader#DEFAULT_BUFFER_SIZE}), or the complete result. If the response fails
+     *  during this wait, this method throws a {@link ClientException}. For a shorter wait, create the reader with a
+     *  smaller buffer: {@link RowBinaryPrimitiveReader#RowBinaryPrimitiveReader(InputStream, int)}.</p>
      * <p>Use either this method or {@link #newBinaryFormatReader(QueryResponse)} for a response, not the two.</p>
      *
      * @param response response in the {@link ClickHouseFormat#RowBinaryWithNamesAndTypes} format

@@ -97,6 +97,8 @@ public final class RowBinaryPrimitiveReader {
     /**
      * Default size of the buffer in bytes.
      */
+    // 64 KiB was the fastest size in a rough timing with ClickHouse LZ4 blocks, and a larger buffer gave no gain.
+    // A smaller buffer makes the reader slower, and the wait for the stream shorter.
     public static final int DEFAULT_BUFFER_SIZE = 64 * 1024;
 
     // The buffer must hold the widest fixed-width value.
