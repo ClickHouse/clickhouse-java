@@ -132,6 +132,8 @@ public final class DataSetPojoGenerator {
             case UInt128:
             case Int256:
             case UInt256:
+            case Int512:
+            case UInt512:
                 return BigInteger.class;
             case Float32:
                 return Float.class;
@@ -142,6 +144,7 @@ public final class DataSetPojoGenerator {
             case Decimal64:
             case Decimal128:
             case Decimal256:
+            case Decimal512:
                 return BigDecimal.class;
             case Bool:
                 return Boolean.class;

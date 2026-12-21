@@ -57,11 +57,12 @@ final class ShowStatementsMetaData {
     private static final Set<ClickHouseDataType> INTEGER_TYPES = EnumSet.of(ClickHouseDataType.Bool,
             ClickHouseDataType.Int8, ClickHouseDataType.Int16, ClickHouseDataType.Int32, ClickHouseDataType.Int64,
             ClickHouseDataType.Int128, ClickHouseDataType.Int256, ClickHouseDataType.UInt8, ClickHouseDataType.UInt16,
-            ClickHouseDataType.UInt32, ClickHouseDataType.UInt64, ClickHouseDataType.UInt128, ClickHouseDataType.UInt256);
+            ClickHouseDataType.UInt32, ClickHouseDataType.UInt64, ClickHouseDataType.UInt128, ClickHouseDataType.UInt256,
+            ClickHouseDataType.Int512, ClickHouseDataType.UInt512);
 
     private static final Set<ClickHouseDataType> DECIMAL_TYPES = EnumSet.of(ClickHouseDataType.Decimal,
             ClickHouseDataType.Decimal32, ClickHouseDataType.Decimal64, ClickHouseDataType.Decimal128,
-            ClickHouseDataType.Decimal256);
+            ClickHouseDataType.Decimal256, ClickHouseDataType.Decimal512);
 
     private static final Map<String, Integer> TYPE_NAME_TO_BYTE_LENGTH = Arrays.stream(ClickHouseDataType.values())
             .filter(type -> type.getByteLength() > 0)

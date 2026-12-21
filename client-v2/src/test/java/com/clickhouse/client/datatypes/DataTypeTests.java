@@ -866,6 +866,131 @@ public class DataTypeTests extends BaseIntegrationTest {
         Assert.assertEquals(rows.get(0).getObject("v"), Float.valueOf(1.5f));
     }
 
+    // Int512, UInt512 and Decimal512 were introduced in ClickHouse 26.12.
+    private static final String WIDE_512_UNSUPPORTED_VERSIONS = "(,26.11]";
+    private static final BigInteger INT512_MIN = BigInteger.ONE.shiftLeft(511).negate();
+    private static final BigInteger INT512_MAX = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);
+    private static final BigInteger UINT512_MAX = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class DTOFor512BitTests {
+        private int rowId;
+        private BigInteger int512;
+        private BigInteger uint512;
+        private BigDecimal decimal512;
+        private BigDecimal decimal100;
+        private BigInteger int512Nullable;
+        private int tail;
+
+        public static String tblCreateSQL(String table) {
+            return tableDefinition(table, "rowId Int32", "int512 Int512", "uint512 UInt512",
+                    "decimal512 Decimal512(20)", "decimal100 Decimal(100, 10)", "int512Nullable Nullable(Int512)",
+                    "tail Int32");
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void test512BitTypes() throws Exception {
+        if (isVersionMatch(WIDE_512_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("Int512, UInt512 and Decimal512 require ClickHouse 26.12+");
+        }
+
+        final String table = "test_512_bit_types";
+        BigDecimal decimal512Max = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE), 20);
+        BigDecimal decimal100Max = new BigDecimal(BigInteger.TEN.pow(100).subtract(BigInteger.ONE), 10);
+        List<DTOFor512BitTests> data = Arrays.asList(
+                new DTOFor512BitTests(0, INT512_MIN, BigInteger.ZERO, decimal512Max.negate(),
+                        decimal100Max.negate(), null, -1),
+                new DTOFor512BitTests(1, INT512_MAX, UINT512_MAX, decimal512Max, decimal100Max, INT512_MIN,
+                        Integer.MAX_VALUE),
+                new DTOFor512BitTests(2, BigInteger.ZERO, BigInteger.ONE, new BigDecimal("-0.00000000000000000001"),
+                        new BigDecimal("0.0000000001"), INT512_MAX, Integer.MIN_VALUE),
+                new DTOFor512BitTests(3, BigInteger.valueOf(-1), UINT512_MAX.shiftRight(1).add(BigInteger.ONE),
+                        new BigDecimal("1.5"), new BigDecimal("-12345678901234567890.0123456789"),
+                        BigInteger.valueOf(-1), 42));
+
+        writeReadVerify(table, DTOFor512BitTests.tblCreateSQL(table), DTOFor512BitTests.class, data,
+                (all, dto) -> {
+                    DTOFor512BitTests expected = all.get(dto.getRowId());
+                    Assert.assertEquals(dto.getInt512(), expected.getInt512());
+                    Assert.assertEquals(dto.getUint512(), expected.getUint512());
+                    Assert.assertEquals(dto.getDecimal512(), expected.getDecimal512().setScale(20));
+                    Assert.assertEquals(dto.getDecimal100(), expected.getDecimal100().setScale(10));
+                    Assert.assertEquals(dto.getInt512Nullable(), expected.getInt512Nullable());
+                    Assert.assertEquals(dto.getTail(), expected.getTail());
+                });
+
+        // The server reads the written values as the same numbers.
+        List<GenericRecord> rows = client.queryAll("SELECT toString(int512), toString(uint512), "
+                + "toString(decimal512), toString(decimal100), toString(int512Nullable), tail FROM " + table
+                + " ORDER BY rowId");
+        Assert.assertEquals(rows.size(), data.size());
+        for (int i = 0; i < data.size(); i++) {
+            DTOFor512BitTests expected = data.get(i);
+            GenericRecord row = rows.get(i);
+            Assert.assertEquals(row.getString(1), expected.getInt512().toString());
+            Assert.assertEquals(row.getString(2), expected.getUint512().toString());
+            Assert.assertEquals(row.getString(3), expected.getDecimal512().stripTrailingZeros().toPlainString());
+            Assert.assertEquals(row.getString(4), expected.getDecimal100().stripTrailingZeros().toPlainString());
+            Assert.assertEquals(row.getString(5),
+                    expected.getInt512Nullable() == null ? null : expected.getInt512Nullable().toString());
+            Assert.assertEquals(row.getInteger(6), expected.getTail());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void test512BitTypesReadAccessors() throws Exception {
+        if (isVersionMatch(WIDE_512_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("Int512, UInt512 and Decimal512 require ClickHouse 26.12+");
+        }
+
+        try (QueryResponse response = client.query("SELECT toInt512('" + INT512_MIN + "') AS i, "
+                + "toUInt512('" + UINT512_MAX + "') AS u, toDecimal512('-2.5', 1) AS d, "
+                + "CAST('-123.45' AS Decimal(77, 2)) AS d77, toInt512(-42) AS small, 7::Int32 AS tail").get()) {
+            ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+            Assert.assertNotNull(reader.next());
+            Assert.assertEquals(reader.getSchema().getColumnByName("d").getDataType(), ClickHouseDataType.Decimal);
+            Assert.assertEquals(reader.getSchema().getColumnByName("d").getPrecision(), 153);
+            Assert.assertEquals(reader.getBigInteger("i"), INT512_MIN);
+            Assert.assertEquals(reader.getBigInteger("u"), UINT512_MAX);
+            Assert.assertEquals(reader.getString("u"), UINT512_MAX.toString());
+            Assert.assertEquals(reader.getBigDecimal("d"), new BigDecimal("-2.5"));
+            Assert.assertEquals(reader.getDouble("d"), -2.5d);
+            Assert.assertEquals(reader.getBigDecimal("d77"), new BigDecimal("-123.45"));
+            Assert.assertEquals(reader.getLong("small"), -42L);
+            Assert.assertEquals(reader.getInteger("small"), -42);
+            Assert.assertEquals(reader.getInteger("tail"), 7);
+        }
+    }
+
+    @DataProvider(name = "dynamic512BitValues")
+    public Object[][] dynamic512BitValues() {
+        return new Object[][]{
+                {"toInt512('" + INT512_MIN + "')", INT512_MIN},
+                {"toInt512('" + INT512_MAX + "')", INT512_MAX},
+                {"toUInt512('" + UINT512_MAX + "')", UINT512_MAX},
+                {"toDecimal512('-1.5', 140)", new BigDecimal("-1.5").setScale(140)},
+                {"toDecimal512('" + BigInteger.TEN.pow(150) + "', 2)",
+                        new BigDecimal(BigInteger.TEN.pow(150)).setScale(2)},
+                {"CAST('-98765.4321' AS Decimal(100, 4))", new BigDecimal("-98765.4321")},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "dynamic512BitValues")
+    public void test512BitTypesInDynamic(String expression, Object expected) throws Exception {
+        if (isVersionMatch(WIDE_512_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("Int512, UInt512 and Decimal512 require ClickHouse 26.12+");
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT CAST(" + expression + " AS Dynamic) AS v, "
+                + "CAST([" + expression + "] AS Dynamic) AS a, 42::Int32 AS num");
+        Assert.assertEquals(records.get(0).getObject("v"), expected);
+        Assert.assertEquals(records.get(0).getObjectArray("a"), new Object[]{expected});
+        Assert.assertEquals(records.get(0).getInteger("num"), 42);
+    }
+
     @Data
     @AllArgsConstructor
     @NoArgsConstructor
@@ -996,6 +1121,9 @@ public class DataTypeTests extends BaseIntegrationTest {
                 case MultiLineString: // same as MultiPolygon
                 case Time:
                 case Time64:
+                case Int512:
+                case UInt512:
+                case Decimal512:
                     // tested separately
                     continue dataTypesLoop;
 
@@ -1481,6 +1609,9 @@ public class DataTypeTests extends BaseIntegrationTest {
                 case MultiLineString: // same as MultiPolygon
                 case Time:
                 case Time64:
+                case Int512:
+                case UInt512:
+                case Decimal512:
                     // no tests or tested in other tests
                     continue;
                 default:

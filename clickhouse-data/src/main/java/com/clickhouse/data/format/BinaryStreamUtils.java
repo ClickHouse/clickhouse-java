@@ -53,6 +53,9 @@ public final class BinaryStreamUtils {
                     (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
                     (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
                     (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF });
+    public static final BigInteger U_INT512_MAX = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+    public static final BigInteger INT512_MAX = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);
+    public static final BigInteger INT512_MIN = BigInteger.ONE.shiftLeft(511).negate();
 
     public static final int DATE32_MAX = (int) LocalDate.of(2299, 12, 31).toEpochDay();
     public static final int DATE32_MIN = (int) LocalDate.of(1900, 1, 1).toEpochDay();
@@ -70,6 +73,9 @@ public final class BinaryStreamUtils {
             "10000000000000000000000000000000000000000000000000000000000000000000000000000");
     public static final BigDecimal DECIMAL256_MIN = new BigDecimal(
             "-10000000000000000000000000000000000000000000000000000000000000000000000000000");
+
+    public static final BigDecimal DECIMAL512_MAX = new BigDecimal(BigInteger.TEN.pow(153));
+    public static final BigDecimal DECIMAL512_MIN = DECIMAL512_MAX.negate();
 
     public static final long DATETIME64_MAX = LocalDateTime.of(LocalDate.of(2299, 12, 31), LocalTime.MAX)
             .toEpochSecond(ZoneOffset.UTC);
@@ -962,6 +968,32 @@ public final class BinaryStreamUtils {
     }
 
     /**
+     * Write a big integer(64 bytes) to given output stream.
+     *
+     * @param output non-null output stream
+     * @param value  big integer
+     * @throws IOException when failed to write value to output stream or reached
+     *                     end of the stream
+     */
+    public static void writeInt512(OutputStream output, BigInteger value) throws IOException {
+        writeBigInteger(output,
+                ClickHouseChecker.between(value, ClickHouseValues.TYPE_BIG_INTEGER, INT512_MIN, INT512_MAX), 64);
+    }
+
+    /**
+     * Write an unsigned big integer(64 bytes) to given output stream.
+     *
+     * @param output non-null output stream
+     * @param value  unsigned big integer
+     * @throws IOException when failed to write value to output stream or reached
+     *                     end of the stream
+     */
+    public static void writeUnsignedInt512(OutputStream output, BigInteger value) throws IOException {
+        writeBigInteger(output,
+                ClickHouseChecker.between(value, ClickHouseValues.TYPE_BIG_INTEGER, BigInteger.ZERO, U_INT512_MAX), 64);
+    }
+
+    /**
      * Read a float value from given input stream.
      *
      * @param input non-null input stream
@@ -1103,7 +1135,7 @@ public final class BinaryStreamUtils {
     }
 
     /**
-     * Write a big decimal(4 - 32 bytes) to given output stream.
+     * Write a big decimal(4 - 64 bytes) to given output stream.
      *
      * @param output    non-null output stream
      * @param value     big decimal
@@ -1115,7 +1147,9 @@ public final class BinaryStreamUtils {
      */
     public static void writeDecimal(OutputStream output, BigDecimal value, int precision, int scale)
             throws IOException {
-        if (precision > ClickHouseDataType.Decimal128.getMaxScale()) {
+        if (precision > ClickHouseDataType.Decimal256.getMaxScale()) {
+            writeDecimal512(output, value, scale);
+        } else if (precision > ClickHouseDataType.Decimal128.getMaxScale()) {
             writeDecimal256(output, value, scale);
         } else if (precision > ClickHouseDataType.Decimal64.getMaxScale()) {
             writeDecimal128(output, value, scale);
@@ -1255,6 +1289,25 @@ public final class BinaryStreamUtils {
                                 ClickHouseDataType.Decimal256.getMaxScale()) == 0 ? value
                                         : value.multiply(BigDecimal.TEN.pow(scale)),
                         ClickHouseValues.TYPE_BIG_DECIMAL, DECIMAL256_MIN, DECIMAL256_MAX).toBigInteger());
+    }
+
+    /**
+     * Write a big decimal(64 bytes) to given output stream.
+     *
+     * @param output non-null output stream
+     * @param value  big decimal
+     * @param scale  scale of the decimal, might be different from
+     *               {@link java.math.BigDecimal#scale()}
+     * @throws IOException when failed to write value to output stream or reached
+     *                     end of the stream
+     */
+    public static void writeDecimal512(OutputStream output, BigDecimal value, int scale) throws IOException {
+        writeInt512(output,
+                ClickHouseChecker.between(
+                        ClickHouseChecker.between(scale, ClickHouseValues.PARAM_SCALE, 0,
+                                ClickHouseDataType.Decimal512.getMaxScale()) == 0 ? value
+                                        : value.multiply(BigDecimal.TEN.pow(scale)),
+                        ClickHouseValues.TYPE_BIG_DECIMAL, DECIMAL512_MIN, DECIMAL512_MAX).toBigInteger());
     }
 
     /**

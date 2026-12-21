@@ -11,16 +11,20 @@ int128	Int128	Int128	storable
 uint128	UInt128	UInt128	storable
 int256	Int256	Int256	storable
 uint256	UInt256	UInt256	storable
+int512	Int512	Int512	storable
+uint512	UInt512	UInt512	storable
 float32	Float32	Float32	storable
 float64	Float64	Float64	storable
 decimal_9_2	Decimal(9, 2)	Decimal(9, 2)	storable
 decimal_18_6	Decimal(18, 6)	Decimal(18, 6)	storable
 decimal_38_0	Decimal(38, 0)	Decimal(38, 0)	storable
 decimal_76_38	Decimal(76, 38)	Decimal(76, 38)	storable
+decimal_100_50	Decimal(100, 50)	Decimal(100, 50)	storable
 decimal32_4	Decimal32(4)	Decimal32(4)	storable
 decimal64_8	Decimal64(8)	Decimal64(8)	storable
 decimal128_18	Decimal128(18)	Decimal128(18)	storable
 decimal256_38	Decimal256(38)	Decimal256(38)	storable
+decimal512_76	Decimal512(76)	Decimal512(76)	storable
 bool	Bool	Bool	storable
 string	String	String	storable
 binary_string	BinaryString	String	storable

@@ -330,6 +330,8 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
                 case Int256:
                 case UInt128:
                 case UInt256:
+                case Int512:
+                case UInt512:
                 case BFloat16:
                 case Float32:
                 case Float64:
@@ -338,6 +340,7 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
                 case Decimal64:
                 case Decimal128:
                 case Decimal256:
+                case Decimal512:
                 case Bool:
                 case String:
                 case Enum8:

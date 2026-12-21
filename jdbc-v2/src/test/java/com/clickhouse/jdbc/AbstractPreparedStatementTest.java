@@ -178,7 +178,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 && ClickHouseVersion.of(getServerVersion()).check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
         }
-        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
+        String qbitVersion = GenerateTestDataSet.getMinServerVersion(entry.getType());
         if (qbitVersion != null && ClickHouseVersion.of(getServerVersion()).isOlderThan(qbitVersion)) {
             unsupportedQBitCatalogTypes.add(entry.getType());
             throw new SkipException(entry.getType() + " requires ClickHouse " + qbitVersion + "+");

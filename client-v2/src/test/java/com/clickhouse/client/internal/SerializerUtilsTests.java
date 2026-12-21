@@ -7,6 +7,7 @@ import com.clickhouse.client.api.data_formats.internal.SerializerUtils;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.format.BinaryStreamUtils;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import org.testng.Assert;
@@ -72,6 +73,27 @@ public class SerializerUtilsTests {
         for (String name : names) {
             Assert.assertTrue(reader.getBigDecimal(name).compareTo(BigDecimal.valueOf(120)) == 0);
         }
+    }
+
+    @DataProvider
+    public Object[][] outOfRange512BitValues() {
+        BigInteger int512Max = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        return new Object[][]{
+                {"Int512", int512Max.add(BigInteger.ONE)},
+                {"Int512", int512Max.negate().subtract(BigInteger.valueOf(2))},
+                {"UInt512", uint512Max.add(BigInteger.ONE)},
+                {"UInt512", BigInteger.valueOf(-1)},
+                {"Decimal512(2)", new BigDecimal(BigInteger.TEN.pow(152))},
+                {"Decimal(100, 2)", new BigDecimal(BigInteger.TEN.pow(152)).negate()},
+        };
+    }
+
+    @Test(dataProvider = "outOfRange512BitValues")
+    public void testSerializeOutOfRange512BitValue(String type, Object value) {
+        ClickHouseColumn column = ClickHouseColumn.of("v", type);
+        Assert.expectThrows(IllegalArgumentException.class,
+                () -> SerializerUtils.serializeData(new ByteArrayOutputStream(), value, column));
     }
 
     @Test

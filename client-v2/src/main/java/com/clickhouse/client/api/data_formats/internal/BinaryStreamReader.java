@@ -193,6 +193,10 @@ public class BinaryStreamReader {
                     return (T) readBigIntegerLE(INT256_SIZE, false);
                 case UInt256:
                     return (T) readBigIntegerLE(INT256_SIZE, true);
+                case Int512:
+                    return (T) readBigIntegerLE(INT512_SIZE, false);
+                case UInt512:
+                    return (T) readBigIntegerLE(INT512_SIZE, true);
                 case Decimal:
                     return (T) readDecimal(precision, scale);
                 case Decimal32:
@@ -203,6 +207,8 @@ public class BinaryStreamReader {
                     return (T) readDecimal(ClickHouseDataType.Decimal128.getMaxPrecision(), scale);
                 case Decimal256:
                     return (T) readDecimal(ClickHouseDataType.Decimal256.getMaxPrecision(), scale);
+                case Decimal512:
+                    return (T) readDecimal(ClickHouseDataType.Decimal512.getMaxPrecision(), scale);
                 case BFloat16:
                     return (T) (Float)readBFloat16LE();
                 case Float32:
@@ -540,6 +546,8 @@ public class BinaryStreamReader {
 
     public static final int INT256_SIZE = 32;
 
+    public static final int INT512_SIZE = 64;
+
     /**
      * Reads a little-endian big integer from input stream. Uses buff to receive data from the input stream.
      *
@@ -603,8 +611,10 @@ public class BinaryStreamReader {
             v = BigDecimal.valueOf(readLongLE(), scale);
         } else if (precision <= ClickHouseDataType.Decimal128.getMaxScale()) {
             v = new BigDecimal(readBigIntegerLE(INT128_SIZE, false), scale);
-        } else {
+        } else if (precision <= ClickHouseDataType.Decimal256.getMaxScale()) {
             v = new BigDecimal(readBigIntegerLE(INT256_SIZE, false), scale);
+        } else {
+            v = new BigDecimal(readBigIntegerLE(INT512_SIZE, false), scale);
         }
         return v;
     }
@@ -1509,7 +1519,7 @@ public class BinaryStreamReader {
      */
     public static class CachingByteBufferAllocator implements ByteBufferAllocator {
 
-        private static final int MAX_PREALLOCATED_SIZE = 32;
+        private static final int MAX_PREALLOCATED_SIZE = INT512_SIZE;
         private final byte[][] preallocated = new byte[MAX_PREALLOCATED_SIZE + 1][];
 
         public CachingByteBufferAllocator() {
@@ -1615,9 +1625,11 @@ public class BinaryStreamReader {
             case Decimal32:
             case Decimal64:
             case Decimal128:
-            case Decimal256: {
-                int precision = readByte();
-                int scale = readByte();
+            case Decimal256:
+            case Decimal512: {
+                // Unsigned: the precision and the scale of a Decimal512 go up to 153.
+                int precision = readUnsignedByte();
+                int scale = readUnsignedByte();
                 // Rendered the way the server renders a decimal type, so that a parent type encoding
                 // (array, tuple, map, ...) can append it and keep the precision and the scale.
                 return ClickHouseColumn.of("v", "Decimal(" + precision + ", " + scale + ")");
