@@ -20,8 +20,9 @@ WATCH_INTERVAL_SEC = 30
 CREATED_FILTER_SKEW_SEC = 120
 GH_ATTEMPTS = 5
 GH_RETRY_DELAY_SEC = 10
-# An HTTP 4xx answer other than 408 and 429 does not change on a retry.
+# An HTTP 4xx answer does not change on a retry, except 408, 429 and a 403 for a rate limit.
 GH_PERMANENT_ERROR = re.compile(r"\bHTTP 4(?!08|29)\d\d\b")
+GH_RATE_LIMIT = re.compile(r"rate limit", re.IGNORECASE)
 
 
 def fail(message: str) -> None:
@@ -36,7 +37,7 @@ def gh_json(*args: str) -> dict | list:
         if result.returncode == 0:
             return json.loads(result.stdout)
         error = result.stderr.strip()
-        if GH_PERMANENT_ERROR.search(error):
+        if GH_PERMANENT_ERROR.search(error) and not GH_RATE_LIMIT.search(error):
             fail(f"gh {' '.join(args)} failed: {error}")
         if attempt < GH_ATTEMPTS:
             delay = GH_RETRY_DELAY_SEC * 2 ** (attempt - 1)
