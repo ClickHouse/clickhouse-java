@@ -135,9 +135,7 @@ final class StatementSplitter {
             char c = text.charAt(i);
             if (c == '\'' || c == '"' || c == '`') {
                 i = SqlText.skipQuoted(text, i);
-            } else if (c == '-' && text.startsWith("--", i)) {
-                i = SqlText.skipLineComment(text, i);
-            } else if (c == '#' && (text.startsWith("#!", i) || text.startsWith("# ", i))) {
+            } else if (SqlText.lineCommentAt(text, i)) {
                 i = SqlText.skipLineComment(text, i);
             } else if (c == '/' && text.startsWith("/*", i)) {
                 i = SqlText.skipBlockComment(text, i);
