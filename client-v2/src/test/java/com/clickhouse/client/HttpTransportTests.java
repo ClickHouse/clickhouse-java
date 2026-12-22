@@ -24,6 +24,7 @@ import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
 import com.clickhouse.client.api.internal.ServerSettings;
+import com.clickhouse.client.api.internal.SslContextProvider;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
@@ -409,6 +410,55 @@ public class HttpTransportTests extends BaseIntegrationTest {
             e.printStackTrace();
             Assert.fail(e.getMessage());
         }
+    }
+
+    @Test(groups = { "integration" })
+    public void testSecureConnectionUsesTls13() throws Exception {
+        String[] jdkProtocols = SSLContext.getDefault().getDefaultSSLParameters().getProtocols();
+        if (jdkProtocols == null || !Arrays.asList(jdkProtocols).contains("TLSv1.3")) {
+            throw new SkipException("TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
+        }
+
+        ClickHouseNode secureServer = getSecureServer(ClickHouseProtocol.HTTP);
+        SslContextProvider.Builder sslContextBuilder = new SslContextProvider().builder();
+        String endpoint;
+        if (isCloud()) {
+            endpoint = "https://" + secureServer.getHost() + ":" + secureServer.getPort();
+        } else {
+            endpoint = "https://localhost:" + secureServer.getPort();
+            sslContextBuilder.rootCertificate("containers/clickhouse-server/certs/localhost.crt");
+        }
+        SSLContext baseContext = sslContextBuilder.build();
+        Assert.assertTrue(Arrays.asList(baseContext.getDefaultSSLParameters().getProtocols()).contains("TLSv1.3"),
+                "Default TLS versions of the SSL context of SslContextProvider: "
+                        + Arrays.toString(baseContext.getDefaultSSLParameters().getProtocols()));
+
+        SocketRecordingSSLContext sslContext = new SocketRecordingSSLContext(baseContext);
+        try (Client client = new Client.Builder()
+                .addEndpoint(endpoint)
+                .setUsername("default")
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setSSLContext(sslContext)
+                .build()) {
+            ClickHouseVersion serverVersion = ClickHouseVersion.of(
+                    client.queryAll("SELECT version()").get(0).getString(1));
+            if (serverVersion.isOlderThan("22.8")) {
+                throw new SkipException("TLS 1.3 is not expected from ClickHouse " + serverVersion);
+            }
+            Assert.assertEquals(client.queryAll("SELECT 1").get(0).getString(1), "1");
+        }
+
+        int handshakes = 0;
+        for (SSLSocket socket : sslContext.getSockets()) {
+            String protocol = socket.getSession().getProtocol();
+            if ("NONE".equals(protocol)) {
+                continue;
+            }
+            handshakes++;
+            Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
+        }
+        Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake");
     }
 
     @Test(groups = { "integration" })
