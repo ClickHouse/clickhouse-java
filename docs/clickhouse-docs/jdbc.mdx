@@ -88,6 +88,7 @@ All `Driver#getPropertyInfo` results share the same `choices` arrays, so do not 
 | `beta.row_binary_for_simple_insert` | `false` | Use `PreparedStatement` implementation based on `RowBinary` writer. Works only for `INSERT INTO ... VALUES` queries. The writer does not convert a `String` to another type: see [PreparedStatement Internals](#preparedstatement-internals). |
 | `jdbc_resultset_auto_close` | `true` | Automatically closes `ResultSet` when `Statement` is closed |
 | `jdbc_use_max_result_rows` | `false` | Enables using server property `max_result_rows` to limit number of rows returned by query. When enabled, overrides user-set overflow mode. See JavaDoc for details. |
+| `jdbc_ignore_query_timeout` | `false` | Makes `Statement#setQueryTimeout` only store the value for `getQueryTimeout()`. The driver does not send `max_execution_time`. See **Readonly Profiles**. |
 | `jdbc_sql_parser` | `JAVACC` | Configures which SQL parser to use. Choices: `ANTLR4`, `ANTLR4_PARAMS_PARSER`, `JAVACC`. |
 | `remember_last_set_roles` | `true` | Remember last set roles for the connection. |
 | `jdbc_multi_dimensional_array_element_type` | `true` | `Array.getBaseTypeName()` and `Array.getBaseType()` of a multi-dimensional array return the element type, which is the next array level. Set to `false` to return the innermost non-array type, as in earlier versions. See **Array Element Type Metadata** below. |
@@ -134,6 +135,26 @@ Note: no need to url encode JDBC URL or properties, they will be automatically e
 We deliberately avoid adding default settings to connection properties to avoid problems with read-only profiles.
 However some users need to pass format settings (for example to read JSON as String) and we recommend using `readonly=2` profile.
 Read more about read-only profiles [here](/concepts/features/configuration/settings/constraints-on-settings#read-only).
+
+`Statement#setQueryTimeout` (with `async=false`, the default) sends the server setting `max_execution_time`. A user with `readonly=1` gets error 164 for it, and a `CONST` constraint on the setting gives error 452. For such users set `jdbc_ignore_query_timeout=true`: `setQueryTimeout` then validates the value and keeps it for `getQueryTimeout()`, but sends nothing to the server and does not limit how long the driver waits. To get a timeout, call `Statement#cancel()` from your own timer. The driver sends `KILL QUERY` for the query of the statement, and the server lets a user kill their own query at any `readonly` level.
+
+```java
+ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+try (Statement stmt = conn.createStatement()) {
+    ScheduledFuture<?> timeout = timer.schedule(() -> {
+        try {
+            stmt.cancel();
+        } catch (SQLException e) {
+            // log it
+        }
+    }, 30, TimeUnit.SECONDS);
+    try (ResultSet rs = stmt.executeQuery("SELECT ...")) {
+        // read rows
+    } finally {
+        timeout.cancel(false);
+    }
+}
+```
 
 ### Waiting for the End of a Query {#wait-end-of-query}
 
