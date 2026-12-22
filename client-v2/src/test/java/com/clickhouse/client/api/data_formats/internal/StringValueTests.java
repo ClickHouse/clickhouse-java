@@ -1,6 +1,7 @@
 package com.clickhouse.client.api.data_formats.internal;
 
 import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.data_formats.RowBinaryWithNamesAndTypesFormatReader;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.query.QuerySettings;
@@ -596,6 +597,96 @@ public class StringValueTests {
         String[] expected = {"plain", "Привет", null};
         Assert.assertEquals(record.getStringArray("a"), expected);
         Assert.assertEquals(record.getStringArray(1), expected);
+    }
+
+    // ---- getStringArray over Array(Nullable(...)) (Object[] items) ----
+
+    @DataProvider(name = "nullableStringArrays")
+    public static Object[][] nullableStringArrays() {
+        String enumType = "Array(Nullable(Enum8('a' = 1, 'b' = 2)))";
+        return new Object[][]{
+                {"Array(Nullable(String))", Arrays.asList("x", null, "z"), new String[]{"x", null, "z"}},
+                {"Array(Nullable(String))", Arrays.asList("x", "y"), new String[]{"x", "y"}},
+                {"Array(Nullable(String))", Collections.singletonList(null), new String[]{null}},
+                {"Array(Nullable(String))", Arrays.asList(null, null), new String[]{null, null}},
+                {"Array(Nullable(String))", Collections.emptyList(), new String[0]},
+                {"Array(Nullable(FixedString(3)))", Arrays.asList("abc", null), new String[]{"abc", null}},
+                {"Array(LowCardinality(Nullable(String)))", Arrays.asList("l1", null), new String[]{"l1", null}},
+                {enumType, Arrays.asList("a", null, "b"), new String[]{"a", null, "b"}},
+                {enumType, Collections.singletonList(null), new String[]{null}},
+        };
+    }
+
+    @Test(dataProvider = "nullableStringArrays")
+    public void testAbstractReaderGetStringArrayOfNullableItems(String type, List<String> value, String[] expected)
+            throws IOException {
+        // the Float64 column after the array shows that the read position is not shifted
+        RowBinaryWithNamesAndTypesFormatReader reader = readerForRow(
+                new String[]{"a", "tail"}, new String[]{type, "Float64"}, new Object[]{value, 1.5}, false);
+
+        Assert.assertEquals(reader.getStringArray("a"), expected);
+        Assert.assertEquals(reader.getStringArray(1), expected);
+        Assert.assertEquals(reader.getDouble("tail"), 1.5);
+    }
+
+    @Test(dataProvider = "nullableStringArrays")
+    public void testMapBackedRecordGetStringArrayOfNullableItems(String type, List<String> value, String[] expected)
+            throws IOException {
+        MapBackedRecord record = materializeRow(
+                new String[]{"a", "tail"}, new String[]{type, "Float64"}, new Object[]{value, 1.5}, false);
+
+        Assert.assertEquals(record.getStringArray("a"), expected);
+        Assert.assertEquals(record.getStringArray(1), expected);
+        Assert.assertEquals(record.getDouble("tail"), 1.5);
+    }
+
+    @DataProvider(name = "nullableNonStringArrays")
+    public static Object[][] nullableNonStringArrays() {
+        return new Object[][]{
+                {"Array(Nullable(Int32))", Arrays.asList(1, null, 3)},
+                {"Array(Nullable(Int32))", Arrays.asList(null, 3)},
+                {"Array(Nullable(Float64))", Arrays.asList(1.5, null)},
+        };
+    }
+
+    @Test(dataProvider = "nullableNonStringArrays")
+    public void testAbstractReaderGetStringArrayRejectsNullableNonStringItems(String type, List<Object> value)
+            throws IOException {
+        RowBinaryWithNamesAndTypesFormatReader reader = readerForRow(
+                new String[]{"a"}, new String[]{type}, new Object[]{value}, false);
+
+        ClientException e = Assert.expectThrows(ClientException.class, () -> reader.getStringArray("a"));
+        Assert.assertEquals(e.getMessage(), "Not an array of strings");
+        Assert.expectThrows(ClientException.class, () -> reader.getStringArray(1));
+    }
+
+    @Test(dataProvider = "nullableNonStringArrays")
+    public void testMapBackedRecordGetStringArrayRejectsNullableNonStringItems(String type, List<Object> value)
+            throws IOException {
+        MapBackedRecord record = materializeRow(
+                new String[]{"a"}, new String[]{type}, new Object[]{value}, false);
+
+        ClientException e = Assert.expectThrows(ClientException.class, () -> record.getStringArray("a"));
+        Assert.assertEquals(e.getMessage(), "Not an array of strings");
+        Assert.expectThrows(ClientException.class, () -> record.getStringArray(1));
+    }
+
+    @Test
+    public void testGetStringArrayOfEnumItemsWithNull() {
+        // a typed EnumValue[] cannot come from the wire for a nullable item, but a null entry must not throw
+        BinaryStreamReader.ArrayValue array = new BinaryStreamReader.ArrayValue(BinaryStreamReader.EnumValue.class, 3);
+        array.set(0, new BinaryStreamReader.EnumValue("a", 1));
+        array.set(1, null);
+        array.set(2, new BinaryStreamReader.EnumValue("b", 2));
+        String[] expected = {"a", null, "b"};
+
+        InjectableReader reader = new InjectableReader(new TableSchema(
+                Collections.singletonList(ClickHouseColumn.of("a", "Array(Enum8('a' = 1, 'b' = 2))"))));
+        reader.setCurrentRecord(new Object[]{array});
+        Assert.assertEquals(reader.getStringArray(1), expected);
+
+        MapBackedRecord record = singleColumnRecord("a", "Array(Enum8('a' = 1, 'b' = 2))", array);
+        Assert.assertEquals(record.getStringArray("a"), expected);
     }
 
     // ---- MapBackedRecord.getByteArray edge cases ----

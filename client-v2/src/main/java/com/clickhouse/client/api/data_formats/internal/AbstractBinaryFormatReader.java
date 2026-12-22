@@ -895,21 +895,39 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
             return null;
         }
         if (value instanceof BinaryStreamReader.ArrayValue) {
-            BinaryStreamReader.ArrayValue array = (BinaryStreamReader.ArrayValue) value;
-            if (array.itemType == String.class) {
-                return (String[]) array.getArray();
-            } else if (array.itemType == StringValue.class) {
-                StringValue[] stringValues = (StringValue[]) array.getArray();
-                return Arrays.stream(stringValues)
-                        .map(sv -> sv == null ? null : sv.asString()).toArray(String[]::new);
-            } else if (array.itemType == BinaryStreamReader.EnumValue.class) {
-                BinaryStreamReader.EnumValue[] enumValues = (BinaryStreamReader.EnumValue[]) array.getArray();
-                return Arrays.stream(enumValues).map(BinaryStreamReader.EnumValue::getName).toArray(String[]::new);
+            return toStringArray((BinaryStreamReader.ArrayValue) value);
+        }
+        throw new ClientException("Column is not of array type");
+    }
+
+    /**
+     * Converts a 1D array of strings, string values or enum values to {@code String[]}. A nullable item type is
+     * read as {@code Object[]}, so each item is checked: {@code null} stays {@code null} and any item that is
+     * not string-like is rejected.
+     */
+    static String[] toStringArray(BinaryStreamReader.ArrayValue array) {
+        if (array.itemType == String.class) {
+            return (String[]) array.getArray();
+        }
+        if (array.itemType != StringValue.class && array.itemType != BinaryStreamReader.EnumValue.class
+                && array.itemType != Object.class) {
+            throw new ClientException("Not an array of strings");
+        }
+        Object[] items = (Object[]) array.getArray();
+        String[] result = new String[items.length];
+        for (int i = 0; i < items.length; i++) {
+            Object item = items[i];
+            if (item == null || item instanceof String) {
+                result[i] = (String) item;
+            } else if (item instanceof StringValue) {
+                result[i] = ((StringValue) item).asString();
+            } else if (item instanceof BinaryStreamReader.EnumValue) {
+                result[i] = ((BinaryStreamReader.EnumValue) item).getName();
             } else {
                 throw new ClientException("Not an array of strings");
             }
         }
-        throw new ClientException("Column is not of array type");
+        return result;
     }
 
     @Override
