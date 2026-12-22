@@ -329,11 +329,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         QueryResponse response = null;
         try {
             lastStatementSql = sqlForState;
-            if (queryTimeout == 0) {
-                response = queryExecutor.execute(mergedSettings).get();
-            } else {
-                response = queryExecutor.execute(mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
-            }
+            response = awaitResponse(queryExecutor.execute(mergedSettings));
 
             ClickHouseFormatReader reader;
             ClickHouseFormat format = response.getFormat();
@@ -410,6 +406,31 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         return false;
     }
 
+    /**
+     * Waits for a response for not more than the query timeout. When the wait stops early, the request
+     * continues in the background. Its response is then closed when it arrives, so that the connection
+     * goes back to the pool.
+     */
+    protected <T extends AutoCloseable> T awaitResponse(CompletableFuture<T> future) throws Exception {
+        if (queryTimeout == 0) {
+            return future.get();
+        }
+        try {
+            return future.get(queryTimeout, TimeUnit.SECONDS);
+        } catch (TimeoutException | InterruptedException e) {
+            future.whenComplete((response, error) -> {
+                if (response != null) {
+                    try {
+                        response.close();
+                    } catch (Exception closeEx) {
+                        LOG.debug("Failed to close response after query timeout", closeEx);
+                    }
+                }
+            });
+            throw e;
+        }
+    }
+
     protected void throwOnExecutionTimeout(Exception e, String queryId) throws SQLTimeoutException {
         boolean shouldThrow = e instanceof TimeoutException || e.getCause() instanceof TimeoutException;
         ServerException se = e instanceof ServerException ? (ServerException) e : e.getCause() instanceof ServerException ? (ServerException) e.getCause() : null;
@@ -441,8 +462,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = parseJdbcEscapeSyntax(sql);
         int updateCount = 0;
-        try (QueryResponse response = queryTimeout == 0 ? connection.getClient().query(lastStatementSql, mergedSettings).get()
-                : connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
+        try (QueryResponse response = awaitResponse(connection.getClient().query(lastStatementSql, mergedSettings))) {
             updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
@@ -465,9 +485,8 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = sqlTemplate;
         long updateCount = 0;
-        try (QueryResponse response = queryTimeout == 0
-                ? connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get()
-                : connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
+        try (QueryResponse response = awaitResponse(
+                connection.getClient().queryStream(lastStatementSql, writer, mergedSettings))) {
             updateCount = Math.max(0L, response.getWrittenRows());
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
