@@ -1107,6 +1107,7 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
                 " (id Int32, " +
                 "  saf_sum SimpleAggregateFunction(sum, UInt64), " +
                 "  saf_str SimpleAggregateFunction(anyLast, Nullable(String)), " +
+                "  saf_lc SimpleAggregateFunction(any, LowCardinality(Nullable(String))), " +
                 "  tail Int32 " +
                 "  ) ORDER BY id";
 
@@ -1116,7 +1117,14 @@ public class RowBinaryFormatWriterTest extends BaseIntegrationTest {
                     new Field("id", 1),
                     new Field("saf_sum", BigInteger.valueOf(42)),
                     new Field("saf_str", "hello"),
+                    new Field("saf_lc", "lc"),
                     new Field("tail", 7),
+                }, {
+                    new Field("id", 2),
+                    new Field("saf_sum", BigInteger.valueOf(43)),
+                    new Field("saf_str", null),
+                    new Field("saf_lc", null),
+                    new Field("tail", 8),
                 }
         };
 
