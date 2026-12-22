@@ -225,9 +225,10 @@ public class HttpUrlConnectionImpl extends ClickHouseHttpConnection {
             Map<String, String> headers, Runnable postCloseAction) throws IOException {
         Map<String, String> mergedHeaders = mergeHeaders(headers);
         byte[] boundary = null;
+        String multipartContentType = null;
         if (tables != null && !tables.isEmpty()) {
             String uuid = rm.createUniqueId();
-            conn.setRequestProperty("content-type", "multipart/form-data; boundary=".concat(uuid));
+            multipartContentType = "multipart/form-data; boundary=".concat(uuid);
             boundary = uuid.getBytes(StandardCharsets.US_ASCII);
             if (mergedHeaders != null && !mergedHeaders.isEmpty()) {
                 mergedHeaders = new LinkedHashMap<>(mergedHeaders);
@@ -237,6 +238,10 @@ public class HttpUrlConnectionImpl extends ClickHouseHttpConnection {
             conn.setRequestProperty("content-type", "text/plain; charset=UTF-8");
         }
         setHeaders(conn, mergedHeaders);
+        if (multipartContentType != null) {
+            // after the custom headers, so a custom Content-Type can't replace the multipart boundary
+            conn.setRequestProperty("content-type", multipartContentType);
+        }
 
         if (data != null || boundary != null) {
             conn.setChunkedStreamingMode(config.getRequestChunkSize());
