@@ -17,6 +17,10 @@ POLL_ATTEMPTS = 24
 POLL_INTERVAL_SEC = 15
 WATCH_INTERVAL_SEC = 30
 CREATED_FILTER_SKEW_SEC = 120
+GH_ATTEMPTS = 5
+GH_RETRY_DELAY_SEC = 10
+# Below the job's timeout-minutes (150) in nightly.yml and release.yml.
+WAIT_TIMEOUT_SEC = 140 * 60
 
 
 def fail(message: str) -> None:
@@ -25,8 +29,20 @@ def fail(message: str) -> None:
 
 
 def gh_json(*args: str) -> dict | list:
-    result = subprocess.run(["gh", *args], check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)
+    # Read-only calls, so a retry is safe: one GitHub API error (e.g. HTTP 502) must not end the step.
+    for attempt in range(1, GH_ATTEMPTS + 1):
+        result = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        error = result.stderr.strip()
+        if attempt < GH_ATTEMPTS:
+            delay = GH_RETRY_DELAY_SEC * 2 ** (attempt - 1)
+            print(
+                f"gh {' '.join(args)} failed (attempt {attempt}/{GH_ATTEMPTS}), retry in {delay}s: {error}",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+    fail(f"gh {' '.join(args)} failed after {GH_ATTEMPTS} attempts: {error}")
 
 
 def gh_api_call(path: str, *fields: str) -> None:
@@ -70,6 +86,28 @@ def find_run_id(runs: list[dict], threshold: int, correlation_id: str) -> int | 
     return matches[0]["id"] if len(matches) == 1 else None
 
 
+def wait_for_run(repo: str, run_id: int, run_url: str, deadline: float) -> dict:
+    # `gh run watch` also stops when one of its API calls fails, so only the status of the run
+    # tells that the run is complete.
+    while True:
+        info = gh_json("run", "view", str(run_id), "--repo", repo, "--json", "status,conclusion,jobs")
+        if info.get("status") == "completed":
+            return info
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            fail(f"TDVT run did not complete within {WAIT_TIMEOUT_SEC // 60} minutes of the dispatch - {run_url}")
+        try:
+            watch = subprocess.run(
+                ["gh", "run", "watch", str(run_id), "--repo", repo, "--interval", str(WATCH_INTERVAL_SEC)],
+                check=False,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        if watch.returncode != 0:
+            time.sleep(WATCH_INTERVAL_SEC)
+
+
 def write_summary(version: str, run_url: str, info: dict) -> None:
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
@@ -107,6 +145,7 @@ def main() -> None:
         f"(correlation: {args.correlation_id})"
     )
 
+    deadline = time.monotonic() + WAIT_TIMEOUT_SEC
     prev_id = latest_run_id(args.tdvt_repo)
     created_since = (
         datetime.now(timezone.utc) - timedelta(seconds=CREATED_FILTER_SKEW_SEC)
@@ -131,11 +170,7 @@ def main() -> None:
     run_url = f"https://github.com/{args.tdvt_repo}/actions/runs/{run_id}"
     print(f"TDVT run: {run_url}")
 
-    subprocess.run(
-        ["gh", "run", "watch", str(run_id), "--repo", args.tdvt_repo, "--interval", str(WATCH_INTERVAL_SEC)],
-        check=False,
-    )
-    info = gh_json("run", "view", str(run_id), "--repo", args.tdvt_repo, "--json", "conclusion,jobs")
+    info = wait_for_run(args.tdvt_repo, run_id, run_url, deadline)
     conclusion = info.get("conclusion") or ""
     print(f"TDVT concluded: {conclusion}")
     write_summary(args.version, run_url, info)
