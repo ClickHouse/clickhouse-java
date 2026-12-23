@@ -29,7 +29,7 @@ public class ClickHouseDefaultSslContextProviderTest {
 
     @Test(groups = { "unit" })
     public void testGetPrivateKey() throws Exception {
-        // openssl genpkey -out pkey4test.pem -algorithm RSA -pkeyopt rsa_keygen_bits:2048
+        // openssl genpkey -out pkey4test.pem -algorithm RSA -pkeyopt rsa_keygen_bits:3072
         Assert.assertNotNull(ClickHouseDefaultSslContextProvider.getPrivateKey("pkey4test.pem"));
     }
 
