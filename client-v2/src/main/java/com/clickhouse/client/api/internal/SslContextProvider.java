@@ -29,6 +29,9 @@ import java.security.cert.X509Certificate;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Builds {@link SSLContext} instances for the {@code client-v2} HTTP transport.
@@ -48,6 +51,26 @@ public class SslContextProvider {
     private static final String SSL_PROTOCOL = "TLS";
     private static final String KEY_ALGORITHM = "RSA";
     private static final String CERTIFICATE_TYPE = "X.509";
+
+    /**
+     * JCA names of the key algorithms, by the object identifier in a PKCS#8 key. Not all JVMs find a
+     * {@code KeyFactory} by the object identifier: Java 8 does not for RSA and EC, Java 17 does not for EC.
+     */
+    private static final Map<String, String> KEY_ALGORITHMS_BY_OID;
+
+    static {
+        Map<String, String> algorithms = new HashMap<>();
+        algorithms.put("1.2.840.113549.1.1.1", "RSA");
+        algorithms.put("1.2.840.113549.1.1.10", "RSASSA-PSS");
+        algorithms.put("1.2.840.10045.2.1", "EC");
+        algorithms.put("1.2.840.10040.4.1", "DSA");
+        algorithms.put("1.3.101.112", "Ed25519");
+        algorithms.put("1.3.101.113", "Ed448");
+        algorithms.put("2.16.840.1.101.3.4.3.17", "ML-DSA-44");
+        algorithms.put("2.16.840.1.101.3.4.3.18", "ML-DSA-65");
+        algorithms.put("2.16.840.1.101.3.4.3.19", "ML-DSA-87");
+        KEY_ALGORITHMS_BY_OID = Collections.unmodifiableMap(algorithms);
+    }
 
     static final String PEM_HEADER_PREFIX = "---BEGIN ";
     static final String PEM_HEADER_SUFFIX = " PRIVATE KEY---";
@@ -101,6 +124,96 @@ public class SslContextProvider {
         return startIndex < endIndex ? header.substring(startIndex, endIndex) : defaultAlg;
     }
 
+    /**
+     * Reads the tag and the length of the DER element at {@code pos[0]}, and moves {@code pos[0]} to its content.
+     *
+     * @return the end of the content, or -1 when the element has another tag or does not end before {@code limit}
+     */
+    private static int readDerHeader(byte[] der, int[] pos, int tag, int limit) {
+        int p = pos[0];
+        if (p < 0 || p + 2 > limit || (der[p] & 0xff) != tag) {
+            return -1;
+        }
+        int length = der[p + 1] & 0xff;
+        p += 2;
+        if (length > 0x7f) {
+            int count = length & 0x7f;
+            if (count == 0 || count > 3 || p + count > limit) {
+                return -1;
+            }
+            length = 0;
+            for (int i = 0; i < count; i++) {
+                length = (length << 8) | (der[p++] & 0xff);
+            }
+        }
+        if (length > limit - p) {
+            return -1;
+        }
+        pos[0] = p;
+        return p + length;
+    }
+
+    private static String decodeOid(byte[] der, int start, int end) {
+        if (start >= end || (der[end - 1] & 0x80) != 0) {
+            return null;
+        }
+        StringBuilder oid = new StringBuilder();
+        long value = 0;
+        for (int i = start; i < end; i++) {
+            if (value > (Long.MAX_VALUE >> 7)) {
+                return null;
+            }
+            value = (value << 7) | (der[i] & 0x7f);
+            if ((der[i] & 0x80) == 0) {
+                if (oid.length() == 0) {
+                    long arc = value < 80 ? value / 40 : 2;
+                    oid.append(arc).append('.').append(value - 40 * arc);
+                } else {
+                    oid.append('.').append(value);
+                }
+                value = 0;
+            }
+        }
+        return oid.toString();
+    }
+
+    /**
+     * Gets the algorithm of a PKCS#8 private key: PrivateKeyInfo (RFC 5208) or OneAsymmetricKey (RFC 5958).
+     *
+     * @param der the DER encoding of the key
+     * @return the object identifier of the algorithm, or {@code null} when the data is not a PKCS#8 private key,
+     *         for example a PKCS#1 key, a SEC1 key or an encrypted key
+     */
+    private static String getPkcs8AlgorithmOid(byte[] der) {
+        // PrivateKeyInfo ::= SEQUENCE { version INTEGER, privateKeyAlgorithm AlgorithmIdentifier,
+        //                               privateKey OCTET STRING, ... }
+        // AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY OPTIONAL }
+        int[] pos = {0};
+        int keyEnd = readDerHeader(der, pos, 0x30, der.length);
+        int versionEnd = keyEnd != der.length ? -1 : readDerHeader(der, pos, 0x02, keyEnd);
+        if (versionEnd != pos[0] + 1 || (der[pos[0]] != 0 && der[pos[0]] != 1)) {
+            return null;
+        }
+        pos[0] = versionEnd;
+        int algorithmEnd = readDerHeader(der, pos, 0x30, keyEnd);
+        int oidEnd = algorithmEnd < 0 ? -1 : readDerHeader(der, pos, 0x06, algorithmEnd);
+        String oid = oidEnd < 0 ? null : decodeOid(der, pos[0], oidEnd);
+        if (oid == null) {
+            return null;
+        }
+        pos[0] = algorithmEnd;
+        return readDerHeader(der, pos, 0x04, keyEnd) < 0 ? null : oid;
+    }
+
+    /**
+     * Reads a private key in PEM format. The algorithm of a PKCS#8 key comes from the key: the PEM label
+     * {@code BEGIN PRIVATE KEY} (RFC 7468) does not have it. When the data is not a PKCS#8 key, or when the
+     * algorithm of the key does not work, the algorithm comes from the label, for example {@code BEGIN EC PRIVATE KEY},
+     * with RSA as the default.
+     *
+     * @param keyFile file path or PEM content of the key
+     * @return the private key
+     */
     public static PrivateKey getPrivateKey(String keyFile)
             throws NoSuchAlgorithmException, InvalidKeySpecException, IOException {
         String algorithm = KEY_ALGORITHM;
@@ -121,9 +234,27 @@ public class SslContextProvider {
             }
         }
         byte[] encoded = Base64.getDecoder().decode(builder.toString());
-        KeyFactory kf = KeyFactory.getInstance(algorithm);
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(encoded);
-        return kf.generatePrivate(keySpec);
+        String oid = getPkcs8AlgorithmOid(encoded);
+        if (oid == null) {
+            return KeyFactory.getInstance(algorithm).generatePrivate(keySpec);
+        }
+
+        String keyAlgorithm = KEY_ALGORITHMS_BY_OID.getOrDefault(oid, oid);
+        try {
+            return KeyFactory.getInstance(keyAlgorithm).generatePrivate(keySpec);
+        } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
+            if (keyAlgorithm.equals(algorithm)) {
+                throw e;
+            }
+            // a key that loads with the algorithm of the label still loads
+            try {
+                return KeyFactory.getInstance(algorithm).generatePrivate(keySpec);
+            } catch (NoSuchAlgorithmException | InvalidKeySpecException labelError) {
+                e.addSuppressed(labelError);
+                throw e;
+            }
+        }
     }
 
     public KeyStore getKeyStore(String cert, String key) throws NoSuchAlgorithmException, InvalidKeySpecException,
