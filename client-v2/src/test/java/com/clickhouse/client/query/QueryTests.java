@@ -1929,6 +1929,32 @@ public class QueryTests extends BaseIntegrationTest {
         Assert.assertEquals(records.get(0).getString("tail"), "END");
     }
 
+    @DataProvider(name = "identifierQueryParameters")
+    Object[][] identifierQueryParameters() {
+        return new Object[][]{
+                {"plain"},
+                {"a\\b"},
+                {"a\tb"},
+                {"a\nb"},
+                {"a`b"},
+                {"it's"},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "identifierQueryParameters")
+    public void testIdentifierQueryParamsRoundTrip(String name) {
+        // The server does not unescape an {name:Identifier} value, so it must be sent unchanged. The {v:String}
+        // parameter in the same query must still be escaped.
+        Map<String, Object> params = new HashMap<>();
+        params.put("name", name);
+        params.put("v", name);
+        List<GenericRecord> records = client.queryAll("SELECT {v:String} AS {name:Identifier}", params);
+
+        Assert.assertEquals(records.size(), 1);
+        Assert.assertEquals(records.get(0).getSchema().getColumns().get(0).getColumnName(), name);
+        Assert.assertEquals(records.get(0).getString(1), name);
+    }
+
     @Test(groups = {"integration"})
     public void testExecuteQueryParam() throws ExecutionException, InterruptedException, TimeoutException {
 
