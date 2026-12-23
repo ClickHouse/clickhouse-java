@@ -224,10 +224,12 @@ public class SSLExamples {
      * compliance-mandated set of cipher suites rather than relying on the transport defaults.
      *
      * <p>The CA certificate is still used to verify the server, and hostname verification stays enabled -
-     * cipher-suite selection is independent of the trust configuration and the SSL mode. The suites below
-     * are TLS 1.3 suites with 256-bit keys, so the server must support TLS 1.3. Keep at least one suite
-     * that the server supports, or the handshake fails. The cipher suite does not select the key
-     * exchange: the JDK selects the key-exchange group.</p>
+     * cipher-suite selection is independent of the trust configuration and the SSL mode. The suite below
+     * is a TLS 1.3 suite with a 256-bit key, so the server and the JDK must support TLS 1.3. List only
+     * suites that the JDK has: a suite that the JDK does not have makes each connection fail (for
+     * example, JDK 8 does not have {@code TLS_CHACHA20_POLY1305_SHA256}). Keep at least one suite that the
+     * server supports, or the handshake fails. The cipher suite does not select the key exchange: the
+     * JDK selects the key-exchange group.</p>
      */
     static void connectWithCipherSuites(String endpoint, String database, String user, String password,
                                         String rootCert) {
@@ -238,8 +240,8 @@ public class SSLExamples {
                 .setPassword(password)
                 .setDefaultDatabase(database)
                 .setRootCertificate(rootCert)
-                // Restrict negotiation to these TLS 1.3 cipher suites.
-                .setSSLCipherSuites("TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256")
+                // Restrict negotiation to this TLS 1.3 cipher suite.
+                .setSSLCipherSuites("TLS_AES_256_GCM_SHA384")
                 .build()) {
 
             List<GenericRecord> rows = client.queryAll("SELECT currentUser() AS user, version() AS version");
