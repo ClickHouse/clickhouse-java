@@ -92,6 +92,65 @@ Please use tools like [openssl](https://docs.openssl.org/master/man1/openssl/) t
     - verify same value is set in database `select name, auth_type, auth_params from system.users where auth_type = 'ssl_certificate'` (query will output `auth_params` with something like ` {"common_names":["some_user"]}`)
 </Note>
 
+### TLS Key Exchange and Post-Quantum Protection {#tls-key-exchange}
+
+The client uses the TLS implementation of the JVM (JSSE). The JVM selects the TLS version, the key exchange group, and the order of the cipher suites. The client does not select the group and does not change the order. Its HTTP transport removes the TLS versions older than TLS 1.2 and the cipher suites that it considers weak. When you set `setSSLCipherSuites`, the client enables only the cipher suites of the list. When you set an `SSLContext` with `setSSLContext`, the provider of that context selects the key exchange group.
+
+The hybrid post-quantum key exchange `X25519MLKEM768` protects the session keys against an attacker who records the traffic now and decrypts it later with a quantum computer. A connection uses it only when all of these conditions are true:
+
+- The JDK offers `X25519MLKEM768`. JDK 27 added it to the default groups ([JEP 527](https://openjdk.org/jeps/527)). In December 2026, `X25519MLKEM768` was the first default group of Eclipse Temurin 27.0.1.1, and also of Temurin 25.0.5.1, an update of JDK 25. Temurin 21.0.13.1 offered only classical groups. Other JDK builds and updates can be different, so check your JDK (see below).
+- The connection uses TLS 1.3. A TLS 1.2 connection always uses a classical key exchange.
+- The server supports `X25519MLKEM768`.
+
+When one of these conditions is not true, the JVM uses a classical group that the client and the server both support. The client shows no error or warning.
+
+To check the default groups of a JDK, run this command with its `jshell`:
+
+```shell
+echo 'System.out.println(java.util.Arrays.toString(javax.net.ssl.SSLContext.getDefault().getDefaultSSLParameters().getNamedGroups()))' | jshell -q
+```
+
+When the list contains `X25519MLKEM768`, the JDK offers the hybrid group. Java 9 to 19 show the error `cannot find symbol`, and Java 8 has no `jshell`: these versions offer only classical groups.
+
+To check a server, use OpenSSL 3.5 or later:
+
+```shell
+openssl s_client -connect your-server:8443 -groups X25519MLKEM768 -brief
+```
+
+When the server supports the hybrid group, the output has the line `Negotiated TLS1.3 group: X25519MLKEM768`. When the server does not support it, the handshake fails.
+
+To see the group of a connection of the client, start the JVM with `-Djavax.net.debug=ssl:handshake`. In the log, find the `ServerHello` message. Its `key_share` extension has a `server_share` entry, and the `named group` of this entry is the group of the connection. Do not use the groups of the `ClientHello` message: they are the groups that the client offers.
+
+<Warning>
+Use `-Djavax.net.debug=ssl:handshake` only for a test. Do not use `-Djavax.net.debug=all`: it also writes the plain text of each request to the log, and the requests contain the credentials.
+</Warning>
+
+The client has no option for the key exchange groups. The TLS implementation of the JDK reads the system property `jdk.tls.namedGroups`. Its value replaces the list of default groups, for all connections that use the TLS implementation of the JDK. For example:
+
+- `-Djdk.tls.namedGroups=X25519MLKEM768,x25519,secp256r1,secp384r1` offers the hybrid group first, and the classical groups as a fallback.
+- `-Djdk.tls.namedGroups=X25519MLKEM768` offers only the hybrid group. A connection to a server that does not support it fails.
+
+A JDK that does not have the hybrid group ignores the name `X25519MLKEM768`, and uses the other groups of the list. When the list has no group that the JDK supports, all TLS connections of the JVM fail. For example, JDK 8 does not support `x25519`, so keep `secp256r1` or `secp384r1` in the list.
+
+The client also connects with TLS 1.2. To use only TLS 1.3, do one of these steps:
+
+- Set the system property `-Djdk.tls.client.protocols=TLSv1.3`. It applies to all connections that use the TLS implementation of the JDK.
+- Set only TLS 1.3 cipher suites with `setSSLCipherSuites`, as in the example below.
+
+The client offers `TLS_AES_256_GCM_SHA384` first, but the server selects the cipher suite. To make sure that the client does not use a cipher suite with a 128-bit key, set the cipher suites:
+
+```java showLineNumbers
+Client client = new Client.Builder()
+        .addEndpoint("https://clickhouse-cloud-instance:8443/")
+        .setUsername(user)
+        .setPassword(password)
+        .setSSLCipherSuites("TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256")
+        .build();
+```
+
+These two cipher suites are TLS 1.3 cipher suites, so the client cannot connect to a server that supports only TLS 1.2, and the JDK must support TLS 1.3. JDK 8 does not have `TLS_CHACHA20_POLY1305_SHA256`: on JDK 8, set only `TLS_AES_256_GCM_SHA384`, because a name that the JDK does not support makes each connection fail with `Unsupported CipherSuite`. The cipher suites do not select the key exchange group.
+
 ### Connection Pooling {#connection-pooling}
 
 The `Client` uses Apache HttpClient 5 with an internal HTTP connection pool. Each operation borrows a connection from the pool, sends the request, streams the response, and returns the connection to the pool.

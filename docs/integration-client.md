@@ -510,6 +510,10 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | SSL authentication (the server authenticates the user with the client certificate) | `ssl_authentication`, `user`, `sslcert`, `ssl_key` | `useSSLAuthentication(true)`, `setUsername(...)`, `setClientCertificate(...)`, `setClientKey(...)` |
 | Trust store (JKS/PKCS12)    | `trust_store`, `key_store_password`                  | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
 | HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `addProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
+| TLS cipher suites           | `ssl_cipher_suites`                                  | `setSSLCipherSuites(...)`                            |
+| Post-quantum key exchange (`X25519MLKEM768`) | - (the JVM selects the group: JDK version, TLS 1.3, `jdk.tls.namedGroups`) | - |
+
+The client does not select the TLS key exchange group: the JVM does. See [TLS Key Exchange and Post-Quantum Protection](clickhouse-docs/client.mdx#tls-key-exchange) for the JDKs that offer `X25519MLKEM768` and how to check a connection.
 
 See [SSLExamples](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/SSLExamples.java) for a runnable walkthrough and [authentication.md](authentication.md) for full details. See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 

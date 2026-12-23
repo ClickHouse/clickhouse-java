@@ -6,6 +6,9 @@ This document describes the available authentication mechanisms and how to confi
 
 > Use an `https://` endpoint with every authentication method in this document. With an `http://` endpoint,
 > the password or the token goes over the network as plain text.
+>
+> The JVM selects the TLS key exchange. For the hybrid post-quantum key exchange `X25519MLKEM768`, see
+> [TLS Key Exchange and Post-Quantum Protection](clickhouse-docs/client.mdx#tls-key-exchange).
 
 ---
 
