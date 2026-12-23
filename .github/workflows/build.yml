@@ -34,20 +34,12 @@ on:
   schedule:
     # Every day on main, so that a failure on main shows within a day, also when nobody pushes.
     # Not at minute 0, when GitHub delays or drops the most scheduled runs.
-    # This run, and a manual run with `clickhouse_latest`, also test against ClickHouse `latest`:
-    # the client does not support every feature of the newest server yet, so push and pull
-    # request runs test only the pinned versions.
     - cron: "47 1 * * *"
 
   workflow_dispatch:
     inputs:
       pr:
         description: "Pull request#"
-        required: false
-      clickhouse_latest:
-        description: "Also test against ClickHouse latest"
-        type: boolean
-        default: false
         required: false
 
 concurrency:
@@ -178,13 +170,11 @@ jobs:
     needs: [compile, build-artifacts]
     strategy:
       matrix:
-        # most recent LTS releases as well as latest stable builds
+        # most recent LTS releases. Not `latest`: the client does not support every feature of the
+        # newest server yet. test_head.yml tests against the server HEAD every day.
         # https://github.com/ClickHouse/ClickHouse/pulls?q=is%3Aopen+is%3Apr+label%3Arelease
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         project: ["clickhouse-http-client", "client-v2"]
-        # latest only in the scheduled run, or a manual run that asks for it (see `on.schedule`)
-        exclude:
-          - clickhouse: ${{ (github.event_name == 'schedule' || inputs.clickhouse_latest) && 'none' || 'latest' }}
       fail-fast: false
     timeout-minutes: 15
     name: &test-java-client-name Java client ( ${{ matrix.project }} ) + CH ${{ matrix.clickhouse }}
@@ -250,11 +240,8 @@ jobs:
     needs: [compile, build-artifacts]
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         project: ["client-v2", "jdbc-v2"]
-        # latest only in the scheduled run, or a manual run that asks for it (see `on.schedule`)
-        exclude:
-          - clickhouse: ${{ (github.event_name == 'schedule' || inputs.clickhouse_latest) && 'none' || 'latest' }}
       fail-fast: false
     timeout-minutes: 40
     name: &test-with-cluster-name ${{ matrix.project }} + CH cluster ${{ matrix.clickhouse }}
@@ -321,13 +308,10 @@ jobs:
     needs: build-artifacts
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         # here http, http_client and apache_http_client represent different value of http_connection_provider
 #        protocol: ["http", "http_client", "apache_http_client"]
         protocol: ["apache_http_client"]
-        # latest only in the scheduled run, or a manual run that asks for it (see `on.schedule`)
-        exclude:
-          - clickhouse: ${{ (github.event_name == 'schedule' || inputs.clickhouse_latest) && 'none' || 'latest' }}
       fail-fast: false
     timeout-minutes: 20
     name: &test-jdbc-driver-name JDBC driver + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
@@ -393,13 +377,10 @@ jobs:
     needs: build-artifacts
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         # grpc is not fully supported, and http_client and apache_http_client do not work in CI environment(due to limited threads?)
         protocol: ["http"]
         r2dbc: ["1.0.0.RELEASE"]
-        # latest only in the scheduled run, or a manual run that asks for it (see `on.schedule`)
-        exclude:
-          - clickhouse: ${{ (github.event_name == 'schedule' || inputs.clickhouse_latest) && 'none' || 'latest' }}
       fail-fast: false
     timeout-minutes: 10
     name: &test-r2dbc-driver-name R2DBC ${{ matrix.r2dbc }} + CH ${{ matrix.clickhouse }} (${{ matrix.protocol }})
