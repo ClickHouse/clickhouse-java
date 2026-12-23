@@ -33,6 +33,8 @@ public class ClickHouseConnection implements Connection {
 
     private static final String PRODUCT_NAME = "ClickHouse-R2dbcDriver";
 
+    static final String SEND_PROGRESS_IN_HTTP_HEADERS = "send_progress_in_http_headers";
+
     public static final int DEFAULT_TIMEOUT_FOR_CONNECTION_HEALTH_CHECK = (Integer) ClickHouseClientOption.CONNECTION_TIMEOUT
             .getDefaultValue();
     final ClickHouseClient client;
@@ -93,12 +95,7 @@ public class ClickHouseConnection implements Connection {
      */
     @Override
     public Batch createBatch() {
-        ClickHouseRequest<?> req = client.read(node).option(ClickHouseClientOption.PRODUCT_NAME, PRODUCT_NAME);
-        if (isHttp()) {
-            req = req.set("send_progress_in_http_headers", 1);
-        }
-        req.option(ClickHouseClientOption.ASYNC, true);
-        return new ClickHouseBatch(req);
+        return new ClickHouseBatch(createRequest());
     }
 
     /**
@@ -113,12 +110,41 @@ public class ClickHouseConnection implements Connection {
 
     @Override
     public Statement createStatement(String sql) {
+        return new ClickHouseStatement(sql, createRequest());
+    }
+
+    private ClickHouseRequest<?> createRequest() {
         ClickHouseRequest<?> req = client.read(node).option(ClickHouseClientOption.PRODUCT_NAME, PRODUCT_NAME);
         if (isHttp()) {
-            req = req.set("send_progress_in_http_headers", 1);
+            applyProgressSetting(req);
         }
         req.option(ClickHouseClientOption.ASYNC, true);
-        return new ClickHouseStatement(sql, req);
+        return req;
+    }
+
+    /**
+     * Progress headers carry the written-rows count used for the update count, so they are
+     * enabled by default. A user who explicitly disables the setting (for example
+     * {@code custom_settings=send_progress_in_http_headers=0}) must be able to opt out:
+     * a {@code readonly = 1} user cannot change any setting, so forcing the value to
+     * {@code 1} makes every query fail with Code 164. In that case the setting is removed
+     * from the request instead of being sent at all, and the update count stays at zero.
+     * An explicitly enabled value is left untouched.
+     */
+    static void applyProgressSetting(ClickHouseRequest<?> req) {
+        if (!req.hasSetting(SEND_PROGRESS_IN_HTTP_HEADERS)) {
+            req.set(SEND_PROGRESS_IN_HTTP_HEADERS, 1);
+        } else if (isDisabled(req.getSettings().get(SEND_PROGRESS_IN_HTTP_HEADERS))) {
+            req.removeSetting(SEND_PROGRESS_IN_HTTP_HEADERS);
+        }
+    }
+
+    private static boolean isDisabled(Object value) {
+        if (value == null) {
+            return false;
+        }
+        String text = value.toString().trim();
+        return "0".equals(text) || "false".equalsIgnoreCase(text);
     }
 
     private boolean isHttp() {
