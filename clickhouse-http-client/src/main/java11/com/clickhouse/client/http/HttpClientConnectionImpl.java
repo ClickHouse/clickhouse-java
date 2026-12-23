@@ -280,9 +280,10 @@ public class HttpClientConnectionImpl extends ClickHouseHttpConnection {
                 .timeout(Duration.ofMillis(c.getSocketTimeout()));
         headers = mergeHeaders(headers);
         byte[] boundary = null;
+        String multipartContentType = null;
         if (tables != null && !tables.isEmpty()) {
             String uuid = rm.createUniqueId();
-            reqBuilder.setHeader("content-type", "multipart/form-data; boundary=" + uuid);
+            multipartContentType = "multipart/form-data; boundary=" + uuid;
             boundary = uuid.getBytes(StandardCharsets.US_ASCII);
             if (headers != null && !headers.isEmpty()) {
                 headers = new LinkedHashMap<>(headers);
@@ -296,6 +297,10 @@ public class HttpClientConnectionImpl extends ClickHouseHttpConnection {
             for (Entry<String, String> header : headers.entrySet()) {
                 reqBuilder.setHeader(header.getKey(), header.getValue());
             }
+        }
+        if (multipartContentType != null) {
+            // after the custom headers, so a custom Content-Type can't replace the multipart boundary
+            reqBuilder.setHeader("content-type", multipartContentType);
         }
 
         return boundary != null || data != null || c.isRequestCompressed()
