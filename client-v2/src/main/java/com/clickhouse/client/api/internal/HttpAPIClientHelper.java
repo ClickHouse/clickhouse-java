@@ -1160,11 +1160,16 @@ public class HttpAPIClientHelper {
             return new CompressedEntity(httpEntity, true, CompressorStreamFactory.getSingleton());
         }
 
+        if (useHttpCompression) {
+            // Accept-Encoding is only a request: with no Content-Encoding in the response the body is not compressed
+            return httpEntity;
+        }
+
         // data compression
         if (serverCompression && !(httpStatus == HttpStatus.SC_FORBIDDEN || httpStatus == HttpStatus.SC_UNAUTHORIZED)) {
             int buffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
             int maxBlockSize = ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getOrDefault(requestConfig);
-            return new CompressedBlockEntity(httpEntity, useHttpCompression, true, false, buffSize, maxBlockSize,
+            return new CompressedBlockEntity(httpEntity, false, true, false, buffSize, maxBlockSize,
                     true, lz4Factory, ClientConfigProperties.COMPRESSION_METHOD.getDefObjVal());
         }
 
