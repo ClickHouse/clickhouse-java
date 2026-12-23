@@ -267,6 +267,21 @@ public class ClickHouseStatementTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = "integration")
+    public void testParametersNamedLikeJdbcEscapes() throws SQLException {
+        Properties props = new Properties();
+        props.setProperty(ClickHouseHttpOption.CUSTOM_PARAMS.getKey(), "param_t=-2,param_tz=2024-01-02");
+        try (ClickHouseConnection conn = newConnection(props); ClickHouseStatement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery("select count(), {d '2021-11-01'} as d, toString({tz:DateTime('UTC')}) "
+                    + "from numbers(10) where number < {t:Int64} + 5");
+            Assert.assertTrue(rs.next());
+            Assert.assertEquals(rs.getInt(1), 3);
+            Assert.assertEquals(rs.getObject(2), LocalDate.of(2021, 11, 1));
+            Assert.assertEquals(rs.getString(3), "2024-01-02 00:00:00");
+            Assert.assertFalse(rs.next());
+        }
+    }
+
+    @Test(groups = "integration")
     public void testSocketTimeout() throws SQLException {
         Properties props = new Properties();
         props.setProperty("connect_timeout", "500");

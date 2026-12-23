@@ -814,6 +814,25 @@ public class ClickHouseSqlParserFacadeTest {
         assertEquals(stmts[0].getSQL(), "select    ");
     }
 
+    @DataProvider(name = "parametersNamedLikeJdbcEscapes")
+    public static Object[][] parametersNamedLikeJdbcEscapes() {
+        return new Object[][] {
+                { "{d:Int64}" }, { "{t:Int64}" }, { "{ts:Int64}" }, { "{tt:String}" }, { "{dd:Int64}" },
+                { "{date_from:Date}" }, { "{t1:Int64}" }, { "{ts : Int64}" }, { "{d\n:Int64}" },
+                { "{tz:DateTime('UTC')}" }, { "{ts:DateTime64(3, 'UTC')}" },
+        };
+    }
+
+    @Test(groups = "unit", dataProvider = "parametersNamedLikeJdbcEscapes")
+    public void testParameterNamedLikeJdbcEscape(String parameter) {
+        String sql = "select {d '2024-01-02'} as d, " + parameter + " + 1 from t";
+        ClickHouseSqlStatement[] stmts = parse(sql);
+        assertEquals(stmts.length, 1);
+        assertEquals(stmts[0].isQuery(), true);
+        assertEquals(stmts[0].getSQL(), "select date'2024-01-02' as d, " + parameter + " + 1 from t");
+        assertEquals(stmts[0].hasTempTable(), false);
+    }
+
     @Test(groups = "unit")
     public void testNewParameterSyntax() {
         String sql = "select {column_a:String}";
