@@ -2,6 +2,7 @@ package com.clickhouse.jdbc;
 
 import com.clickhouse.client.api.DataTypeUtils;
 import com.clickhouse.client.api.data_formats.ClickHouseFormatReader;
+import com.clickhouse.client.api.data_formats.internal.StringValue;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.data.ClickHouseColumn;
@@ -1582,6 +1583,10 @@ public class ResultSetImpl implements ResultSet, JdbcV2Wrapper {
                             "Use getObject(...) to read this column.");
                 }
 
+                if ((type == Boolean.class || type == boolean.class)
+                        && (value instanceof String || value instanceof StringValue)) {
+                    value = trimFixedString(columnLabel, value.toString());
+                }
                 Object result = JdbcUtils.convert(value, type, column, multiDimensionalArrayElementType);
                 return (T) (result instanceof String ? trimFixedString(columnLabel, (String) result) : result);
             } else {
