@@ -384,6 +384,32 @@ public class JdbcUtils {
                 return ((StringValue) value).toByteArray();
             } else if (type == byte[].class && value instanceof String) {
                 return ((String)value).getBytes(StandardCharsets.UTF_8);
+            } else if (value instanceof BinaryStreamReader.EnumValue
+                    && (type == Boolean.class || Number.class.isAssignableFrom(type))) {
+                // EnumValue.toString() is the member name; Boolean and numeric targets must use
+                // the member number, as getBoolean/getInt and the server-side cast do.
+                int enumNumber = ((BinaryStreamReader.EnumValue) value).value;
+                if (type == Boolean.class) {
+                    return enumNumber != 0;
+                } else if (type == Byte.class) {
+                    return (byte) enumNumber;
+                } else if (type == Short.class) {
+                    return (short) enumNumber;
+                } else if (type == Integer.class) {
+                    return enumNumber;
+                } else if (type == Long.class) {
+                    return (long) enumNumber;
+                } else if (type == Float.class) {
+                    return (float) enumNumber;
+                } else if (type == Double.class) {
+                    return (double) enumNumber;
+                } else if (type == java.math.BigDecimal.class) {
+                    return java.math.BigDecimal.valueOf(enumNumber);
+                } else if (type == java.math.BigInteger.class) {
+                    return java.math.BigInteger.valueOf(enumNumber);
+                }
+                throw new SQLException("Unsupported conversion from " + value.getClass().getName()
+                        + " to " + type.getName(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
             } else if (type == Boolean.class) {
                 String str = value.toString();
                 return !("false".equalsIgnoreCase(str) || "0".equalsIgnoreCase(str));
