@@ -366,6 +366,9 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
             StringBuilder valuesClause = new StringBuilder(valueListTmpl);
             int posOffset = 0;
             for (int i = 0; i < argCount; i++) {
+                if (values[i] == null) {
+                    throw new SQLException("Parameter at position '" + (i + 1) + "' is not set");
+                }
                 int p = paramPositionsInDataClause[i] + posOffset;
                 valuesClause.replace(p, p + 1, values[i]);
                 posOffset += values[i].length() - 1;
