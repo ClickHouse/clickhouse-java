@@ -288,7 +288,7 @@ public class ClickHouseEnumValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(false, type.value(value));
         }
