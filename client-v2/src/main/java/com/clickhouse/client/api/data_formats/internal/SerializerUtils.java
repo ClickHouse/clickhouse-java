@@ -429,6 +429,7 @@ public class SerializerUtils {
             case Decimal64:
             case Decimal128:
             case Decimal256:
+            case Decimal512:
                 stream.write(binTag);
                 BinaryStreamUtils.writeUnsignedInt8(stream, dt.getMaxPrecision());
                 BinaryStreamUtils.writeUnsignedInt8(stream, typeColumn.getScale());
@@ -672,6 +673,9 @@ public class SerializerUtils {
             case Int256:
                 BinaryStreamUtils.writeInt256(stream, NumberConverter.toBigInteger(value));
                 break;
+            case Int512:
+                BinaryStreamUtils.writeInt512(stream, NumberConverter.toBigInteger(value));
+                break;
             case UInt8:
                 BinaryStreamUtils.writeUnsignedInt8(stream, convertToInteger(value));
                 break;
@@ -690,6 +694,9 @@ public class SerializerUtils {
             case UInt256:
                 BinaryStreamUtils.writeUnsignedInt256(stream, NumberConverter.toBigInteger(value));
                 break;
+            case UInt512:
+                BinaryStreamUtils.writeUnsignedInt512(stream, NumberConverter.toBigInteger(value));
+                break;
             case BFloat16:
                 BinaryStreamUtils.writeBFloat16(stream, (float) value);
                 break;
@@ -704,6 +711,7 @@ public class SerializerUtils {
             case Decimal64:
             case Decimal128:
             case Decimal256:
+            case Decimal512:
                 BinaryStreamUtils.writeDecimal(stream, NumberConverter.toBigDecimal(value), column.getPrecision(), column.getScale());
                 break;
             case Bool:
