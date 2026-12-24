@@ -25,7 +25,7 @@ public class Array implements java.sql.Array {
     private final boolean multiDimensionalElementType;
     private ArrayResultSet arrayResultSet;
     /** Elements as read from the wire (e.g. {@code LocalDate}), parallel to {@link #array}; may be {@code null}. */
-    private final Object[] sourceElements;
+    private Object[] sourceElements;
 
     public Array(ClickHouseColumn column, Object[] elements) throws SQLException {
         this(column, elements, true);
@@ -154,6 +154,7 @@ public class Array implements java.sql.Array {
     public void free() throws SQLException {
         valid = false;
         array = null;
+        sourceElements = null;
     }
 
     private void ensureValid() throws SQLException {
