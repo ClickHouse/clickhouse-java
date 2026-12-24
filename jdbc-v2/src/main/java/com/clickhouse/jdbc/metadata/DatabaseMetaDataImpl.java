@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1398,7 +1399,15 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
     @SuppressWarnings({"squid:S2095"})
     public ResultSet getTypeInfo() throws SQLException {
         try (Statement stmt = createStatement(); ResultSet rs = stmt.executeQuery(DATA_TYPE_INFO_SQL)) {
-            return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_TYPE_INFO_MUTATORS);
+            // DATA_TYPE is assigned by the mutators. Stable sort keeps name order for ties.
+            Comparator<Map<String, Object>> order = Comparator
+                    .comparingInt((Map<String, Object> row) -> (int) row.get("DATA_TYPE"))
+                    .thenComparing(row -> {
+                        JDBCType type = JDBCType.valueOf((int) row.get("DATA_TYPE"));
+                        ClickHouseDataType preferred = JdbcUtils.SQL_TO_CLICKHOUSE_TYPE_MAP.get(type);
+                        return preferred != null && !preferred.name().equals(row.get("TYPE_NAME"));
+                    });
+            return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_TYPE_INFO_MUTATORS, order);
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
         }
