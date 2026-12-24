@@ -224,8 +224,8 @@ The behavior rules below are the requirements. The names are a builder's call.
   timeout as the limit.
 - Replace only if unchanged: a refresh or an invalidation changes the cached token only if it is
   still the token that the caller saw.
-- A failed refresh goes to the caller. If the cached token is not expired yet, the client can use it
-  (PR #3845 does this). The cache keeps no failure.
+- If a refresh fails and the cached token is not expired yet, the client can use that token (PR
+  #3845 does this). Else the error goes to the caller. The cache keeps no failure.
 - Background refresh: decision D14.
 - The key includes the service host, because each exchanged JWT is for one service.
 
@@ -398,7 +398,7 @@ join of raw strings.
 | `oauth_scope`, `oauth_audience` | no | - | Optional. |
 | `oauth_client_auth` | no | - | `basic` (default) or `post`. |
 | `oauth_request_timeout` | no | (`Timeout`) | Inactivity timeout of token requests, in ms. Default 30000. |
-| `oauth_refresh_margin` | no | - | Renewal margin before expiry, in s. Default 30. |
+| `oauth_refresh_margin` | no | - | Renewal margin before expiry, in ms. Default 30000. |
 | `token_provider` | - | - | `TokenProvider` object. Builder method or JDBC `Properties`. |
 | `jdbc_token_provider_class` | no | - | JDBC only. Class name of a `TokenProvider`. |
 | `jdbc_token_provider.<name>` | no | - | JDBC only. Provider configuration. No secrets, because the URL can contain it. |
@@ -472,8 +472,8 @@ Each PR ships its documentation (`docs/authentication.md`, `docs/integration-cli
 | 13 | Cloud CI tests (D11), partner and public documentation. | all |
 
 - PRs 1 to 5 come first. D1 sets the order after them.
-- PR #3845 has most of PRs 1 to 3 and 5 to 7, part of PR 10, and the refresh token grant of R7. It
-  is one PR with about 2,200 lines of main code and 1,500 lines of tests. AGENTS.md asks to split a
+- PR #3845 has most of PRs 1 to 3 and 5 to 7, part of PR 10, PR 12, and the refresh token grant of
+  R7. It is one PR with about 2,200 lines of main code and 1,500 lines of tests. AGENTS.md asks to split a
   change of 800 lines or more (D15).
 - PRs 2, 3, 5, 7, 8, 10 and 11 change public API or configuration. They need an approved issue
   first (C10).
@@ -510,6 +510,7 @@ PR #3845 (commit `cbe79fe08`) has these parts that this design uses:
 - `TokenProvider`, `TokenProviderFactory`, and `token_provider` as a JDBC property for objects only.
 - A configurable renewal margin with a default of 30 s. A still valid token is used when a refresh
   fails.
+- In jdbc-v2, SQLState `28000` for the codes 516, 192, 193, 194 and 720.
 
 These parts are different:
 
@@ -517,7 +518,7 @@ These parts are different:
 |---|---|---|
 | Grants | Refresh token, Cloud exchange, or both | Client credentials first (R1), refresh token later (R7) |
 | JDBC configuration | `token_provider` object only | Also string properties (R2, section 8) |
-| `user` and `password` with a provider | `ClientMisconfigurationException` | Ignored in JDBC (R3). D9 for client-v2. |
+| `user` and `password` with a provider | `ClientMisconfigurationException` if a password (also an empty one) is set, also in JDBC | Ignored in JDBC (R3). D9 for client-v2. |
 | Resend after a rejection | All three loops, also both insert loops, resend one time. No check of `X-ClickHouse-Query-Id`. | Reads only, and only with no query ID. Never a write (C2). |
 | Retry budget | The resend counts toward `retry` | Separate |
 | Rejection codes | 516, HTTP 401, 403 | Also 192, 193, 194, 720. A 401 or 403 without a code is not resent. |
