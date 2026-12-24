@@ -11,6 +11,8 @@ import com.clickhouse.client.api.data_formats.RowBinaryWithNamesFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.data_formats.internal.MapBackedRecord;
 import com.clickhouse.client.api.data_formats.internal.ProcessParser;
+import com.clickhouse.client.api.data_formats.stream.ClickHouseRowBinaryDecoder;
+import com.clickhouse.client.api.data_formats.stream.BufferedRowBinaryDecoder;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.enums.ProxyType;
 import com.clickhouse.client.api.enums.SSLMode;
@@ -2693,6 +2695,35 @@ public class Client implements AutoCloseable {
 
     public ClickHouseBinaryFormatReader newBinaryFormatReader(QueryResponse response) {
         return  newBinaryFormatReader(response, null);
+    }
+
+    /**
+     * <p>Creates a decoder that gives the values of a {@link ClickHouseFormat#RowBinaryWithNamesAndTypes} response
+     *  as Java primitives, with no Java object for each value. The method reads the header of the response. The
+     *  caller reads the values of each row in the order of the columns of
+     *  {@link ClickHouseRowBinaryDecoder#getSchema()} and converts them. To read a value as a Java object, use
+     *  {@link com.clickhouse.client.api.data_formats.RowBinaryObjectReader}.</p>
+     * <p>With the default compression of the response, this method returns only when it has the first 64 KiB of the
+     *  result ({@link BufferedRowBinaryDecoder#DEFAULT_BUFFER_SIZE}), or the complete result. If the response fails
+     *  during this wait, this method throws a {@link ClientException}. For a shorter wait, create the decoder with a
+     *  smaller buffer: {@link BufferedRowBinaryDecoder#BufferedRowBinaryDecoder(InputStream, int)}.</p>
+     * <p>Use either this method or {@link #newBinaryFormatReader(QueryResponse)} for a response, not the two.</p>
+     *
+     * @param response response in the {@link ClickHouseFormat#RowBinaryWithNamesAndTypes} format
+     * @return decoder positioned at the first value of the first row
+     * @throws IllegalArgumentException if the response has a different format
+     * @throws ClientException if the header cannot be read, or has a column type that the client does not know
+     */
+    public ClickHouseRowBinaryDecoder createRowBinaryDecoder(QueryResponse response) {
+        if (response.getFormat() != ClickHouseFormat.RowBinaryWithNamesAndTypes) {
+            throw new IllegalArgumentException(
+                    "RowBinary decoder doesn't support format: " + response.getFormat());
+        }
+        try {
+            return new BufferedRowBinaryDecoder(response.getInputStream());
+        } catch (IOException | IllegalArgumentException e) {
+            throw new ClientException("Failed to read header", e);
+        }
     }
 
     private String registerOperationMetrics() {
