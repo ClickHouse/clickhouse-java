@@ -228,13 +228,8 @@ public class SSLExamples {
      * enabled on the socket (subject to what the JVM and the server support); this is useful to enforce a
      * stronger or compliance-mandated set of cipher suites rather than relying on the transport defaults.
      *
-     * <p>The CA certificate is still used to verify the server and hostname verification stays enabled -
-     * cipher-suite selection is independent of the trust configuration and {@code ssl_mode}. The suite
-     * below is a TLS 1.3 suite with a 256-bit key, so the server and the JDK must support TLS 1.3. List
-     * only suites that the JDK has: a suite that the JDK does not have makes each connection fail (for
-     * example, JDK 8 does not have {@code TLS_CHACHA20_POLY1305_SHA256}). Keep at least one suite that the
-     * server supports, or the handshake fails. The cipher suite does not select the key exchange: the
-     * JDK selects the key-exchange group.</p>
+     * <p>{@code TLS_AES_256_GCM_SHA384} is a secure TLS 1.3 cipher suite (AES with a 256-bit key in GCM mode).
+     * Use TLS 1.3 suites: the server must support TLS 1.3.</p>
      */
     static void connectWithCipherSuites(String url, String user, String password, String rootCert)
             throws SQLException {
