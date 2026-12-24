@@ -168,6 +168,13 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
         } catch (InvocationTargetException | InstantiationException | IllegalAccessException |
                  NoSuchMethodException e) {
             throw new SQLException("Failed to instantiate '" + className + "'. Check class implementation.", e);
+        } catch (LinkageError e) {
+            // The class is on the classpath but cannot link or initialize, for example because a
+            // dependency such as Gson or Micrometer is missing (NoClassDefFoundError), or because
+            // its static initializer failed (ExceptionInInitializerError). Report it as a
+            // SQLException naming the class and the property, like the other failures here.
+            throw new SQLException("Failed to instantiate '" + className + "' (" + type.getName() + ") named by '" +
+                    propertyKey + "'. Check the class implementation and its dependencies.", e);
         }
     }
 
