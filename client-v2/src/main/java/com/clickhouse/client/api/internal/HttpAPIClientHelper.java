@@ -1355,7 +1355,7 @@ public class HttpAPIClientHelper {
      * whatever the logging configuration is. Other settings are the defaults of
      * {@code ManagedHttpClientConnectionFactory}.
      */
-    static class NoWireLoggingConnectionFactory implements HttpConnectionFactory<ManagedHttpClientConnection> {
+    public static class NoWireLoggingConnectionFactory implements HttpConnectionFactory<ManagedHttpClientConnection> {
 
         private static final AtomicLong COUNTER = new AtomicLong();
 
@@ -1364,8 +1364,8 @@ public class HttpAPIClientHelper {
         private final HttpMessageWriterFactory<ClassicHttpRequest> requestWriterFactory;
         private final HttpMessageParserFactory<ClassicHttpResponse> responseParserFactory;
 
-        NoWireLoggingConnectionFactory(Http1Config http1Config, CharCodingConfig charCodingConfig,
-                                       HttpMessageParserFactory<ClassicHttpResponse> responseParserFactory) {
+        public NoWireLoggingConnectionFactory(Http1Config http1Config, CharCodingConfig charCodingConfig,
+                                              HttpMessageParserFactory<ClassicHttpResponse> responseParserFactory) {
             this.http1Config = http1Config != null ? http1Config : Http1Config.DEFAULT;
             this.charCodingConfig = charCodingConfig != null ? charCodingConfig : CharCodingConfig.DEFAULT;
             this.requestWriterFactory = new DefaultHttpRequestWriterFactory(this.http1Config);

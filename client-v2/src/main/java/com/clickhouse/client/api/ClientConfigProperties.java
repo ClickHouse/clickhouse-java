@@ -1,5 +1,6 @@
 package com.clickhouse.client.api;
 
+import com.clickhouse.client.api.auth.TokenProvider;
 import com.clickhouse.client.api.data_formats.ClickHouseFormatReader;
 import com.clickhouse.client.api.data_formats.internal.AbstractBinaryFormatReader;
 import com.clickhouse.client.api.enums.SSLMode;
@@ -200,6 +201,10 @@ public enum ClientConfigProperties {
     @ConfigDescription("A javax.net.ssl.SSLContext object for secure connections. Set it with Properties.put(). A string "
             + "value is not accepted.")
     SSL_CONTEXT("ssl_context", SSLContext.class),
+
+    @ConfigDescription("A TokenProvider or TokenProviderFactory object for dynamic bearer token authentication. Set it "
+            + "with Client.Builder.setTokenProvider() or Properties.put(). A string value is not accepted.")
+    TOKEN_PROVIDER("token_provider", TokenProvider.class),
 
     @ConfigDescription("Maximum number of retries for the failure causes in client_retry_on_failures.")
     RETRY_ON_FAILURE("retry", Integer.class, "3"),
@@ -634,6 +639,9 @@ public enum ClientConfigProperties {
             } else if (entry.getKey().equals(SSL_CONTEXT.getKey())) {
                 problems.put(SSL_CONTEXT.getKey(), "A string value cannot be an SSLContext. Use "
                         + "Client.Builder.setSSLContext(SSLContext)");
+            } else if (entry.getKey().equals(TOKEN_PROVIDER.getKey())) {
+                problems.put(TOKEN_PROVIDER.getKey(), "A string value cannot be a TokenProvider. Use "
+                        + "Client.Builder.setTokenProvider(TokenProvider)");
             } else if (entry.getValue() != null) {
                 setProperties.put(entry.getKey(), entry.getValue());
             }

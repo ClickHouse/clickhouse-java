@@ -17,6 +17,16 @@ public class ServerException extends ClickHouseException {
 
     public static final int EXECUTION_TIMEOUT = 159;
 
+    public static final int UNKNOWN_USER = 192;
+
+    public static final int WRONG_PASSWORD = 193;
+
+    public static final int REQUIRED_PASSWORD = 194;
+
+    public static final int AUTHENTICATION_FAILED = 516;
+
+    public static final int USER_EXPIRED = 720;
+
     public static final int NOTHING_TO_KILL = 785;
 
     private final int code;

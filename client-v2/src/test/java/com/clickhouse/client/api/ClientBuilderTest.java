@@ -323,6 +323,97 @@ public class ClientBuilderTest {
         }
     }
 
+    @Test(groups = {"unit"})
+    public void testTokenProviderOwnershipAndContextInheritance() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger callerClosed = new java.util.concurrent.atomic.AtomicInteger();
+        com.clickhouse.client.api.auth.TokenProvider sharedProvider = new com.clickhouse.client.api.auth.TokenProvider() {
+            @Override
+            public com.clickhouse.client.api.auth.Token getToken() {
+                return new com.clickhouse.client.api.auth.Token("shared-token");
+            }
+
+            @Override
+            public void close() {
+                callerClosed.incrementAndGet();
+            }
+        };
+
+        // Caller-supplied TokenProvider is NOT closed by Client.close() and rejects manual updaters.
+        try (Client c1 = new Client.Builder().addEndpoint("http://localhost:8123").setTokenProvider(sharedProvider).build();
+             Client c2 = new Client.Builder().addEndpoint("http://localhost:8123").setTokenProvider(sharedProvider).build()) {
+            Assert.expectThrows(ClientMisconfigurationException.class, () -> c1.updateBearerToken("other"));
+            Assert.expectThrows(ClientMisconfigurationException.class, () -> c1.updateAccessToken("Bearer other"));
+            Assert.expectThrows(ClientMisconfigurationException.class, () -> c1.updateUserAndPassword("u", "p"));
+        }
+        Assert.assertEquals(callerClosed.get(), 0, "Client must not close caller-owned TokenProvider");
+
+        // Factory-created TokenProvider IS closed by Client.close().
+        java.util.concurrent.atomic.AtomicInteger factoryClosed = new java.util.concurrent.atomic.AtomicInteger();
+        com.clickhouse.client.api.auth.TokenProviderFactory factory = () -> new com.clickhouse.client.api.auth.TokenProvider() {
+            @Override
+            public com.clickhouse.client.api.auth.Token getToken() {
+                return new com.clickhouse.client.api.auth.Token("factory-token");
+            }
+
+            @Override
+            public void close() {
+                factoryClosed.incrementAndGet();
+            }
+        };
+
+        try (Client c = new Client.Builder()
+                .addEndpoint("https://localhost:8443")
+                .setTokenProvider(factory)
+                .build()) {
+            Assert.assertNotNull(c);
+        }
+        Assert.assertEquals(factoryClosed.get(), 1, "Client must close factory-owned TokenProvider");
+
+        // Partial-init failure closes factory-created TokenProvider before throwing.
+        Assert.expectThrows(ClientMisconfigurationException.class, () -> new Client.Builder()
+                .addEndpoint("http://localhost:8123")
+                .setUsername("default")
+                .setPassword("secret")
+                .setTokenProvider(factory)
+                .build());
+        Assert.assertEquals(factoryClosed.get(), 2, "Factory-created provider must close when build() fails");
+
+        // String token_provider is rejected in setOption.
+        Assert.expectThrows(ClientMisconfigurationException.class,
+                () -> new Client.Builder().setOption(ClientConfigProperties.TOKEN_PROVIDER.getKey(), "not-a-provider"));
+
+        // setTokenProvider adds AuthFailed to client_retry_on_failures unless explicitly overridden.
+        try (Client c = new Client.Builder()
+                .addEndpoint("http://localhost:8123")
+                .setTokenProvider(sharedProvider)
+                .build()) {
+            @SuppressWarnings("unchecked")
+            List<ClientFaultCause> causes = (List<ClientFaultCause>)
+                    extractConfiguration(c).get(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey());
+            Assert.assertTrue(causes.contains(ClientFaultCause.AuthFailed));
+        }
+        try (Client c = new Client.Builder()
+                .addEndpoint("http://localhost:8123")
+                .retryOnFailures(ClientFaultCause.NoHttpResponse)
+                .setTokenProvider(sharedProvider)
+                .build()) {
+            @SuppressWarnings("unchecked")
+            List<ClientFaultCause> causes = (List<ClientFaultCause>)
+                    extractConfiguration(c).get(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey());
+            Assert.assertFalse(causes.contains(ClientFaultCause.AuthFailed));
+        }
+        try (Client c = new Client.Builder()
+                .addEndpoint("http://localhost:8123")
+                .setUsername("default")
+                .setPassword("")
+                .build()) {
+            @SuppressWarnings("unchecked")
+            List<ClientFaultCause> causes = (List<ClientFaultCause>)
+                    extractConfiguration(c).get(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey());
+            Assert.assertFalse(causes.contains(ClientFaultCause.AuthFailed));
+        }
+    }
+
     private static HttpAPIClientHelper extractHttpClientHelper(Client client) throws Exception {
         Field helperField = Client.class.getDeclaredField("httpClientHelper");
         helperField.setAccessible(true);
