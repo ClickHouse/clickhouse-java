@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 
+import com.google.gson.JsonParser;
+
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -223,7 +225,7 @@ public class JsonStreamUtilsTest {
         Assert.assertEquals(JsonStreamUtils.toJsonString(""), "\"\"");
         Assert.assertEquals(JsonStreamUtils.toJsonString(1), "1");
         Assert.assertEquals(JsonStreamUtils.toJsonString(new Object()), "{}");
-        Assert.assertEquals(JsonStreamUtils.toJsonString(new JsonCompactResponse()),
+        assertSameJson(JsonStreamUtils.toJsonString(new JsonCompactResponse()),
                 "{\"rows\":0,\"rows_before_limit_at_least\":0}");
     }
 
@@ -232,7 +234,13 @@ public class JsonStreamUtilsTest {
         try (ByteArrayOutputStream output = new ByteArrayOutputStream(1024)) {
             JsonStreamUtils.writeObject(output, new JsonCompactResponse());
             output.flush();
-            Assert.assertEquals(new String(output.toByteArray()), "{\"rows\":0,\"rows_before_limit_at_least\":0}");
+            assertSameJson(new String(output.toByteArray()), "{\"rows\":0,\"rows_before_limit_at_least\":0}");
         }
+    }
+
+    // Gson writes fields in reflection order, which the JVM does not specify, so compare parsed JSON
+    // (object members are compared without regard to order) instead of the raw string.
+    private static void assertSameJson(String actual, String expected) {
+        Assert.assertEquals(JsonParser.parseString(actual), JsonParser.parseString(expected), actual);
     }
 }
