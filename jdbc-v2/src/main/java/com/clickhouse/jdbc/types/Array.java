@@ -23,7 +23,6 @@ public class Array implements java.sql.Array {
     private boolean valid;
     private final ClickHouseDataType baseDataType;
     private final boolean multiDimensionalElementType;
-    private ArrayResultSet arrayResultSet;
 
     public Array(ClickHouseColumn column, Object[] elements) throws SQLException {
         this(column, elements, true);
@@ -106,12 +105,11 @@ public class Array implements java.sql.Array {
     }
 
     @Override
-    public synchronized ResultSet getResultSet() throws SQLException {
+    public ResultSet getResultSet() throws SQLException {
         ensureValid();
-        if (arrayResultSet == null) {
-            arrayResultSet = new ArrayResultSet(array, column, multiDimensionalElementType);
-        }
-        return arrayResultSet;
+        // Each call returns a new result set positioned before the first row, so
+        // closing or exhausting one does not affect the next.
+        return new ArrayResultSet(array, column, multiDimensionalElementType);
     }
 
     @Override

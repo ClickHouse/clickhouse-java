@@ -109,6 +109,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public boolean next() throws SQLException {
+        checkClosed();
         if (pos + 1 >= length) {
             pos = length;
             return false;
@@ -123,7 +124,14 @@ public class ArrayResultSet implements ResultSet {
         }
     }
 
+    private void checkClosed() throws SQLException {
+        if (closed) {
+            throw new SQLException("ResultSet is closed");
+        }
+    }
+
     private void checkRowPosition() throws SQLException {
+        checkClosed();
         if (pos < 0 || pos >= length) {
             throw new SQLException("No current row");
         }
@@ -224,6 +232,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public byte getByte(int columnIndex) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             if (pos + 1 < Byte.MAX_VALUE) {
                 return (byte) readIndex();
@@ -236,6 +245,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public short getShort(int columnIndex) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             if (pos + 1 < Short.MAX_VALUE) {
                 return (short) readIndex();
@@ -248,6 +258,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public int getInt(int columnIndex) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             return readIndex();
         }
@@ -256,6 +267,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public long getLong(int columnIndex) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             return readIndex();
         }
@@ -264,6 +276,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public float getFloat(int columnIndex) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             return (float) readIndex();
         }
@@ -272,6 +285,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public double getDouble(int columnIndex) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             return readIndex();
         }
@@ -280,6 +294,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public BigDecimal getBigDecimal(int columnIndex, int scale) throws SQLException {
+        checkRowPosition();
         if (columnIndex == 1) {
             return BigDecimal.valueOf(readIndex());
         }
@@ -509,16 +524,19 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public void beforeFirst() throws SQLException {
+        checkClosed();
         pos = -1;
     }
 
     @Override
     public void afterLast() throws SQLException {
+        checkClosed();
         pos = length;
     }
 
     @Override
     public boolean first() throws SQLException {
+        checkClosed();
         if (length > 0) {
             pos = 0;
             return true;
@@ -528,6 +546,7 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public boolean last() throws SQLException {
+        checkClosed();
         if (length > 0) {
             pos = length - 1;
             return true;
@@ -545,8 +564,16 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public boolean absolute(int row) throws SQLException {
-        pos = row - 1;
-        return !(isAfterLast() || isBeforeFirst());
+        checkClosed();
+        if (row > 0) {
+            pos = Math.min(row - 1, length);
+        } else if (row < 0) {
+            // Negative rows count back from the end: absolute(-1) is the last row.
+            pos = Math.max(length + row, -1);
+        } else {
+            pos = -1;
+        }
+        return pos >= 0 && pos < length;
     }
 
     @Override
