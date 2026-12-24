@@ -280,7 +280,12 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
         ensureOpen();
         if (batchRowCount > 0) {
             int rowCount = batchRowCount;
-            long updateCount = executeBatchStream();
+            long updateCount;
+            try {
+                updateCount = executeBatchStream();
+            } catch (SQLException e) {
+                throw ExceptionUtils.toBatchUpdateException(e, new long[0]);
+            }
             long[] results = new long[rowCount];
             Arrays.fill(results, updateCount == rowCount ? 1L : Statement.SUCCESS_NO_INFO);
             clearBatch();
@@ -292,7 +297,11 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
         long[] results = new long[statementBatch.size()];
         for (int i = 0; i < statementBatch.size(); i++) {
             final ChunkedByteBuffer entry = statementBatch.get(i);
-            results[i] = executeUpdateStreamImpl(originalSql, entry::writeTo, localSettings);
+            try {
+                results[i] = executeUpdateStreamImpl(originalSql, entry::writeTo, localSettings);
+            } catch (SQLException e) {
+                throw ExceptionUtils.toBatchUpdateException(e, Arrays.copyOf(results, i));
+            }
         }
         clearBatch();
         return results;

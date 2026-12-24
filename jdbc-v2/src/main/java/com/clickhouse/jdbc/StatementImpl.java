@@ -716,7 +716,11 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         ensureOpen();
         List<Integer> results = new ArrayList<>();
         for (String sql : batch) {
-            results.add(executeUpdate(sql));
+            try {
+                results.add(executeUpdate(sql));
+            } catch (SQLException e) {
+                throw ExceptionUtils.toBatchUpdateException(e, results.stream().mapToLong(Integer::longValue).toArray());
+            }
         }
         clearBatch();
         return results;
