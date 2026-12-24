@@ -271,20 +271,29 @@ public final class ClickHouseColumn implements Serializable {
                 }
                 break;
             case Decimal:
+                // Decimal(P, S) carries both arguments, Decimal(P) means scale 0 and a bare Decimal is
+                // Decimal(10, 0), the same as the server reads them. Without this the column kept the
+                // maximum precision of 76 and every value looked 32 bytes wide.
                 if (size >= 2) {
-                    column.precision = Integer.parseInt(column.parameters.get(0));
-                    column.scale = Integer.parseInt(column.parameters.get(1));
+                    column.precision = Integer.parseInt(column.parameters.get(0).trim());
+                    column.scale = Integer.parseInt(column.parameters.get(1).trim());
+                } else if (size == 1) {
+                    column.precision = Integer.parseInt(column.parameters.get(0).trim());
+                    column.scale = 0;
+                } else {
+                    column.precision = 10;
+                    column.scale = 0;
+                }
 
-                    if (!column.nullable) {
-                        if (column.precision > ClickHouseDataType.Decimal128.getMaxScale()) {
-                            column.estimatedByteLength += ClickHouseDataType.Decimal256.getByteLength();
-                        } else if (column.precision > ClickHouseDataType.Decimal64.getMaxScale()) {
-                            column.estimatedByteLength += ClickHouseDataType.Decimal128.getByteLength();
-                        } else if (column.precision > ClickHouseDataType.Decimal32.getMaxScale()) {
-                            column.estimatedByteLength += ClickHouseDataType.Decimal64.getByteLength();
-                        } else {
-                            column.estimatedByteLength += ClickHouseDataType.Decimal32.getByteLength();
-                        }
+                if (!column.nullable) {
+                    if (column.precision > ClickHouseDataType.Decimal128.getMaxScale()) {
+                        column.estimatedByteLength += ClickHouseDataType.Decimal256.getByteLength();
+                    } else if (column.precision > ClickHouseDataType.Decimal64.getMaxScale()) {
+                        column.estimatedByteLength += ClickHouseDataType.Decimal128.getByteLength();
+                    } else if (column.precision > ClickHouseDataType.Decimal32.getMaxScale()) {
+                        column.estimatedByteLength += ClickHouseDataType.Decimal64.getByteLength();
+                    } else {
+                        column.estimatedByteLength += ClickHouseDataType.Decimal32.getByteLength();
                     }
                 }
                 column.template = ClickHouseBigDecimalValue.ofNull();
