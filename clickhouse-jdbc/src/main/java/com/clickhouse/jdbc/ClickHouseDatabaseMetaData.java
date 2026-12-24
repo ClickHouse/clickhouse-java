@@ -9,6 +9,7 @@ import java.sql.Types;
 import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedList;
@@ -1048,6 +1049,12 @@ public class ClickHouseDatabaseMetaData extends JdbcWrapper implements DatabaseM
                 }
             }
         }
+
+        // Prefer the reverse mapping, then native names over aliases. Stable sort keeps name order for ties.
+        JdbcTypeMapping mapping = connection.getJdbcTypeMapping();
+        list.sort(Comparator.comparingInt((Object[] row) -> (int) row[1])
+                .thenComparing(row -> !row[0].equals(mapping.getDataType((int) row[1]).name()))
+                .thenComparing(row -> !row[0].equals(row[12])));
 
         return fixed("TYPE_NAME String, DATA_TYPE Int32, PRECISION Int32, "
                 + "LITERAL_PREFIX Nullable(String), LITERAL_SUFFIX Nullable(String), CREATE_PARAMS Nullable(String), "
