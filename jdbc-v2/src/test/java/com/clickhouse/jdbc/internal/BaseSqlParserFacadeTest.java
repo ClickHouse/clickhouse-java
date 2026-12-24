@@ -157,6 +157,29 @@ public abstract class BaseSqlParserFacadeTest {
         };
     }
 
+    @Test(dataProvider = "testParametersInInlineInsertDataDP")
+    public void testParametersInInlineInsertData(String sql, int args) {
+        ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
+        if (grammarParamsBackend && sql.contains("FORMAT Values")) {
+            args = 0;
+        }
+        assertEquals(parsed.getArgCount(), args, "Args do not match for: " + sql);
+    }
+
+    @DataProvider
+    public static Object[][] testParametersInInlineInsertDataDP() {
+        return new Object[][] {
+                {"INSERT INTO t FORMAT TSV\nplain\twhat?\n", 0},
+                {"INSERT INTO t FORMAT CSV\nunquoted?,\"quoted?\"\n", 0},
+                {"INSERT INTO t SETTINGS async_insert = ? FORMAT TSV\nplain\twhat?\n", 1},
+                {"INSERT INTO `format` SETTINGS async_insert = ? FORMAT TSV\nplain\twhat?\n", 1},
+                {"INSERT INTO format SETTINGS async_insert = ? FORMAT /* comment */ TSV\nplain\twhat?\n", 1},
+                {"INSERT INTO t SELECT format(?)", 1},
+                {"INSERT INTO t SELECT format FROM source WHERE value = ?", 1},
+                {"INSERT INTO t FORMAT Values\n(?, 'what?')", 1},
+        };
+    }
+
     @Test(dataProvider = "testValuesListPositionsDP")
     public void testValuesListPositions(String sql, boolean positionsExpected) {
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);

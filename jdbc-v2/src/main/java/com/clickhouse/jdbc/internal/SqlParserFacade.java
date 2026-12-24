@@ -611,7 +611,7 @@ public abstract class SqlParserFacade {
     }
 
     public static void parseParameters(String originalQuery, ParsedPreparedStatement stmt) {
-        int len = originalQuery.length();
+        int len = parameterScanEnd(originalQuery);
         for (int i = 0; i < len; i++) {
             char ch = originalQuery.charAt(i);
             if (ClickHouseUtils.isQuote(ch)) {
@@ -639,6 +639,104 @@ public abstract class SqlParserFacade {
                 }
             }
         }
+    }
+
+    /**
+     * Returns the exclusive end of the SQL text that can contain placeholders. Inline data after a non-Values
+     * {@code INSERT ... FORMAT} clause is input data rather than SQL and must be passed to the server unchanged.
+     */
+    private static int parameterScanEnd(String query) {
+        int len = query.length();
+        int depth = 0;
+        boolean insert = false;
+        boolean into = false;
+        boolean target = false;
+        boolean qualifiedTarget = false;
+        for (int i = 0; i < len; i++) {
+            char ch = query.charAt(i);
+            if (ClickHouseUtils.isQuote(ch)) {
+                i = ClickHouseUtils.skipQuotedString(query, i, len, ch) - 1;
+                if (insert && into && depth == 0 && !target) {
+                    target = true;
+                } else if (qualifiedTarget) {
+                    qualifiedTarget = false;
+                }
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth = Math.max(0, depth - 1);
+            } else if (isWordChar(ch)) {
+                int end = skipIdentifier(query, i, len);
+                if (depth == 0) {
+                    if (!insert) {
+                        if (!matchesWord(query, i, end, "INSERT")) {
+                            return len;
+                        }
+                        insert = true;
+                    } else if (!into) {
+                        into = matchesWord(query, i, end, "INTO");
+                    } else if (!target) {
+                        if (!matchesWord(query, i, end, "TABLE") && !matchesWord(query, i, end, "FUNCTION")) {
+                            target = true;
+                        }
+                    } else if (qualifiedTarget) {
+                        qualifiedTarget = false;
+                    } else if (matchesWord(query, i, end, "SELECT") || matchesWord(query, i, end, "VALUES")) {
+                        return len;
+                    } else if (matchesWord(query, i, end, "FORMAT")) {
+                        int formatStart = skipWhitespaceAndComments(query, end, len);
+                        int formatEnd = formatStart < len && isWordChar(query.charAt(formatStart))
+                                ? skipIdentifier(query, formatStart, len) : formatStart;
+                        if (formatEnd > formatStart) {
+                            return matchesWord(query, formatStart, formatEnd, "Values")
+                                    ? len : formatEnd;
+                        }
+                    }
+                }
+                i = end - 1;
+            } else if (ch == '.' && insert && into && target && depth == 0) {
+                qualifiedTarget = true;
+            } else if (i + 1 < len) {
+                char nextCh = query.charAt(i + 1);
+                if ((ch == '-' && nextCh == ch) || (ch == '/' && nextCh == ch) || ch == '#') {
+                    i = skipLineComment(query, i + 1, len) - 1;
+                } else if (ch == '/' && nextCh == '*') {
+                    i = ClickHouseUtils.skipMultiLineComment(query, i + 2, len) - 1;
+                } else if (ch == '$') {
+                    i = skipHeredoc(query, i, len) - 1;
+                }
+            }
+        }
+        return len;
+    }
+
+    private static int skipWhitespaceAndComments(String query, int startIndex, int len) {
+        int index = startIndex;
+        while (index < len) {
+            char ch = query.charAt(index);
+            if (Character.isWhitespace(ch)) {
+                index++;
+            } else if (ch == '#') {
+                index = skipLineComment(query, index, len);
+            } else if (index + 1 < len) {
+                char nextCh = query.charAt(index + 1);
+                if ((ch == '-' && nextCh == ch) || (ch == '/' && nextCh == ch)) {
+                    index = skipLineComment(query, index + 1, len);
+                } else if (ch == '/' && nextCh == '*') {
+                    index = ClickHouseUtils.skipMultiLineComment(query, index + 2, len);
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        return index;
+    }
+
+    private static boolean matchesWord(String query, int startIndex, int endIndex, String word) {
+        return endIndex - startIndex == word.length()
+                && query.regionMatches(true, startIndex, word, 0, word.length());
     }
 
     /**
