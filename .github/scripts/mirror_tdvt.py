@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -17,6 +18,11 @@ POLL_ATTEMPTS = 24
 POLL_INTERVAL_SEC = 15
 WATCH_INTERVAL_SEC = 30
 CREATED_FILTER_SKEW_SEC = 120
+GH_ATTEMPTS = 5
+GH_RETRY_DELAY_SEC = 10
+# An HTTP 4xx answer does not change on a retry, except 408, 429 and a 403 for a rate limit.
+GH_PERMANENT_ERROR = re.compile(r"\bHTTP 4(?!08|29)\d\d\b")
+GH_RATE_LIMIT = re.compile(r"rate limit", re.IGNORECASE)
 
 
 def fail(message: str) -> None:
@@ -25,8 +31,22 @@ def fail(message: str) -> None:
 
 
 def gh_json(*args: str) -> dict | list:
-    result = subprocess.run(["gh", *args], check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)
+    # Read-only calls, so a retry is safe: one GitHub API error (e.g. HTTP 502) must not end the step.
+    for attempt in range(1, GH_ATTEMPTS + 1):
+        result = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        error = result.stderr.strip()
+        if GH_PERMANENT_ERROR.search(error) and not GH_RATE_LIMIT.search(error):
+            fail(f"gh {' '.join(args)} failed: {error}")
+        if attempt < GH_ATTEMPTS:
+            delay = GH_RETRY_DELAY_SEC * 2 ** (attempt - 1)
+            print(
+                f"gh {' '.join(args)} failed (attempt {attempt}/{GH_ATTEMPTS}), retry in {delay}s: {error}",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+    fail(f"gh {' '.join(args)} failed after {GH_ATTEMPTS} attempts: {error}")
 
 
 def gh_api_call(path: str, *fields: str) -> None:
@@ -68,6 +88,20 @@ def find_run_id(runs: list[dict], threshold: int, correlation_id: str) -> int | 
         and title_has_correlation(run.get("display_title", ""), correlation_id)
     ]
     return matches[0]["id"] if len(matches) == 1 else None
+
+
+def wait_for_run(repo: str, run_id: int) -> dict:
+    # `gh run watch` also stops when one of its API calls fails, so only the status of the run
+    # tells that the run is complete. The job's timeout-minutes limits the wait.
+    while True:
+        subprocess.run(
+            ["gh", "run", "watch", str(run_id), "--repo", repo, "--interval", str(WATCH_INTERVAL_SEC)],
+            check=False,
+        )
+        info = gh_json("run", "view", str(run_id), "--repo", repo, "--json", "status,conclusion,jobs")
+        if info.get("status") == "completed":
+            return info
+        time.sleep(WATCH_INTERVAL_SEC)
 
 
 def write_summary(version: str, run_url: str, info: dict) -> None:
@@ -131,11 +165,7 @@ def main() -> None:
     run_url = f"https://github.com/{args.tdvt_repo}/actions/runs/{run_id}"
     print(f"TDVT run: {run_url}")
 
-    subprocess.run(
-        ["gh", "run", "watch", str(run_id), "--repo", args.tdvt_repo, "--interval", str(WATCH_INTERVAL_SEC)],
-        check=False,
-    )
-    info = gh_json("run", "view", str(run_id), "--repo", args.tdvt_repo, "--json", "conclusion,jobs")
+    info = wait_for_run(args.tdvt_repo, run_id)
     conclusion = info.get("conclusion") or ""
     print(f"TDVT concluded: {conclusion}")
     write_summary(args.version, run_url, info)
