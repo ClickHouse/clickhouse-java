@@ -450,6 +450,61 @@ public class JdbcConfigurationTest {
         assertThrows(ClientMisconfigurationException.class, builder::build);
     }
 
+    @Test
+    public void testTokenProviderAcceptedAndForwardedToClient() throws Exception {
+        com.clickhouse.client.api.auth.TokenProvider provider =
+                () -> new com.clickhouse.client.api.auth.Token("tok-1");
+
+        Properties properties = new Properties();
+        properties.put(ClientConfigProperties.TOKEN_PROVIDER.getKey(), provider);
+        JdbcConfiguration configuration = new JdbcConfiguration("jdbc:clickhouse://localhost:8123/", properties);
+        Assert.assertSame(configuration.getTokenProvider(), provider);
+        Assert.assertNull(configuration.getTokenProviderFactory());
+        assertFalse(configuration.getClientProperties().containsKey(ClientConfigProperties.TOKEN_PROVIDER.getKey()));
+
+        Client.Builder builder = new Client.Builder();
+        configuration.applyClientProperties(builder);
+        Field field = Client.Builder.class.getDeclaredField("tokenProvider");
+        field.setAccessible(true);
+        Assert.assertSame(field.get(builder), provider);
+    }
+
+    @Test
+    public void testTokenProviderFactoryAcceptedAndForwardedToClient() throws Exception {
+        com.clickhouse.client.api.auth.TokenProviderFactory factory =
+                () -> () -> new com.clickhouse.client.api.auth.Token("tok-2");
+
+        Properties properties = new Properties();
+        properties.put(ClientConfigProperties.TOKEN_PROVIDER.getKey(), factory);
+        JdbcConfiguration configuration = new JdbcConfiguration("jdbc:clickhouse://localhost:8123/", properties);
+        Assert.assertSame(configuration.getTokenProviderFactory(), factory);
+        Assert.assertNull(configuration.getTokenProvider());
+        assertFalse(configuration.getClientProperties().containsKey(ClientConfigProperties.TOKEN_PROVIDER.getKey()));
+
+        Client.Builder builder = new Client.Builder();
+        configuration.applyClientProperties(builder);
+        Field field = Client.Builder.class.getDeclaredField("tokenProviderFactory");
+        field.setAccessible(true);
+        Assert.assertSame(field.get(builder), factory);
+    }
+
+    @Test
+    public void testStringOrInvalidTokenProviderRejected() {
+        assertThrows(SQLException.class,
+                () -> new JdbcConfiguration("jdbc:clickhouse://localhost:8123/?token_provider=com.example.Evil",
+                        new Properties()));
+
+        Properties stringProps = new Properties();
+        stringProps.setProperty(ClientConfigProperties.TOKEN_PROVIDER.getKey(), "com.example.Evil");
+        assertThrows(SQLException.class,
+                () -> new JdbcConfiguration("jdbc:clickhouse://localhost:8123/", stringProps));
+
+        Properties objProps = new Properties();
+        objProps.put(ClientConfigProperties.TOKEN_PROVIDER.getKey(), new Object());
+        assertThrows(SQLException.class,
+                () -> new JdbcConfiguration("jdbc:clickhouse://localhost:8123/", objProps));
+    }
+
     @DataProvider(name = "typeMappingsPropertyKey")
     public Object[][] typeMappingsPropertyKey() {
         return new Object[][] {

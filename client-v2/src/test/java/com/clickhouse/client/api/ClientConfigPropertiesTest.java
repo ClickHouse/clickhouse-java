@@ -184,6 +184,7 @@ public class ClientConfigPropertiesTest {
                 {ClientConfigProperties.CLIENT_RETRY_ON_FAILURE, List.class, Collections.emptyList()},
                 {ClientConfigProperties.CLIENT_ID_METADATA, Map.class, Collections.emptyList()},
                 {ClientConfigProperties.SSL_CONTEXT, SSLContext.class, Collections.emptyList()},
+                {ClientConfigProperties.TOKEN_PROVIDER, com.clickhouse.client.api.auth.TokenProvider.class, Collections.emptyList()},
         };
     }
 
@@ -264,6 +265,8 @@ public class ClientConfigPropertiesTest {
                 {config("client_id_metadata", "a:b=c"), Collections.singletonList("client_id_metadata"),
                         ClientMisconfigurationException.class, true},
                 {config("ssl_context", "x"), Collections.singletonList("ssl_context"), null, true},
+                {config("token_provider", "x"), Collections.singletonList("token_provider"), null, true},
+                {config("token_provider", null), Collections.singletonList("token_provider"), null, true},
                 {config("custom_settings_prefix", "", "no_such_option", "1"),
                         Arrays.asList("custom_settings_prefix", "no_such_option"), ClientException.class, true},
                 {config("custom_settings_prefix", null, "custom_x", "1"), Collections.emptyList(),
