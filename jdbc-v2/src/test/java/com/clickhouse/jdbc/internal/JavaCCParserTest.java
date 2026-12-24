@@ -9,6 +9,8 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Ignore;
 import org.testng.annotations.Test;
 
+import java.sql.SQLException;
+
 //@Ignore
 public class JavaCCParserTest extends BaseSqlParserFacadeTest {
     public JavaCCParserTest() throws Exception {
@@ -19,6 +21,25 @@ public class JavaCCParserTest extends BaseSqlParserFacadeTest {
     public void testClusterName(String sql, String expectedCluster) {
         ClickHouseSqlStatement stmt = ClickHouseSqlParser.parse(sql, JdbcParseHandler.getInstance())[0];
         Assert.assertEquals(stmt.getCluster(), expectedCluster, "Cluster mismatch for: " + sql);
+    }
+
+    @Test
+    public void testMultipleStatementsThrowSqlException() throws Exception {
+        SqlParserFacade parser = getParser();
+        try {
+            parser.parsedStatement("select 1; select 2;");
+            Assert.fail("Expected SQLException for multiple statements");
+        } catch (SQLException e) {
+            Assert.assertTrue(e.getMessage().contains("More than one SQL statement found"),
+                    "Unexpected message: " + e.getMessage());
+        }
+        try {
+            parser.parsePreparedStatement("select 1; select 2;");
+            Assert.fail("Expected SQLException for multiple statements");
+        } catch (SQLException e) {
+            Assert.assertTrue(e.getMessage().contains("More than one SQL statement found"),
+                    "Unexpected message: " + e.getMessage());
+        }
     }
 
     @DataProvider

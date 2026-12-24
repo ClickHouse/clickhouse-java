@@ -36,6 +36,10 @@ public abstract class BaseSqlParserFacadeTest {
         grammarParamsBackend = SqlParserFacade.SQLParser.ANTLR4_PARAMS_PARSER.name().equals(name);
     }
 
+    protected SqlParserFacade getParser() {
+        return parser;
+    }
+
     @Test
     public void testParseInsertPrepared() throws Exception {
         String sql = "INSERT INTO \n`table` (id, \nnum1, col3) \nVALUES    (?, ?, ?)   ";
@@ -111,7 +115,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testPreparedStatementCreateSQL() {
+    public void testPreparedStatementCreateSQL() throws Exception {
         String sql = "CREATE TABLE IF NOT EXISTS `with_complex_id` (`v?``1` Int32, " +
                 "\"v?\"\"2\" Int32,`v?\\`3` Int32, \"v?\\\"4\" Int32) ENGINE MergeTree ORDER BY ();";
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
@@ -125,7 +129,7 @@ public abstract class BaseSqlParserFacadeTest {
 
 
     @Test(dataProvider = "testPreparedStatementInsertSQLDP")
-    public void testPreparedStatementInsertSQL(String sql, int assignGroups, boolean insertWithSelect, int args) {
+    public void testPreparedStatementInsertSQL(String sql, int assignGroups, boolean insertWithSelect, int args) throws Exception {
 
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
         // TODO: extend test expecting no errors
@@ -158,7 +162,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testValuesListPositionsDP")
-    public void testValuesListPositions(String sql, boolean positionsExpected) {
+    public void testValuesListPositions(String sql, boolean positionsExpected) throws Exception {
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
         assertTrue(parsed.isInsert(), "Should be of insert type");
 
@@ -186,7 +190,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testInsertWithUnsupportedValuesListDP")
-    public void testInsertWithUnsupportedValuesList(String sql) {
+    public void testInsertWithUnsupportedValuesList(String sql) throws Exception {
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
         assertTrue(parsed.isInsert(), "Should be of insert type");
 
@@ -218,7 +222,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testInsertValuesListPositionsDP")
-    public void testInsertValuesListPositions(String sql, int start, int stop) {
+    public void testInsertValuesListPositions(String sql, int start, int stop) throws Exception {
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
         assertEquals(parsed.getAssignValuesListStartPosition(), start, "Values list start position does not match");
         assertEquals(parsed.getAssignValuesListStopPosition(), stop, "Values list stop position does not match");
@@ -234,7 +238,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testValuesListOfUnsupportedSyntaxDP")
-    public void testValuesListOfUnsupportedSyntax(String sql, boolean parseable, int valueGroups, int args) {
+    public void testValuesListOfUnsupportedSyntax(String sql, boolean parseable, int valueGroups, int args) throws Exception {
         ParsedPreparedStatement parsed = parser.parsePreparedStatement(sql);
         assertTrue(parsed.isInsert(), "Should be of insert type");
 
@@ -323,21 +327,21 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testStmtWithCasts() {
+    public void testStmtWithCasts() throws Exception {
         String sql = "SELECT ?::integer, ?, '?:: integer' FROM table WHERE v = ?::integer"; // CAST(?, INTEGER)
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertEquals(stmt.getArgCount(), 3);
     }
 
     @Test
-    public void testStmtWithFunction() {
+    public void testStmtWithFunction() throws Exception {
         String sql = "SELECT `parseDateTimeBestEffort`(?, ?) as dt FROM table WHERE v > `parseDateTimeBestEffort`(?, ?)  ";
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertEquals(stmt.getArgCount(), 4);
     }
 
     @Test
-    public void testStmtWithUUID() {
+    public void testStmtWithUUID() throws Exception {
         String sql = "select sum(value) from `uuid_filter_db`.`uuid_filter_table` where uuid = ?";
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertEquals(stmt.getArgCount(), 1);
@@ -345,7 +349,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testMultiDotNotation() {
+    public void testMultiDotNotation() throws Exception {
         // Test with three parts: a.b.c where a.b is database and c is table
         String sql1 = "SELECT * FROM a.b.c WHERE id = ?";
         ParsedPreparedStatement stmt1 = parser.parsePreparedStatement(sql1);
@@ -370,7 +374,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testQuotedIdentifiersWithDots() {
+    public void testQuotedIdentifiersWithDots() throws Exception {
         /*
          * Comprehensive test for quoted identifiers containing dots.
          * These cases are all valid in ClickHouse with MySQL-style backtick quoting.
@@ -422,7 +426,7 @@ public abstract class BaseSqlParserFacadeTest {
         testCase("SELECT * FROM `db.part1`.part2.table3 WHERE id = ?", "db.part1.part2.table3");
     }
 
-    private void testCase(String sql, String expectedTableName) {
+    private void testCase(String sql, String expectedTableName) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.getTable(), expectedTableName, "Table name mismatch for: " + sql);
@@ -445,7 +449,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "insertTargetWithSourceTablesDP")
-    public void testInsertTargetIsNotReplacedBySourceTable(String sql, String expectedDatabase, String expectedTable) {
+    public void testInsertTargetIsNotReplacedBySourceTable(String sql, String expectedDatabase, String expectedTable) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.getTable(), expectedTable, "Table name mismatch for: " + sql);
@@ -470,7 +474,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "insertTableIdentifierDP")
-    public void testInsertTableIdentifierIsWrittenAsInStatement(String sql, String expectedIdentifier) {
+    public void testInsertTableIdentifierIsWrittenAsInStatement(String sql, String expectedIdentifier) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.getTableIdentifier(), expectedIdentifier, "Table identifier mismatch for: " + sql);
@@ -478,7 +482,7 @@ public abstract class BaseSqlParserFacadeTest {
 
     @Test(dataProvider = "antlr4HeredocStatementsDP")
     public void testHeredocStatementsAntlr4Only(String sql, boolean insert, String expectedTable,
-                                                String expectedValuesList, int expectedArgCount) {
+                                                String expectedValuesList, int expectedArgCount) throws Exception {
         // These expectations are pinned for the ANTLR4 backends only.
         if (javaCcBackend) {
             return;
@@ -499,7 +503,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "heredocStatementsDP")
-    public void testHeredocStatements(String sql, boolean insert, String expectedTable, String expectedValuesList) {
+    public void testHeredocStatements(String sql, boolean insert, String expectedTable, String expectedValuesList) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.isInsert(), insert, "Insert type mismatch for: " + sql);
@@ -563,7 +567,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "malformedHeredocStatementsDP")
-    public void testMalformedHeredocStatementsAreHandledGracefully(String sql) {
+    public void testMalformedHeredocStatementsAreHandledGracefully(String sql) throws Exception {
         // Invalid heredoc strings (unterminated, mismatched or empty tags) must not make the parser
         // throw: the driver relies on the returned statement to decide how to run the query. The
         // backends classify these differently, so only the shared contract is pinned here.
@@ -602,7 +606,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "recursiveCteStatementsDP")
-    public void testRecursiveCteStatements(String sql, boolean insert, String expectedTable) {
+    public void testRecursiveCteStatements(String sql, boolean insert, String expectedTable) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.isInsert(), insert, "Insert type mismatch for: " + sql);
@@ -642,7 +646,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "javaCcHeredocStatementsDP")
-    public void testHeredocStatementsJavaCcOnly(String sql, String expectedValuesList) {
+    public void testHeredocStatementsJavaCcOnly(String sql, String expectedValuesList) throws Exception {
         // The ANTLR4 grammars do not accept these two heredoc bodies yet, so the expectations only
         // hold for the JavaCC backend.
         if (!javaCcBackend) {
@@ -667,7 +671,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "javaCcHeredocClusterNameDP")
-    public void testHeredocClusterNameJavaCcOnly(String sql, String expectedTable) {
+    public void testHeredocClusterNameJavaCcOnly(String sql, String expectedTable) throws Exception {
         // The ANTLR4 grammars do not accept a heredoc cluster name yet, so the expectations only hold
         // for the JavaCC backend.
         if (!javaCcBackend) {
@@ -727,7 +731,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testInsertColumnNamesAreUnescaped() {
+    public void testInsertColumnNamesAreUnescaped() throws Exception {
         /*
          * Regression for #2896: INSERT column names must be unescaped before they are matched
          * against the server table schema, exactly as table and database identifiers already are.
@@ -765,7 +769,7 @@ public abstract class BaseSqlParserFacadeTest {
         assertInsertColumns("INSERT INTO t (`od\\`d`) VALUES (?)", "od`d");
     }
 
-    private void assertInsertColumns(String sql, String... expectedColumns) {
+    private void assertInsertColumns(String sql, String... expectedColumns) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertTrue(stmt.isInsert(), "Should be an INSERT: " + sql);
@@ -782,7 +786,7 @@ public abstract class BaseSqlParserFacadeTest {
 
     @Test(dataProvider = "insertTargetFunctionDP")
     public void testInsertTargetTableFunctionIsReportedAsFunction(String sql, boolean expectedUseFunction,
-                                                                 int expectedValuesGroups) {
+                                                                 int expectedValuesGroups) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertTrue(stmt.isInsert(), "Should be an INSERT: " + sql);
@@ -816,7 +820,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "insertTargetTableNameDP")
-    public void testInsertPlainTableTargetKeepsTableName(String sql, String expectedTable) {
+    public void testInsertPlainTableTargetKeepsTableName(String sql, String expectedTable) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         Assert.assertEquals(stmt.getTable(), expectedTable, "Table name mismatch for: " + sql);
@@ -836,7 +840,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testCreateStmtDP")
-    public void testCreateStatement(String sql) {
+    public void testCreateStatement(String sql) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors());
     }
@@ -865,7 +869,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testCTEStmtsDP")
-    public void testCTEStatements(String sql, int args) {
+    public void testCTEStatements(String sql, int args) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertEquals(stmt.getArgCount(), args, "Args mismatch");
         Assert.assertFalse(stmt.isHasErrors(), "Statement has errors");
@@ -911,7 +915,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testCommentsAndHeredocsDP")
-    public void testCommentsAndHeredocs(String sql, int args) {
+    public void testCommentsAndHeredocs(String sql, int args) throws Exception {
         // The ANTLR4_PARAMS_PARSER backend collects placeholders from the grammar, whose lexer has no
         // token for '//' comments and heredocs, so it is not covered by this scan. The other backends
         // must agree with the server on which '?' is a placeholder.
@@ -985,7 +989,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testDoubleSlashLineCommentDp")
-    public void testDoubleSlashLineComments(String sql, int args, boolean insert, boolean hasResultSet) {
+    public void testDoubleSlashLineComments(String sql, int args, boolean insert, boolean hasResultSet) throws Exception {
         ParsedPreparedStatement prepared = parser.parsePreparedStatement(sql);
         Assert.assertFalse(prepared.isHasErrors(), "Statement has errors: " + sql);
         Assert.assertEquals(prepared.isInsert(), insert, "Insert type does not match for: " + sql);
@@ -1017,7 +1021,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testMiscStmtDp")
-    public void testMiscStatements(String sql, int args) {
+    public void testMiscStatements(String sql, int args) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertEquals(stmt.getArgCount(), args);
         Assert.assertFalse(stmt.isHasErrors(), "Statement has errors");
@@ -1277,7 +1281,7 @@ public abstract class BaseSqlParserFacadeTest {
             "ON a = b";
 
     @Test(dataProvider = "testStatementWithoutResultSetDP")
-    public void testStatementsForResultSet(String sql, int args, boolean hasResultSet) {
+    public void testStatementsForResultSet(String sql, int args, boolean hasResultSet) throws Exception {
         System.out.println("sql: " + sql);
         {
             ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
@@ -1507,7 +1511,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testBlockCommentNestingDP")
-    public void testBlockCommentNesting(String sql, int[] paramPositions, boolean insert, boolean hasResultSet) {
+    public void testBlockCommentNesting(String sql, int[] paramPositions, boolean insert, boolean hasResultSet) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Statement has errors: " + sql);
         assertEquals(stmt.getArgCount(), paramPositions.length, "Args do not match for: " + sql);
@@ -1657,7 +1661,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testParametersInUnparsableExpressionsDP")
-    public void testParametersInUnparsableExpressions(String sql, int args) {
+    public void testParametersInUnparsableExpressions(String sql, int args) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         assertEquals(stmt.getArgCount(), args, "Args do not match for: " + sql);
         int[] positions = stmt.getParamPositions();
@@ -1681,7 +1685,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testInsertUseFunctionDP")
-    public void testInsertUseFunction(String sql, boolean useFunction, boolean parseableByGrammar) {
+    public void testInsertUseFunction(String sql, boolean useFunction, boolean parseableByGrammar) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertTrue(stmt.isInsert(), "Statement is not recognized as an insert: " + sql);
         assertEquals(stmt.isUseFunction(), useFunction, "Function usage expectation does not match: " + sql);
@@ -1719,7 +1723,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testUseFunctionOfUnparseableSelect() {
+    public void testUseFunctionOfUnparseableSelect() throws Exception {
         if (javaCcBackend) {
             return; // the JavaCC backend reports any function use, not only one in an insert values list
         }
@@ -1729,7 +1733,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test(dataProvider = "testShuffleClauseDP")
-    public void testShuffleClause(String sql, int[] paramPositions, boolean hasResultSet) {
+    public void testShuffleClause(String sql, int[] paramPositions, boolean hasResultSet) throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
         Assert.assertFalse(stmt.isHasErrors(), "Query should parse without errors: " + sql);
         assertEquals(stmt.getArgCount(), paramPositions.length, "Parameter count for: " + sql);
@@ -1754,7 +1758,7 @@ public abstract class BaseSqlParserFacadeTest {
     }
 
     @Test
-    public void testShuffleIsNotTakenAsTable() {
+    public void testShuffleIsNotTakenAsTable() throws Exception {
         ParsedPreparedStatement stmt = parser.parsePreparedStatement("SELECT * FROM t SHUFFLE LIMIT ?");
         Assert.assertFalse(stmt.isHasErrors());
         assertEquals(stmt.getTable(), "t");
