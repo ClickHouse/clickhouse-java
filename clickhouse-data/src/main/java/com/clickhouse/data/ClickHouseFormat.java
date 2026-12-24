@@ -35,6 +35,7 @@ public enum ClickHouseFormat {
     CustomSeparatedIgnoreSpacesWithNames(true, false, false, true, true, CustomSeparatedIgnoreSpaces),
     CustomSeparatedIgnoreSpacesWithNamesAndTypes(true, false, false, true, true, CustomSeparatedIgnoreSpaces),
     HiveText(true, false, false, false, true),
+    Hash(false, true, false, false, false), // https://clickhouse.com/docs/en/interfaces/formats/Hash
     JSONCompactEachRow(true, true, false, false, true), // https://clickhouse.com/docs/en/interfaces/formats/#jsoncompacteachrow
     JSONCompactEachRowWithNames(true, true, false, true, true), // https://clickhouse.com/docs/en/interfaces/formats/#jsoncompacteachrowwithnames
     JSONCompactEachRowWithNamesAndTypes(true, true, false, true, true), // https://clickhouse.com/docs/en/interfaces/formats/#jsoncompacteachrowwithnamesandtypes
@@ -101,7 +102,12 @@ public enum ClickHouseFormat {
     TemplateIgnoreSpaces(true, false, false, true, true), // https://clickhouse.com/docs/en/interfaces/formats/#templateignorespaces
     Values(true, true, false, false, true), // https://clickhouse.com/docs/en/interfaces/formats/#values
     Vertical(false, true, false, false, false), // https://clickhouse.com/docs/en/interfaces/formats/#vertical
-    XML(false, true, false, false, false); // https://clickhouse.com/docs/en/interfaces/formats/#xml
+    XML(false, true, false, false, false), // https://clickhouse.com/docs/en/interfaces/formats/#xml
+    /**
+     * Placeholder for a format name reported by the server that this enum does not know. It is never a valid
+     * request format.
+     */
+    Unknown(false, false, false, false, false);
 
     /**
      * Finds ClickHouseFormat matching the given format name (case-insensitive).
@@ -118,12 +124,40 @@ public enum ClickHouseFormat {
         if (trimmed.isEmpty()) {
             return null;
         }
+        ClickHouseFormat found = lookup(trimmed);
+        if (found == null) {
+            throw new IllegalArgumentException("No enum constant " + ClickHouseFormat.class.getName() + "." + trimmed);
+        }
+        return found;
+    }
+
+    /**
+     * Resolves a format name reported by the server (for example in the {@code X-ClickHouse-Format} response header).
+     * Unlike {@link #fromString(String)}, which is strict and meant for names supplied by the user, this method never
+     * fails for a name this client does not know: the server may be newer than the client.
+     *
+     * @param format format name reported by the server, can be null or empty
+     * @return ClickHouseFormat, null if format is null or empty, or {@link #Unknown} if the name is not known
+     */
+    public static ClickHouseFormat fromServerFormatName(String format) {
+        if (format == null) {
+            return null;
+        }
+        String trimmed = format.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        ClickHouseFormat found = lookup(trimmed);
+        return found != null ? found : Unknown;
+    }
+
+    private static ClickHouseFormat lookup(String trimmedName) {
         for (ClickHouseFormat f : values()) {
-            if (f.name().equalsIgnoreCase(trimmed)) {
+            if (f.name().equalsIgnoreCase(trimmedName)) {
                 return f;
             }
         }
-        throw new IllegalArgumentException("No enum constant " + ClickHouseFormat.class.getName() + "." + trimmed);
+        return null;
     }
 
     /**
