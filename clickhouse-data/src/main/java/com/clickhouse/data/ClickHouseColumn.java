@@ -38,6 +38,7 @@ import com.clickhouse.logging.Logger;
 import com.clickhouse.logging.LoggerFactory;
 
 import java.io.Serializable;
+import java.math.BigInteger;
 import java.lang.reflect.Array;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -1010,8 +1011,64 @@ public final class ClickHouseColumn implements Serializable {
             }
             return -1;
         } else {
-            return getGeometryVariantOrdNum(value);
+            int ordNum = getGeometryVariantOrdNum(value);
+            if (ordNum != -1 && nested != null && value instanceof Number) {
+                BigInteger intValue = toBigInteger((Number) value);
+                ClickHouseDataType mappedType = nested.get(ordNum).getDataType();
+                if (intValue != null && ClickHouseDataType.ORDERED_BY_RANGE_INT_TYPES.contains(mappedType)
+                        && !fitsIntegerType(intValue, mappedType)) {
+                    // The class-based mapping cannot tell a signed member from an unsigned one of
+                    // the same or wider width (e.g. Variant(Int64, UInt64) maps Long to UInt64),
+                    // so a negative value would be written as the unsigned member and rejected.
+                    // Fall back to an integer member that can actually hold the value.
+                    int fallback = findFittingIntegerVariant(intValue, value.getClass());
+                    if (fallback != -1) {
+                        return fallback;
+                    }
+                }
+            }
+            return ordNum;
         }
+    }
+
+    private static BigInteger toBigInteger(Number value) {
+        if (value instanceof BigInteger) {
+            return (BigInteger) value;
+        } else if (value instanceof Byte || value instanceof Short || value instanceof Integer
+                || value instanceof Long) {
+            return BigInteger.valueOf(value.longValue());
+        }
+        return null;
+    }
+
+    private static boolean fitsIntegerType(BigInteger value, ClickHouseDataType dataType) {
+        int bits = dataType.getByteLength() * 8;
+        BigInteger min = dataType.isSigned() ? BigInteger.ONE.shiftLeft(bits - 1).negate() : BigInteger.ZERO;
+        BigInteger max = dataType.isSigned() ? BigInteger.ONE.shiftLeft(bits - 1).subtract(BigInteger.ONE)
+                : BigInteger.ONE.shiftLeft(bits).subtract(BigInteger.ONE);
+        return value.compareTo(min) >= 0 && value.compareTo(max) <= 0;
+    }
+
+    private int findFittingIntegerVariant(BigInteger value, Class<?> valueClass) {
+        int best = -1;
+        int bestByteLength = Integer.MAX_VALUE;
+        boolean bestAcceptsClass = false;
+        for (int i = 0; i < nested.size(); i++) {
+            ClickHouseDataType dataType = nested.get(i).getDataType();
+            if (!ClickHouseDataType.ORDERED_BY_RANGE_INT_TYPES.contains(dataType)
+                    || !fitsIntegerType(value, dataType)) {
+                continue;
+            }
+            Set<Class<?>> classSet = ClickHouseDataType.DATA_TYPE_TO_CLASS.get(dataType);
+            boolean acceptsClass = classSet != null && classSet.contains(valueClass);
+            if (best == -1 || (acceptsClass && !bestAcceptsClass)
+                    || (acceptsClass == bestAcceptsClass && dataType.getByteLength() < bestByteLength)) {
+                best = i;
+                bestByteLength = dataType.getByteLength();
+                bestAcceptsClass = acceptsClass;
+            }
+        }
+        return best;
     }
 
     public int getGeometryVariantOrdNum(Object value) {
