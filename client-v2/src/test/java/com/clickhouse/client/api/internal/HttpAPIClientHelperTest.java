@@ -10,16 +10,20 @@ import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
+import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper.CustomSSLConnectionFactory;
+import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
+import com.clickhouse.data.ClickHouseFormat;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.matching.RequestPatternBuilder;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import net.jpountz.lz4.LZ4Factory;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
@@ -51,6 +55,7 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -60,6 +65,8 @@ import java.lang.reflect.Method;
 import java.net.ConnectException;
 import java.net.Socket;
 import java.net.SocketException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -68,6 +75,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -565,6 +573,104 @@ public class HttpAPIClientHelperTest {
 
         assertEquals(headerValue(req, HttpHeaders.CONTENT_ENCODING), "lz4",
                 "an insert body is compressed, so the request must declare the content encoding");
+    }
+
+    @DataProvider(name = "requestBlockSizes")
+    public static Object[][] requestBlockSizes() {
+        final int limit = 1024 * 1024;
+        return new Object[][] {
+                // compressionMethod, configured buffer size, expected size of a full block
+                {CompressionMethod.LZ4, 100_000, 100_000},
+                {CompressionMethod.LZ4, limit, limit},
+                {CompressionMethod.LZ4, limit + 1, limit},
+                {CompressionMethod.LZ4, Integer.MAX_VALUE, limit},
+                {CompressionMethod.ZSTD, 100_000, 100_000},
+                {CompressionMethod.ZSTD, limit, limit},
+                {CompressionMethod.ZSTD, limit + 1, limit},
+                {CompressionMethod.ZSTD, Integer.MAX_VALUE, limit},
+        };
+    }
+
+    @Test(dataProvider = "requestBlockSizes")
+    public void testRequestBlockSizeIsLimited(CompressionMethod method, int bufferSize, int expectedBlockSize)
+            throws Exception {
+        byte[] data = new byte[2 * 1024 * 1024 + 12345];
+        new Random(42).nextBytes(data);
+        char[] literal = new char[data.length];
+        Arrays.fill(literal, 'x');
+        String sql = "SELECT length('" + new String(literal) + "')";
+        InsertSettings insertSettings = new InsertSettings();
+        insertSettings.setOption(ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getKey(), bufferSize);
+        QuerySettings querySettings = new QuerySettings()
+                .setOption(ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getKey(), bufferSize);
+
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        server.start();
+        try {
+            server.stubFor(WireMock.post(WireMock.anyUrl()).willReturn(WireMock.ok()));
+
+            try (Client client = compressingClient(server, method).setLZ4UncompressedBufferSize(bufferSize).build()) {
+                client.insert("t", new ByteArrayInputStream(data), ClickHouseFormat.RowBinary)
+                        .get(30, TimeUnit.SECONDS).close();
+                assertRequestBlocks(server, data, expectedBlockSize, "insert, size set in the client");
+                client.query(sql).get(30, TimeUnit.SECONDS).close();
+                assertRequestBlocks(server, sql.getBytes(StandardCharsets.UTF_8), expectedBlockSize,
+                        "query, size set in the client");
+            }
+
+            try (Client client = compressingClient(server, method).build()) {
+                client.insert("t", new ByteArrayInputStream(data), ClickHouseFormat.RowBinary, insertSettings)
+                        .get(30, TimeUnit.SECONDS).close();
+                assertRequestBlocks(server, data, expectedBlockSize, "insert, size set in the operation");
+                client.query(sql, querySettings).get(30, TimeUnit.SECONDS).close();
+                assertRequestBlocks(server, sql.getBytes(StandardCharsets.UTF_8), expectedBlockSize,
+                        "query, size set in the operation");
+            }
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static Client.Builder compressingClient(WireMockServer server, CompressionMethod method) {
+        return new Client.Builder()
+                .addEndpoint("http://localhost:" + server.port())
+                .setUsername("default")
+                .setPassword("")
+                .compressClientRequest(true)
+                .compressServerResponse(false)
+                .compressionMethod(method);
+    }
+
+    /**
+     * Checks that the only recorded request has full blocks of the expected size (the last block has the rest) and
+     * that its blocks contain the expected data. Removes the request from the server journal.
+     */
+    private static void assertRequestBlocks(WireMockServer server, byte[] expectedData, int expectedBlockSize,
+                                            String scenario) throws IOException {
+        List<LoggedRequest> requests = server.findAll(WireMock.postRequestedFor(WireMock.anyUrl()));
+        server.resetRequests();
+        assertEquals(requests.size(), 1, scenario);
+        byte[] body = requests.get(0).getBody();
+
+        int remaining = expectedData.length;
+        int pos = 0;
+        while (pos < body.length) {
+            ByteBuffer sizes = ByteBuffer.wrap(body, pos + CompressedBlockInputStream.MAGIC_NUM_POS + 1, 8)
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            int compressedSize = sizes.getInt();
+            int uncompressedSize = sizes.getInt();
+            assertEquals(uncompressedSize, Math.min(remaining, expectedBlockSize), "block size: " + scenario);
+            remaining -= uncompressedSize;
+            pos += CompressedBlockInputStream.MAGIC_NUM_POS + compressedSize;
+        }
+        assertEquals(remaining, 0, "bytes not sent: " + scenario);
+
+        byte[] actualData = new byte[expectedData.length];
+        try (DataInputStream in = new DataInputStream(new CompressedBlockInputStream(new ByteArrayInputStream(body),
+                LZ4Factory.fastestInstance().fastDecompressor(), expectedBlockSize))) {
+            in.readFully(actualData);
+        }
+        assertTrue(Arrays.equals(actualData, expectedData), "sent data differs: " + scenario);
     }
 
     private static HttpAPIClientHelper newHelper() {

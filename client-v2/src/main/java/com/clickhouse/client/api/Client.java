@@ -698,9 +698,12 @@ public class Client implements AutoCloseable {
         }
 
         /**
-         * Sets buffer size for uncompressed data in LZ4 compression.
-         * For outgoing data it is the size of a buffer that will be compressed.
-         * For incoming data it is the size of a buffer that will be decompressed.
+         * Sets buffer size for uncompressed data in native block compression (LZ4 and ZSTD).
+         * For outgoing data it is the size of a buffer that will be compressed. Each full buffer is sent as one
+         * compressed block. The maximum for outgoing data is 1 MiB: the client uses 1 MiB when a larger value is set,
+         * because the server rejects requests with too large blocks.
+         * For incoming data it is the initial size of a buffer that will be decompressed. The 1 MiB maximum does not
+         * apply to it.
          *
          * @param size - size of the buffer in bytes
          * @return

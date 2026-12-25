@@ -1141,7 +1141,9 @@ public class HttpAPIClientHelper {
             // http header is set and data is not compressed
             return new CompressedEntity(httpEntity, false, CompressorStreamFactory.getSingleton());
         } else if (clientCompression && !appCompressedData) {
-            int buffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
+            int configuredBuffSize = ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getOrDefault(requestConfig);
+            // one full buffer is sent as one block
+            int buffSize = Math.min(configuredBuffSize, CompressedBlockOutputStream.MAX_REQUEST_BLOCK_SIZE);
             int maxBlockSize = ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getOrDefault(requestConfig);
             CompressionMethod compressMethod = ClientConfigProperties.COMPRESSION_METHOD.getOrDefault(requestConfig);
             return new CompressedBlockEntity(httpEntity, useHttpCompression, false, true,
