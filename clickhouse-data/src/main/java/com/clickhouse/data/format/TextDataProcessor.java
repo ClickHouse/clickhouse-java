@@ -193,6 +193,7 @@ public interface TextDataProcessor {
         switch (format) {
             case CSV:
             case CSVWithNames:
+            case CSVWithNamesAndTypes:
                 serde = new TextSerDe("\\\n,\\N");
                 break;
             case TSV:
