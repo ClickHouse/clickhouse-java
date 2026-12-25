@@ -1374,9 +1374,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "insertTargetNames")
     Object[][] insertTargetNames() {
-        boolean threePartNames = isVersionMatch("[26.12,)");
         // {INSERT target, databases, tables (the first one gets the row; the others have an Int64 column),
-        // the error of the insert (null: no error)}
+        // the errors of the prepare {before 26.12, from 26.12} (null: no error on any server)}
         Object[][] targets = {
                 {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, null},
                 {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, null},
@@ -1387,10 +1386,11 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, null},
                 {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, null},
                 {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, null},
+                {"wq_%s.`d.t`", new String[]{"wq_%s", "`wq_%s.d`"}, new String[]{"wq_%s.`d.t`", "`wq_%s.d`.t"}, null},
                 {"wq_%s.d.t", new String[]{"`wq_%s.d`"}, new String[]{"`wq_%s.d`.t"},
-                        threePartNames ? "UNKNOWN_DATABASE" : "SYNTAX_ERROR"},
+                        new String[]{"SYNTAX_ERROR", "UNKNOWN_DATABASE"}},
                 {"wq_%s.d.t", new String[]{"wq_%s", "`wq_%s.d`"}, new String[]{"wq_%s.`d.t`", "`wq_%s.d`.t"},
-                        threePartNames ? null : "SYNTAX_ERROR"},
+                        new String[]{"SYNTAX_ERROR", null}},
         };
         List<Object[]> rows = new ArrayList<>();
         for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
@@ -1403,7 +1403,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @Test(groups = {"integration"}, dataProvider = "insertTargetNames")
     public void testInsertIntoTableNamedByStatement(String parser, String target, String[] databases,
-                                                    String[] tables, String error) throws SQLException {
+                                                    String[] tables, String[] errors) throws SQLException {
+        String error = errors == null ? null : errors[isVersionMatch("[26.12,)") ? 1 : 0];
         String suffix = UUID.randomUUID().toString().replace('-', '_');
         UnaryOperator<String> name = template -> String.format(template, suffix).replace("wq", getDatabase() + "_wq");
         String sql = "INSERT INTO " + name.apply(target) + " VALUES (?)";
@@ -1438,12 +1439,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                         Assert.assertEquals(ps.executeUpdate(), 1, sql);
                     }
                 } else {
-                    Exception e = Assert.expectThrows(Exception.class, () -> {
-                        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                            ps.setInt(1, 7);
-                            ps.executeUpdate();
-                        }
-                    });
+                    Exception e = Assert.expectThrows(Exception.class, () -> connection.prepareStatement(sql).close());
                     Assert.assertTrue(e.getMessage().contains(error), e.getMessage());
                 }
 
