@@ -66,6 +66,8 @@ public class ClickHouseConnectionImpl extends JdbcWrapper implements ClickHouseC
 
     static final String SETTING_READONLY = "readonly";
     static final String SETTING_MAX_INSERT_BLOCK = "max_insert_block_size";
+    private static final String JSON_INPUT = "input_format_binary_read_json_as_string";
+    private static final String JSON_OUTPUT = "output_format_binary_write_json_as_string";
     static final String SETTING_LW_DELETE = "allow_experimental_lightweight_delete";
 
     static final ClickHouseDefaultOption CUSTOM_CONFIG = new ClickHouseDefaultOption("custom_jdbc_config",
@@ -83,6 +85,8 @@ public class ClickHouseConnectionImpl extends JdbcWrapper implements ClickHouseC
             + getSetting(SETTING_MAX_INSERT_BLOCK, ClickHouseDataType.UInt64) + ", "
             + getSetting(SETTING_LW_DELETE, ClickHouseDataType.Int8) + ", "
             + getSetting((String) CUSTOM_CONFIG.getEffectiveDefaultValue(), ClickHouseDataType.String)
+            + ", (SELECT count() FROM system.settings WHERE name IN ('" + JSON_INPUT + "', '" + JSON_OUTPUT
+            + "') AND readonly = 0) AS writable_json_settings"
             + " FORMAT RowBinaryWithNamesAndTypes";
 
     private static String getSetting(String setting, ClickHouseDataType type) {
@@ -365,6 +369,14 @@ public class ClickHouseConnectionImpl extends JdbcWrapper implements ClickHouseC
                 jdbcConf = connInfo.getJdbcConfig();
                 client = initialClient;
                 clientRequest = initialRequest;
+                if (r.getValue(10).asInteger() == 2) {
+                    if (!clientRequest.hasSetting(JSON_INPUT)) {
+                        clientRequest.set(JSON_INPUT, 1);
+                    }
+                    if (!clientRequest.hasSetting(JSON_OUTPUT)) {
+                        clientRequest.set(JSON_OUTPUT, 1);
+                    }
+                }
             } else {
                 initialClient.close();
 
