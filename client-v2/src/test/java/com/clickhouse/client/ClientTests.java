@@ -11,6 +11,7 @@ import com.clickhouse.client.api.ConnectionReuseStrategy;
 import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.command.CommandResponse;
 import com.clickhouse.client.api.command.CommandSettings;
+import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.internal.CompressedBlockOutputStream;
@@ -52,7 +53,9 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -357,7 +360,7 @@ public class ClientTests extends BaseIntegrationTest {
                     Assert.assertEquals(config.get(p.getKey()), p.getDefaultValue(), "Default value doesn't match");
                 }
             }
-            Assert.assertEquals(config.size(), 37); // to check everything is set. Increment when new added.
+            Assert.assertEquals(config.size(), 38); // to check everything is set. Increment when new added.
         }
 
         try (Client client = new Client.Builder()
@@ -392,7 +395,7 @@ public class ClientTests extends BaseIntegrationTest {
                 .queryFormat(ClickHouseFormat.CSV.name())
                 .build()) {
             Map<String, String> config = client.getConfiguration();
-            Assert.assertEquals(config.size(), 40); // to check everything is set. Increment when new added.
+            Assert.assertEquals(config.size(), 41); // to check everything is set. Increment when new added.
             Assert.assertEquals(config.get(ClientConfigProperties.DATABASE.getKey()), "mydb");
             Assert.assertEquals(config.get(ClientConfigProperties.MAX_EXECUTION_TIME.getKey()), "10");
             Assert.assertEquals(config.get(ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getKey()), "300000");
@@ -420,6 +423,8 @@ public class ClientTests extends BaseIntegrationTest {
             Assert.assertEquals(config.get(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey()), "true");
             Assert.assertEquals(config.get(ClientConfigProperties.INPUT_OUTPUT_FORMAT.getKey()), "CSV");
             Assert.assertEquals(config.get(ClientConfigProperties.COMPRESSION_METHOD.getKey()), CompressionMethod.ZSTD.name());
+            Assert.assertEquals(config.get(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey()),
+                    ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getDefaultValue());
             // Add new assertion for default value
         }
     }
@@ -752,6 +757,120 @@ public class ClientTests extends BaseIntegrationTest {
             Assert.assertTrue(Math.abs(queryTime - maxExecTime) < 1000);
             Assert.assertEquals(e.getCode(), ServerException.EXECUTION_TIMEOUT);
         }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "killQueryWhileResponseClosesDP")
+    public void testKillQueryWhileResponseCloses(boolean async, boolean withSession, boolean fixedQueryId) throws Exception {
+        if (withSession && (isCloud() || isCluster())) {
+            throw new SkipException("A session is bound to one server");
+        }
+        final String queryId = "kill'query\\" + UUID.randomUUID();
+        Client.Builder builder = newClient().useAsyncRequests(async);
+        if (withSession) {
+            builder.setSessionId(generateSessionId("kill_query_"));
+        }
+        if (fixedQueryId) {
+            builder.setQueryIdGenerator(() -> queryId);
+        }
+        try (Client client = builder.build()) {
+            // The time limit only ends the test sooner when the query is not stopped.
+            QuerySettings settings = new QuerySettings().setMaxExecutionTime(60);
+            if (!fixedQueryId) {
+                settings.setQueryId(queryId);
+            }
+            long closeMillis;
+            try (QueryResponse response = client.query("SELECT number FROM numbers(10000000000)", settings)
+                    .get(30, TimeUnit.SECONDS)) {
+                Assert.assertEquals(response.getQueryId(), queryId);
+                ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+                for (int i = 0; i < 10; i++) {
+                    Assert.assertNotNull(reader.next());
+                }
+                CompletableFuture<Void> kill = CompletableFuture.runAsync(() -> client.killQuery(queryId, killQueryClusterName()));
+                long start = System.nanoTime();
+                response.close();
+                closeMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                kill.get(30, TimeUnit.SECONDS);
+            }
+            Assert.assertTrue(closeMillis < 20_000, "close() took " + closeMillis + " ms");
+            // The query is stopped, so the session is free for the next query.
+            Assert.assertEquals(client.queryAll("SELECT 1").get(0).getInteger(1), 1);
+        }
+    }
+
+    @DataProvider(name = "killQueryWhileResponseClosesDP")
+    private static Object[][] killQueryWhileResponseClosesDP() {
+        return new Object[][]{
+                {false, false, false},
+                {true, false, false},
+                {false, true, false},
+                {false, false, true},
+        };
+    }
+
+    @Test(groups = {"integration"})
+    public void testKillQueryFromOperationExecutor() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (Client client = newClient().useAsyncRequests(true).setSharedOperationExecutor(executor).build()) {
+            // The only thread of the executor waits until the callback is attached, so the callback runs on it.
+            CountDownLatch attached = new CountDownLatch(1);
+            executor.submit(() -> {
+                attached.await();
+                return null;
+            });
+            CompletableFuture<Void> done = client.query("SELECT 1").thenAccept(response -> {
+                try {
+                    client.killQuery(response.getQueryId());
+                } finally {
+                    try {
+                        response.close();
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                }
+            });
+            attached.countDown();
+            done.get(30, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "killQueryWhenQueryIsNotRunningDP")
+    public void testKillQueryWhenQueryIsNotRunning(boolean async) throws Exception {
+        Client.Builder builder = newClient().useAsyncRequests(async);
+        try (Client client = newClient().build()) {
+            if (isVersionMatch("[26.10,)", client)) {
+                builder.serverSetting("kill_throw_if_noop", "1");
+            }
+        }
+        try (Client client = builder.build()) {
+            final String queryId = "kill'query\\" + UUID.randomUUID();
+            client.killQuery(queryId); // the query did not start
+            Assert.assertEquals(client.queryAll("SELECT 1", new QuerySettings().setQueryId(queryId)).get(0).getInteger(1), 1);
+            client.killQuery(queryId); // the query ended
+            client.killQuery(queryId, killQueryClusterName());
+
+            final String missingCluster = "test_cluster_" + RandomStringUtils.randomAlphanumeric(10);
+            ServerException e = Assert.expectThrows(ServerException.class, () -> client.killQuery(queryId, missingCluster));
+            Assert.assertTrue(e.getMessage().contains(missingCluster), e.getMessage());
+            Assert.expectThrows(NullPointerException.class, () -> client.killQuery(null));
+        }
+    }
+
+    /**
+     * The KILL QUERY of a test goes to each server: the connections can go to different servers of the cluster.
+     */
+    private String killQueryClusterName() {
+        return isCloud() ? "default" : getClusterName();
+    }
+
+    @DataProvider(name = "killQueryWhenQueryIsNotRunningDP")
+    private static Object[][] killQueryWhenQueryIsNotRunningDP() {
+        return new Object[][]{
+                {false},
+                {true},
+        };
     }
 
     @Test(groups = {"integration"})

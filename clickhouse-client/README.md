@@ -76,12 +76,15 @@ values: the column with most values wins and other columns repeat their values c
 
 Supported types:
 
-- `Int8`..`Int256`, `UInt8`..`UInt256`, `Float32`, `Float64`, `Bool`
+- `Int8`..`Int256`, `UInt8`..`UInt256`, `Float32`, `Float64`, `BFloat16`, `Bool`
 - `Decimal(P[, S])`, `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)`
 - `String`, `FixedString(N)`, `BinaryString` (not a ClickHouse type: a `String` column with arbitrary bytes)
 - `Date`, `Date32`, `Time`, `Time64(P)`, `DateTime[('tz')]`, `DateTime64(P[, 'tz'])` (timezone defaults to `UTC`)
 - `IPv4`, `IPv6`, `UUID`, `Enum8`, `Enum16` (with built-in constants), `Enum8All`, `Enum8Single`, `Enum8Unsorted`, `Enum16Many`, `EnumNearMax8`, `EnumNearMax16`, or `Enum('a' = 1, ...)` / `Enum8('a' = 1, ...)` / `Enum16('a' = 1, ...)`
 - `Point`, `Ring`, `LineString`, `Polygon`, `MultiLineString`, `MultiPolygon`
+- `QBit(T, N[, S])` with an `Int8`, `BFloat16`, `Float32` or `Float64` element type (the data set sets
+  `allow_experimental_qbit_type = 1`; ClickHouse 25.10+, and 26.7+ for an `Int8` element or a stride, see
+  `GenerateTestDataSet.getQBitMinServerVersion`)
 - `Array(T)`, `Tuple(T, ...)`, `Tuple(name T, ...)`, `Map(K, V)`, `Nested(name T, ...)`, `Nullable(T)`, `LowCardinality(T)`
 - `Variant(T, ...)` and `AmbiguousVariant(T, ...)` (not a ClickHouse type: a `Variant` of similar types, for example
   different numeric or date types, that needs `allow_suspicious_variant_types = 1`). The generator supports a `Variant`

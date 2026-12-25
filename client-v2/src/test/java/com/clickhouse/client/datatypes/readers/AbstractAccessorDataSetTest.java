@@ -16,16 +16,20 @@ import com.clickhouse.client.testdata.TestDataSet;
 import com.clickhouse.client.testdata.VariantValue;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseVersion;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.testng.Assert;
 import org.testng.SkipException;
 import org.testng.annotations.AfterClass;
+import org.testng.annotations.AfterTest;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -33,10 +37,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 /**
  * Shared integration test harness that populates a table for each storable type in
  * {@link GenerateTestDataSet#getStorableTypes()}, reads it via a concrete reader or record implementation,
  * and checks every accessor against {@link ReaderExpectations} while tracking {@link KnownIssue} entries.
+ * The table of a type is created once in the test database and read by every subclass in the run.
  */
 public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
 
@@ -44,8 +51,16 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
     protected static final int VALUE_INDEX = 2;
     protected static final int TIMEOUT_SECONDS = 60;
     private static final Pattern TIME_TYPE = Pattern.compile("(^|[(, ])Time(64)?\\b");
+    private static final Logger LOGGER = LoggerFactory.getLogger(AbstractAccessorDataSetTest.class);
+
+    /** Types whose table is ready to read, with the seed of its rows; guarded by the class lock */
+    private static final Map<String, Long> SHARED_TABLES = new HashMap<>();
+    /** Tables to drop at the end, including the ones whose creation failed; guarded by the class lock */
+    private static final Set<String> TABLES_TO_DROP = new HashSet<>();
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as read for the known issue check */
+    private final Set<String> unsupportedQBitTypes = ConcurrentHashMap.newKeySet();
     private final Set<KnownIssue> matchedIssues = ConcurrentHashMap.newKeySet();
 
     private Client client;
@@ -77,19 +92,48 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
 
     @BeforeClass(groups = {"integration"})
     public void setUp() {
+        client = newClient();
+        serverVersion = ClickHouseVersion.of(client.queryAll("SELECT version()").get(0).getString(1));
+    }
+
+    private Client newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        client = new Client.Builder()
+        return new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
                 .setUsername("default")
                 .setPassword(ClickHouseServerForTest.getPassword())
+                .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
                 .build();
-        serverVersion = ClickHouseVersion.of(client.queryAll("SELECT version()").get(0).getString(1));
     }
 
     @AfterClass(groups = {"integration"})
     public void tearDown() {
         if (client != null) {
             client.close();
+        }
+    }
+
+    @AfterTest(groups = {"integration"}, alwaysRun = true)
+    public void dropSharedTables() {
+        synchronized (AbstractAccessorDataSetTest.class) {
+            if (TABLES_TO_DROP.isEmpty()) {
+                return;
+            }
+            try {
+                // On ClickHouse Cloud, the cleanup workflow drops the whole test database
+                if (!isCloud()) {
+                    try (Client dropClient = newClient()) {
+                        for (String table : TABLES_TO_DROP) {
+                            dropTable(dropClient, table);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                LOGGER.warn("Failed to drop the data set tables {}", TABLES_TO_DROP, e);
+            } finally {
+                SHARED_TABLES.clear();
+                TABLES_TO_DROP.clear();
+            }
         }
     }
 
@@ -108,56 +152,87 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         if (TIME_TYPE.matcher(type).find() && serverVersion.check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
         }
+        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(type);
+        if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
+            unsupportedQBitTypes.add(type);
+            throw new SkipException(type + " requires ClickHouse " + qbitVersion + "+");
+        }
         DataTypeGenerator generator = GenerateTestDataSet.parseType(type);
         TestDataSet dataSet = TestDataSet.of(generator);
-        String name = getClass().getSimpleName().isEmpty() ? getSubjectName() : getClass().getSimpleName();
-        String table = "reader_" + name.toLowerCase(Locale.ROOT) + "_" + GenerateTestDataSet.datasetName(type);
         Map<String, String> settings = dataSet.getRequiredSettings();
+        String table = sharedTable(client, type, generator, dataSet, settings);
 
-        dropTable(table);
-        client.execute(dataSet.getCreateTableSql(table, getClusterName()), commandSettings(settings))
-                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
-        try {
-            if (generator.getType().startsWith("Variant(")) {
-                Assert.assertEquals(
-                        client.getTableSchema(table).getColumnByName(VALUE_COLUMN).getNestedColumns().size(),
-                        ClickHouseColumn.of(VALUE_COLUMN, generator.getType()).getNestedColumns().size(),
-                        "The server merged alternatives of " + type + " that are the same type");
+        Map<String, DeviationSummary> deviations = readAndVerify(dataSet, table, settings);
+        testedTypes.add(type);
+        List<String> failures = new ArrayList<>();
+        for (DeviationSummary deviation : deviations.values()) {
+            KnownIssue issue = findKnownIssue(type, deviation);
+            if (issue == null) {
+                failures.add(deviation.toString());
+            } else {
+                matchedIssues.add(issue);
             }
-            client.execute(dataSet.getInsertSql(table), commandSettings(settings))
-                    .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
-            Map<String, DeviationSummary> deviations = readAndVerify(dataSet, table, settings);
-            testedTypes.add(type);
-            List<String> failures = new ArrayList<>();
-            for (DeviationSummary deviation : deviations.values()) {
-                KnownIssue issue = findKnownIssue(type, deviation);
-                if (issue == null) {
-                    failures.add(deviation.toString());
-                } else {
-                    matchedIssues.add(issue);
-                }
-            }
-            if (!failures.isEmpty()) {
-                Assert.fail(getSubjectName() + " deviates for " + type + ":\n  " + String.join("\n  ", failures));
-            }
-        } finally {
-            dropTable(table);
         }
+        if (!failures.isEmpty()) {
+            Assert.fail(getSubjectName() + " deviates for " + type + ":\n  " + String.join("\n  ", failures));
+        }
+    }
+
+    /**
+     * Returns the table of the data set of {@code type}. The first call for a type creates and fills the table.
+     * The table is registered for later calls only when this succeeds, so that a failure repeats in every subclass.
+     */
+    private static synchronized String sharedTable(Client client, String type, DataTypeGenerator generator,
+            TestDataSet dataSet, Map<String, String> settings) throws Exception {
+        String table = "reader_" + GenerateTestDataSet.datasetName(type);
+        Long seed = SHARED_TABLES.get(type);
+        if (seed != null) {
+            if (seed.longValue() != dataSet.getSeed()) {
+                throw new IllegalStateException("Table " + table + " has the rows of seed " + seed + ", not of seed "
+                        + dataSet.getSeed());
+            }
+            return table;
+        }
+        TABLES_TO_DROP.add(table);
+        dropTable(client, table);
+        client.execute(dataSet.getCreateTableSql(table, null, isCluster()), commandSettings(settings))
+                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
+        waitForTableOnAllReplicas(client, table);
+        if (generator.getType().startsWith("Variant(")) {
+            Assert.assertEquals(
+                    client.getTableSchema(table).getColumnByName(VALUE_COLUMN).getNestedColumns().size(),
+                    ClickHouseColumn.of(VALUE_COLUMN, generator.getType()).getNestedColumns().size(),
+                    "The server merged alternatives of " + type + " that are the same type");
+        }
+        client.execute(dataSet.getInsertSql(table), commandSettings(settings))
+                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
+        SHARED_TABLES.put(type, dataSet.getSeed());
+        return table;
     }
 
     @Test(groups = {"integration"}, dependsOnMethods = "testReadDataSet", alwaysRun = true)
     public void testKnownIssuesAreCurrent() {
-        if (!testedTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
+        Set<String> readTypes = new HashSet<>(testedTypes);
+        readTypes.addAll(unsupportedQBitTypes);
+        if (!readTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
             throw new SkipException("Not all data sets were read, cannot tell whether known issues still happen");
         }
         List<String> fixed = new ArrayList<>();
         for (KnownIssue issue : getKnownIssues()) {
-            if (issueApplies(issue) && !matchedIssues.contains(issue)) {
+            if (issueApplies(issue) && !matchedIssues.contains(issue) && !onlyForUnsupportedQBitTypes(issue)) {
                 fixed.add(issue.toString());
             }
         }
         Assert.assertTrue(fixed.isEmpty(), "Known issues do not happen anymore, remove them:\n  "
                 + String.join("\n  ", fixed));
+    }
+
+    /**
+     * @return {@code true} for an issue that only types the server version does not have can match
+     */
+    private boolean onlyForUnsupportedQBitTypes(KnownIssue issue) {
+        return unsupportedQBitTypes.stream().anyMatch(issue::appliesToColumnType)
+                && testedTypes.stream().noneMatch(issue::appliesToColumnType);
     }
 
     protected static void verifyRecordAccessors(GenericRecord record, ReaderExpectations expectations, Object[] row,
@@ -225,8 +300,8 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         return null;
     }
 
-    private void dropTable(String table) throws Exception {
-        client.execute("DROP TABLE IF EXISTS " + table + onCluster() + " SYNC")
+    private static void dropTable(Client client, String table) throws Exception {
+        client.execute("DROP TABLE IF EXISTS " + table + " SYNC")
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
     }
 

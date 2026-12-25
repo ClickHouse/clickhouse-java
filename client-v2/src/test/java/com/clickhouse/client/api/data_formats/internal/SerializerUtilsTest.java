@@ -15,7 +15,9 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -29,6 +31,26 @@ public class SerializerUtilsTest {
     private BinaryStreamReader newReader(byte[] data) {
         return new BinaryStreamReader(new ByteArrayInputStream(data), TimeZone.getTimeZone("UTC"), null,
                 new BinaryStreamReader.DefaultByteBufferAllocator(), false, null, false);
+    }
+
+    @Test
+    public void testWriteDateTime64RejectsOutOfRangeValues() throws Exception {
+        // In-range boundary values still write.
+        SerializerUtils.writeDateTime64(new ByteArrayOutputStream(),
+                Instant.parse("2262-04-11T23:47:16Z"), 9, ZoneId.of("UTC"));
+        SerializerUtils.writeDateTime64(new ByteArrayOutputStream(),
+                Instant.parse("1677-09-21T00:12:44Z"), 9, ZoneId.of("UTC"));
+
+        // Values whose tick count does not fit in Int64 must not wrap silently.
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                SerializerUtils.writeDateTime64(new ByteArrayOutputStream(),
+                        Instant.parse("2263-01-01T00:00:00Z"), 9, ZoneId.of("UTC")));
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                SerializerUtils.writeDateTime64(new ByteArrayOutputStream(),
+                        Instant.parse("1600-01-01T00:00:00Z"), 9, ZoneId.of("UTC")));
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                SerializerUtils.writeDateTime64(new ByteArrayOutputStream(),
+                        Instant.parse("9999-12-31T23:59:59Z"), 8, ZoneId.of("UTC")));
     }
 
     @Test

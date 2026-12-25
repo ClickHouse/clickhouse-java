@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="review-readiness"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+    <description>
+        Optimization rules for new production Java, plus deprecated wrapper
+        constructors and legacy collection types.
+    </description>
+
+    <!-- Performance is the current name of PMD's optimization rules.
+         Excludes are rules whose claim is obsolete, that are style checks,
+         or that recommend a library this project does not use. -->
+    <rule ref="category/java/performance.xml">
+        <exclude name="AddEmptyString"/>
+        <exclude name="AvoidInstantiatingObjectsInLoops"/>
+        <exclude name="RedundantFieldInitializer"/>
+        <exclude name="TooFewBranchesForASwitchStatement"/>
+        <exclude name="TooFewBranchesForSwitch"/>
+        <exclude name="UseArrayListInsteadOfVector"/>
+        <exclude name="UseIOStreamsWithApacheCommonsFileItem"/>
+    </rule>
+
+    <rule ref="category/java/bestpractices.xml/PrimitiveWrapperInstantiation"/>
+    <rule ref="category/java/bestpractices.xml/ReplaceEnumerationWithIterator"/>
+    <rule ref="category/java/bestpractices.xml/ReplaceHashtableWithMap"/>
+    <rule ref="category/java/bestpractices.xml/ReplaceJavaUtilVector"/>
+    <rule ref="category/java/bestpractices.xml/UseCollectionIsEmpty"/>
+</ruleset>

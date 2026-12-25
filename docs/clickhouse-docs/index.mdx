@@ -91,6 +91,7 @@ Java Client was developed far back in 2015. Its codebase became very hard to mai
 - **Decimal** — `SET output_format_decimal_trailing_zeros=1` in 21.9+ for consistency.
 - **Enum** — can be treated as both string and integer.
 - **UInt64** — mapped to `long` in client-v1.
+- **JSON** — client-v1 does not support `JSON`. In a `RowBinary` format, for example in the V1 JDBC driver, it reads a `JSON` value as a `String`, and the server writes the value as a string only with `output_format_binary_write_json_as_string=1`. With the default settings, the result has wrong values and can have extra rows ([#3585](https://github.com/ClickHouse/clickhouse-java/issues/3585)). The read can fail at the end of the result, or it gives no error. To read the JSON text, set `output_format_binary_write_json_as_string=1` in the client option `custom_settings`, in a `SETTINGS` clause of the query, or in the settings of the user. For client-v2, see [Data Types](/integrations/language-clients/java/client#data-types).
 </Info>
 
 ### Features {#features}
@@ -229,4 +230,4 @@ Set these loggers in the logging configuration of the application. A level set e
 | `org.apache.hc.client5.http.headers`<br/>`com.clickhouse.shaded.org.apache.hc.client5.http.headers`<br/>`com.clickhouse.client.internal.org.apache.hc.client5.http.headers` | `INFO` or higher; never `DEBUG` in production | Apache HttpClient header logger, under its plain name and its names in the shaded artifacts. At `DEBUG`, it writes all request and response headers, including the credentials in `Authorization` and `X-ClickHouse-Key` (see [HTTP wire logs](#http-wire-logs)). |
 | `org.apache.hc.client5.http.wire` | No need to set it | Apache HttpClient wire logger. The client never writes to it, at any level (see [HTTP wire logs](#http-wire-logs)). |
 
-[Changelog](https://github.com/ClickHouse/clickhouse-java/blob/main/CHANGELOG.md)
+[Changelog](https://github.com/ClickHouse/clickhouse-java/releases)

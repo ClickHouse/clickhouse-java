@@ -134,7 +134,7 @@ The [com.clickhouse.client.api.Client](/client-v2/src/main/java/com/clickhouse/c
 - Read, write, and command operations
 - Getting a table schema (`getTableSchema`) and creating binary format readers (`newBinaryFormatReader`)
 - Registering POJOs (`register`) for read and insert operations
-- Manipulating active sessions and cancelling in-flight requests (`cancelTransportRequest`)
+- Manipulating active sessions, cancelling in-flight requests (`cancelTransportRequest`), and stopping queries on the server (`killQuery`)
 - Updating user credentials, roles, client name, and timeouts at runtime
 
 Each `Client` instance is thread-safe and manages the state required to execute requests:
@@ -504,10 +504,12 @@ See [integration-testing.md — Configuration](integration-testing.md#configurat
 | Scenario                    | Property(ies)                                         | Builder methods                                      |
 |-----------------------------|------------------------------------------------------|------------------------------------------------------|
 | HTTPS with public CA        | -                                                    | `addEndpoint("https://host:8443")`                   |
-| Self-signed server cert     | `root_certificate`                                   | `setRootCertificate("/path/to/ca.crt")`              |
-| mTLS (client certificate)   | `ssl_auth`, `client_certificate`, `client_key`       | `useSSLAuthentication(true)`, `setClientCertificate(...)`, `setClientKey(...)` |
-| Trust store (JKS/PKCS12)    | `ssl_trust_store`, `ssl_trust_store_password`        | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
-| HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `setProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
+| Self-signed server cert     | `sslrootcert`                                        | `setRootCertificate("/path/to/ca.crt")`              |
+| Server verification mode    | `ssl_mode` (`STRICT` by default)                     | `setSSLMode(SSLMode.STRICT)`                         |
+| mTLS (client certificate)   | `sslcert`, `ssl_key`                                 | `setClientCertificate(...)`, `setClientKey(...)`     |
+| SSL authentication (the server authenticates the user with the client certificate) | `ssl_authentication`, `user`, `sslcert`, `ssl_key` | `useSSLAuthentication(true)`, `setUsername(...)`, `setClientCertificate(...)`, `setClientKey(...)` |
+| Trust store (JKS/PKCS12)    | `trust_store`, `key_store_password`                  | `setSSLTrustStore(...)`, `setSSLTrustStorePassword(...)` |
+| HTTP proxy                  | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user`, `proxy_password` | `addProxy(ProxyType.HTTP, host, port)`, `setProxyCredentials(user, password)` |
 
 See [SSLExamples](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/SSLExamples.java) for a runnable walkthrough and [authentication.md](authentication.md) for full details. See also [integration-testing.md — Test Environment](integration-testing.md#test-environment) for testing across protocols, hosts, and ClickHouse versions.
 
@@ -699,12 +701,30 @@ The `Client` has built-in support for retrying requests that fail due to *transi
 
 **Stale Connection:** when connection in the pool is not used for a long time server can close it and next request that uses such a connection will fail. Usually it is `NoHttpResponse` error. Use `ClientFaultCause.NoHttpResponse` to retry on such errors. Usually TCP keepalive doesn't solve the problem because TCP will not check connection in hours and OS configuration would be needed to change this time period.
 
+**A retry can run a write two times.** `NoHttpResponse` (in the default list) means that the client sent the request and got no response. The server can have run the request already, for example when the connection closed after the server got the request. A retry then sends the statement again: a mutation such as `ALTER TABLE ... UPDATE v = v + 1` runs two times, and an `INSERT` stores its rows two times (a table that deduplicates inserts, for example a `Replicated*MergeTree` table, drops the same block). Other failures in the default list can also come after the server got the request: a `502` or `503` response of a proxy (the client reports it as `ConnectTimeout`), and some `ServerRetryable` errors, for example `319` (`UNKNOWN_STATUS_OF_INSERT`). The same applies to `SocketTimeout` and `ServerTimeoutExceeded` when they are in the list. An `INSERT` that failed can also have stored a part of its rows (the blocks written before the failure), and a retry sends all rows again. So, for an operation that must not run two times, turn off all its retries in the operation settings, not only some causes. The value must be a `List<ClientFaultCause>`, and it replaces the client list for that operation:
+
+```java
+import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.ClientFaultCause;
+import com.clickhouse.client.api.command.CommandSettings;
+import java.util.Collections;
+import java.util.UUID;
+
+CommandSettings settings = new CommandSettings();
+settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+        Collections.singletonList(ClientFaultCause.None));
+settings.setQueryId(UUID.randomUUID().toString()); // to find the outcome after a failure
+client.execute("ALTER TABLE events UPDATE v = v + 1 WHERE id = 1", settings).get();
+```
+
+`ClientFaultCause.None` also stops the client from sending the request to the next endpoint; `retry=0` does not when the client has more than one endpoint. The operation then fails with the first error (for example `ConnectionInitiationException` caused by `NoHttpResponseException`), which does not tell whether the statement ran. Before you run it again, find its outcome by its query id in `system.processes` and `system.query_log`: set the query id before the call, as in the example (without one, and without `Client.Builder#setQueryIdGenerator`, a `ConnectionInitiationException` has no query id). For a mutation (with the default `mutations_sync=0`), `QueryFinish` in `system.query_log` means only that the server queued it: check `is_done` and `latest_fail_reason` in `system.mutations` (it has no query id: find the row by `database`, `table`, `command` and `create_time`). The server writes `system.query_log` with a delay (`SYSTEM FLUSH LOGS` writes it at once), and on a cluster each replica has its own log (`clusterAllReplicas`), so a missing row alone does not prove that the statement did not run. An exception in `system.query_log` does not prove that an `INSERT` stored no rows: check the table, or send the insert again with the same `insert_deduplication_token` on a table with deduplication (the server drops the block only while the first one is in the deduplication window of the table). `InsertSettings` takes the same option for the insert methods.
+
 **Configuring Retries:**
 
 | Property                  | Builder Method                         | Purpose                                                    |
 |---------------------------|----------------------------------------|------------------------------------------------------------|
-| `retry`                   | `.setRetryOnFailure(int)`              | Max automatic retries for retriable (not user/SQL) errors. |
-| `client_retry_on_failures`| `.setRetryOnFailureFor(ClientFaultCause...)` | Select which failure types will be retried.                |
+| `retry`                   | `.setMaxRetries(int)`              | Max automatic retries for retriable (not user/SQL) errors. |
+| `client_retry_on_failures`| `.retryOnFailures(ClientFaultCause...)` | Select which failure types will be retried.                |
 
 Example:
 
@@ -715,8 +735,8 @@ import com.clickhouse.client.api.ClientFaultCause;
 public Client.Builder createResilientClient() {
     return new Client.Builder()
         .addEndpoint("http://localhost:8123")
-        .setRetryOnFailure(5)
-        .setRetryOnFailureFor(
+        .setMaxRetries(5)
+        .retryOnFailures(
             ClientFaultCause.NoHttpResponse,       // stale connection problem
             ClientFaultCause.ConnectTimeout,       // server did not accept connection
             ClientFaultCause.ServerRetryable       // transient HTTP 5xx errors, server overload
@@ -738,7 +758,7 @@ void doSync() {
         // ... client request ...
     } catch (ServerException e) {
         if (e.isRetriable()) {
-            // Retry logic: safe to reattempt
+            // A new attempt can help; a write can run two times (see Retry Policy)
             // (Most users should use the client's built-in retry mechanism instead)
         } else {
             // Not retriable: fail/abort or escalate
@@ -754,12 +774,14 @@ void doSync() {
 
 See [`ClientFaultCause`](../client-v2/src/main/java/com/clickhouse/client/api/ClientFaultCause.java) for the full set.
 
+A retriable error can go away on a new attempt, but a new attempt is not always safe for a write: after a connection-level failure or an error such as `319` (`UNKNOWN_STATUS_OF_INSERT`), the server can have run the write already. See "A retry can run a write two times" in [Retry Policy](#retry-policy).
+
 > **Note:** Retries are never triggered for application errors (bad SQL, type mismatch), authentication failures, or client-side value validation errors.
 
 #### Tuning retry logic
 
 - Use a higher retry count in long-running ingestion or ETL jobs, but stick to fewer retries for user-facing APIs (to avoid delays).
-- You may override `retry` and `client_retry_on_failures` **per query** via `setOption("retry", ...)` and `setOption("client_retry_on_failures", ...)`.
+- You may override `retry` and `client_retry_on_failures` **per query** via `setOption("retry", ...)` and `setOption("client_retry_on_failures", ...)` (the value of `client_retry_on_failures` is a `List<ClientFaultCause>`).
 
 #### Negative test: Making sure unrecoverable errors are not retried
 
@@ -944,6 +966,10 @@ public void streamEvents(Client client) throws Exception {
 
 > **Reader schema source.** The one-argument `client.newBinaryFormatReader(response)` only works when the format carries its own schema (e.g. `RowBinaryWithNamesAndTypes`, `Native`). For a plain `RowBinary` stream, which has no embedded column names/types, use the two-argument overload `client.newBinaryFormatReader(response, schema)` and pass a `TableSchema`, or the reader cannot decode the rows.
 
+### Closing a response before the end
+
+If the application closes a `QueryResponse` before it reads all rows, the client reads the rest of the response and discards it, so that the pool can use the HTTP connection again. The same applies to `close()` of the reader, of the `InputStream` of the response, and of `Records`. The server does not stop the query, so for a large result `close()` can take as long as the full query. To prevent this, add `LIMIT` to the query, set a limit on the server (`max_result_rows` with `result_overflow_mode = 'break'`, or `QuerySettings#setMaxExecutionTime`), or call `Client#killQuery` from another thread while `close()` of the response or reader runs (not with `wait_end_of_query`, which `queryRecords` uses). See [Closing a Response Before the End](https://clickhouse.com/docs/integrations/language-clients/java/client#closing-a-response-before-the-end) in the official documentation.
+
 ### Direct InputStream access
 
 Sometimes it is more efficient to read data without materializing to any of the structures. For example, backend may request data in `JSONEachRow` format and stream it back to backend client (query should be well-designed to avoid
@@ -1001,8 +1027,8 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 |---------|-------------|----------|
 | Bad SQL, unknown column, placeholder type mismatch, missing table | `ServerException` (e.g. code `60` table-not-found) | **Not retryable** — a retry produces the same error. Inspect `getCode()` and fix the query. |
 | Server aborted an excessively heavy query | `ServerException` code `159` (`TIMEOUT_EXCEEDED`) | The query exceeded `max_execution_time`. Raise the limit or optimize the query; do not retry unconditionally. The client does not retry it by default; add the `ServerTimeoutExceeded` fault cause to `client_retry_on_failures` to retry it. |
-| Transport connect/read timeout | `DataTransferException` / timeout | Often transient. A read is idempotent, so re-running the whole query is safe. |
-| Connection dropped **mid-stream** (after you began iterating) | `DataTransferException` while reading | You cannot resume from the middle — some rows were already consumed. Close the `QueryResponse` and re-run the entire query. Make consumers tolerant of re-reading from the start. |
+| Transport connect/read timeout before response headers | `ConnectionInitiationException` / `DataTransferException` | Often transient. A read is idempotent, so re-running the whole query is safe. |
+| Connection dropped or timed out **mid-stream** (after you began iterating) | `ClientException` (or `IOException` on `QueryResponse#getInputStream()`) | You cannot resume from the middle — some rows were already consumed. Close the `QueryResponse` and re-run the entire query. Make consumers tolerant of re-reading from the start. |
 
 See [integration-testing.md — Fetching Data](integration-testing.md#fetching-data) for read-path test scenarios to cover (data types, formats, failure handling).
 
@@ -1171,13 +1197,13 @@ See the [Error model](#error-model) for the exception hierarchy and how to unwra
 |---------|-------------|----------|
 | Type mismatch, missing/extra column, quota exceeded, read-only table | `ServerException` | Mostly **not retryable** (schema errors). Fix the payload or schema. Check `isRetryable()` before retrying. |
 | Transient server condition (too-many-parts `252`, memory limit `241`, network `210`, ...) | `ServerException` with `isRetryable() == true` | The built-in `retry` policy already re-sends. See the caveat below before relying on it. |
-| Timeout/drop **after** the server received the body | `ServerException` code `319` (`UNKNOWN_STATUS_OF_INSERT`) or transport error | **Ambiguous** — you cannot tell whether the insert committed. Treat as "maybe written" and rely on a deduplication token so a safe re-insert cannot double-write. |
+| Timeout/drop **after** the server received the body | `ServerException` code `319` (`UNKNOWN_STATUS_OF_INSERT`) or transport error | **Ambiguous** — you cannot tell whether the insert committed. Treat as "maybe written" and rely on a deduplication token so a safe re-insert cannot double-write. The client retries `319` and a lost response by default: turn off the retries of the insert if the table does not deduplicate (see [Retry Policy](#retry-policy)). |
 
 **Retrying an insert re-sends the whole payload — this is the key difference from reads.** On a retry the client calls `DataStreamWriter.onRetry()` and then re-invokes `onOutput(...)`, so your data source must be **replayable**:
 
 - A one-shot `InputStream`, a drained queue, or a consumed iterator **cannot be re-read** — the retry either fails or sends truncated data. Buffer the batch in memory, hand the client a rewindable source, or implement `onRetry()` to reset your stream.
 - Even a successful retry can **duplicate rows** unless you set a stable `insert_deduplication_token` (see [Idempotency](#idempotency--deduplication-token) above) on a MergeTree-family table.
-- If retries are not safe for your source, disable them (`retry=0`) and handle re-submission at the application level with a dedup token.
+- If retries are not safe for your source, disable them (`client_retry_on_failures` set to `Collections.singletonList(ClientFaultCause.None)` in the `InsertSettings`, see [Retry Policy](#retry-policy)) and handle re-submission at the application level with a dedup token.
 ---
 
 ## Optimization
@@ -1485,6 +1511,8 @@ A [`Session`](../client-v2/src/main/java/com/clickhouse/client/api/Session.java)
 
 > **Note on sessions behind a load balancer:** Using sessions behind a load balancer requires **server affinity** (sticky sessions). A session is pinned to a specific ClickHouse node; if a session-bound request is routed to a different node, it will fail. See the [Sessions example](../examples/client-v2/src/main/java/com/clickhouse/examples/client_v2/Sessions.java).
 
+> **Note on timeouts and cancels:** a socket timeout and `cancelTransportRequest` do not stop the query on the server, and the session stays locked (`SESSION_IS_LOCKED`) until the query ends. See [Sessions](https://clickhouse.com/docs/integrations/language-clients/java/client#sessions) for how to free the session.
+
 ---
 
 ## Observability & Monitoring
@@ -1522,10 +1550,11 @@ This is the shared exception reference used by the read ([Step 6](#step-6--read-
 | Exception | Meaning | Typical cause |
 |-----------|---------|---------------|
 | [`ServerException`](../client-v2/src/main/java/com/clickhouse/client/api/ServerException.java) | ClickHouse rejected the request | Bad SQL, type mismatch, missing table; inspect `getCode()` for the CH error code, `isRetryable()`, and `getQueryId()` |
-| [`ClientException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientException.java) | Client-side failure | Serialization, reader/writer, or usage error |
+| [`ClientException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientException.java) | Client-side or response-reading failure | Serialization, format reader/writer, mid-stream response read failure, or usage error |
 | [`ClientMisconfigurationException`](../client-v2/src/main/java/com/clickhouse/client/api/ClientMisconfigurationException.java) | Invalid configuration | Mixed auth mechanisms; runtime mechanism switch |
-| [`ConnectionInitiationException`](../client-v2/src/main/java/com/clickhouse/client/api/ConnectionInitiationException.java) | Could not establish a connection | Wrong endpoint, TLS handshake, proxy failure |
-| [`DataTransferException`](../client-v2/src/main/java/com/clickhouse/client/api/DataTransferException.java) | Failure while streaming the request/response body | Dropped connection mid-transfer |
+| [`ConnectionInitiationException`](../client-v2/src/main/java/com/clickhouse/client/api/ConnectionInitiationException.java) | Could not establish a connection | Wrong endpoint, connect/pool timeout, stale connection |
+| [`DataTransferException`](../client-v2/src/main/java/com/clickhouse/client/api/DataTransferException.java) | I/O failure while sending the request or awaiting response headers | Socket timeout or broken pipe during request execution |
+| [`TransportException`](../client-v2/src/main/java/com/clickhouse/client/api/TransportException.java) | Transport-protocol failure | TLS/SSL handshake or framing failure (`SSLException`) |
 
 ```java
 import com.clickhouse.client.api.Client;

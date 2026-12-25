@@ -21,8 +21,11 @@ import java.net.SocketTimeoutException;
 import java.sql.*;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -390,9 +393,21 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
     }
 
     protected void handleSocketTimeoutException(Exception e) {
-        if (e.getCause() instanceof SocketTimeoutException || e instanceof SocketTimeoutException) {
+        if (hasCause(e, SocketTimeoutException.class)) {
             this.connection.onNetworkTimeout();
         }
+    }
+
+    static boolean hasCause(Throwable failure, Class<? extends Throwable> type) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable current = failure;
+        while (current != null && visited.add(current)) {
+            if (type.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     protected void throwOnExecutionTimeout(Exception e, String queryId) throws SQLTimeoutException {
@@ -566,7 +581,11 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
 
         // KILL QUERY must not run inside the same session as the query being canceled otherwise it will
         // cause "Session is locked by a concurrent client" (SESSION_IS_LOCKED) error.
-        QuerySettings cancelSettings = QuerySettings.merge(getLocalSettings(), new QuerySettings()).clearSession();
+        // KILL QUERY must not use the query ID of the statement settings: it is the ID of the query to stop,
+        // and the server rejects a second query with the same ID (QUERY_WITH_SAME_ID_IS_ALREADY_RUNNING).
+        // The query ID is removed, so the client query ID generator (or the server) gives KILL QUERY its own ID.
+        QuerySettings cancelSettings = QuerySettings.merge(getLocalSettings(), new QuerySettings()).clearSession()
+                .resetOption(ClientConfigProperties.QUERY_ID.getKey());
         final String queryId = lastQueryId;
         try (QueryResponse response = connection.getClient().query(String.format("KILL QUERY%sWHERE query_id = '%s'",
                 connection.onCluster ? " ON CLUSTER " + SQLUtils.enquoteIdentifier(connection.cluster, true) + ' ' : ' ',

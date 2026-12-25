@@ -1647,9 +1647,14 @@ public class SerializerUtils {
             throw new IllegalArgumentException("Cannot convert " + value + " to DateTime");
         }
 
-        ts *= BinaryStreamReader.BASES[scale];
-        if (nano > 0L) {
-            ts += nano / BinaryStreamReader.BASES[9 - scale];
+        try {
+            ts = Math.multiplyExact(ts, BinaryStreamReader.BASES[scale]);
+            if (nano > 0L) {
+                ts = Math.addExact(ts, nano / BinaryStreamReader.BASES[9 - scale]);
+            }
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException(
+                    "Value " + value + " is out of range for DateTime64(" + scale + ")", e);
         }
 
         BinaryStreamUtils.writeInt64(output, ts);

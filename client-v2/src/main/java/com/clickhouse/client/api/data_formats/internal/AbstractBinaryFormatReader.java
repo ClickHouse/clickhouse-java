@@ -525,6 +525,11 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
             if (value == null) {
                 return null;
             }
+            if ((componentType == float.class || componentType == double.class)
+                    && schema.getColumnByIndex(index).getDataType() == ClickHouseDataType.QBit) {
+                // getFloatArray and getDoubleArray convert the elements of a QBit vector of any element type.
+                return (T) dataTypeConverter.qbitToPrimitiveArray(value, componentType);
+            }
             if (value instanceof BinaryStreamReader.ArrayValue) {
                 BinaryStreamReader.ArrayValue array = (BinaryStreamReader.ArrayValue) value;
                 if (array.itemType.isPrimitive()) {

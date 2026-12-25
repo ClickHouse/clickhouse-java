@@ -21,9 +21,11 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,6 +45,7 @@ public class JdbcConfiguration {
     private static final String PREFIX_CLICKHOUSE = "jdbc:clickhouse:";
     private static final String PREFIX_CLICKHOUSE_SHORT = "jdbc:ch:";
     static final String USE_SSL_PROP = "ssl";
+    private static final String SSL_MODE_NONE = "none";
 
     private static final String PARSE_URL_CONN_URL_PROP = "connection_url";
     private static final Pattern PATTERN_HTTP_TOKEN = Pattern.compile(
@@ -50,6 +53,14 @@ public class JdbcConfiguration {
 
     static final String USER_DEFINED_PROPERTY_DESCRIPTION = "(User Defined)";
     private static final Map<String, String> PROPERTY_DESCRIPTIONS = propertyDescriptions();
+
+    /**
+     * The choices of the client and driver properties that have choices, as the arrays of
+     * {@link DriverPropertyInfo#choices}. They are made once, and all connections use the same arrays. The choices of
+     * {@code ssl_mode} also have the driver alias {@code none}, which the client does not accept.
+     */
+    private static final Map<ClientConfigProperties, String[]> CLIENT_PROPERTY_CHOICES = clientPropertyChoices();
+    private static final Map<DriverProperties, String[]> DRIVER_PROPERTY_CHOICES = driverPropertyChoices();
 
     private final boolean disableFrameworkDetection;
     private final Map<String, Class<?>> typeMap;
@@ -404,7 +415,7 @@ public class JdbcConfiguration {
 
         String sslMode = clientProperties.get(ClientConfigProperties.SSL_MODE.getKey());
         if (sslMode != null) {
-            if ("none".equalsIgnoreCase(sslMode)) {
+            if (SSL_MODE_NONE.equalsIgnoreCase(sslMode)) {
                 // JDBC drivers traditionally use 'none' for the no-verification SSL mode - alias it to 'trust'
                 clientProperties.put(ClientConfigProperties.SSL_MODE.getKey(), SSLMode.TRUST.name());
             } else {
@@ -436,6 +447,7 @@ public class JdbcConfiguration {
                 propertyInfo.description = PROPERTY_DESCRIPTIONS.get(clientProp.getKey());
                 propertyInfos.put(clientProp.getKey(), propertyInfo);
             }
+            propertyInfo.choices = CLIENT_PROPERTY_CHOICES.get(clientProp);
         }
 
         // Fill list of driver properties information, add not specified properties,
@@ -447,6 +459,7 @@ public class JdbcConfiguration {
                 propertyInfo.description = PROPERTY_DESCRIPTIONS.get(driverProp.getKey());
                 propertyInfos.put(driverProp.getKey(), propertyInfo);
             }
+            propertyInfo.choices = DRIVER_PROPERTY_CHOICES.get(driverProp);
         }
 
         listOfProperties = propertyInfos.values().stream().sorted(Comparator.comparing(o -> o.name)).collect(Collectors.toList());
@@ -461,6 +474,30 @@ public class JdbcConfiguration {
         ClientConfigPropertiesDescriptions.getDescriptions().forEach((p, d) -> descriptions.put(p.getKey(), d));
         DriverPropertiesDescriptions.getDescriptions().forEach((p, d) -> descriptions.put(p.getKey(), d));
         return Collections.unmodifiableMap(descriptions);
+    }
+
+    private static Map<ClientConfigProperties, String[]> clientPropertyChoices() {
+        Map<ClientConfigProperties, String[]> choices = new EnumMap<>(ClientConfigProperties.class);
+        for (ClientConfigProperties property : ClientConfigProperties.values()) {
+            List<String> values = new ArrayList<>(property.getChoices());
+            if (property == ClientConfigProperties.SSL_MODE) {
+                values.add(SSL_MODE_NONE);
+            }
+            if (!values.isEmpty()) {
+                choices.put(property, values.toArray(new String[0]));
+            }
+        }
+        return Collections.unmodifiableMap(choices);
+    }
+
+    private static Map<DriverProperties, String[]> driverPropertyChoices() {
+        Map<DriverProperties, String[]> choices = new EnumMap<>(DriverProperties.class);
+        for (DriverProperties property : DriverProperties.values()) {
+            if (!property.getChoices().isEmpty()) {
+                choices.put(property, property.getChoices().toArray(new String[0]));
+            }
+        }
+        return Collections.unmodifiableMap(choices);
     }
 
     /**

@@ -171,6 +171,7 @@ TOKEN_MGR_DECLS: {
     String cluster = null;
     String database = null;
     String table = null;
+    String tableIdentifier = null;
     String input = null;
     String compressAlgorithm = null;
     String compressLevel = null;
@@ -254,6 +255,7 @@ TOKEN_MGR_DECLS: {
         cluster = null;
         database = null;
         table = null;
+        tableIdentifier = null;
         input = null;
         compressAlgorithm = null;
         compressLevel = null;
@@ -286,7 +288,7 @@ TOKEN_MGR_DECLS: {
 
         if (s == null) {
             s = new ClickHouseSqlStatement(
-                sqlStmt, stmtType, cluster, database, table, input, compressAlgorithm, compressLevel, format, file, parameters, positions, settings, tempTables, valueGroups, funcUsed);
+                sqlStmt, stmtType, cluster, database, table, input, compressAlgorithm, compressLevel, format, file, parameters, positions, settings, tempTables, valueGroups, funcUsed, tableIdentifier);
         }
         
         // reset variables
@@ -306,6 +308,10 @@ TOKEN_MGR_DECLS: {
         }
 
         this.positions.put(keyword.toUpperCase(Locale.ROOT), builder.lastIndexOf(keyword));
+    }
+
+    void appendTableIdentifier(String part) {
+        tableIdentifier = tableIdentifier == null ? part : tableIdentifier + "." + part;
     }
 
     void addCustomKeywordPosition(String keyword, Token t) {
@@ -970,6 +976,7 @@ void databasePart(boolean record): { Token t; } {
             } else {
                 token_source.database = token_source.database + "." + part;
             }
+            token_source.appendTableIdentifier(t.image);
         }
     }
 }
@@ -979,6 +986,7 @@ void tablePart(boolean record): { Token t; } {
     {
         if (record && token_source.table == null) {
             token_source.table = ClickHouseSqlUtils.unescape(t.image);
+            token_source.appendTableIdentifier(t.image);
         }
     }
 }

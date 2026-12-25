@@ -29,6 +29,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,14 +61,13 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
                     "BinaryStreamReader returns EnumValue, POJO String setter cannot cast it"),
             new PojoKnownIssue("(Ambiguous)?Variant\\(.*Time.*", PojoReaderDataSetTest::isTimeValue,
                     "BinaryStreamReader returns LocalDateTime for Time/Time64 in a Variant"),
-            new PojoKnownIssue("(Ambiguous)?Variant\\(.*Time64.*", PojoReaderDataSetTest::isTimeWithAddedFraction,
-                    "BinaryStreamReader adds the fraction of a negative Time64 value in a Variant to the negative "
-                            + "seconds and returns LocalDateTime"),
             new PojoKnownIssue("(Ambiguous)?Variant\\(.*IPv6.*", PojoReaderDataSetTest::isMappedIpv4Address,
                     "BinaryStreamReader returns Inet4Address for IPv4-mapped IPv6 addresses in a Variant")
     ));
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as tested for the known issue check */
+    private final Set<String> unsupportedQBitTypes = ConcurrentHashMap.newKeySet();
     private final Set<PojoKnownIssue> matchedIssues = ConcurrentHashMap.newKeySet();
 
     private ClickHouseVersion serverVersion;
@@ -114,7 +114,9 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
 
     @Test(groups = {"integration"}, dependsOnMethods = "testReadDataSetWithPojo", alwaysRun = true)
     public void testKnownIssuesAreCurrent() {
-        if (!testedTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
+        Set<String> coveredTypes = new HashSet<>(testedTypes);
+        coveredTypes.addAll(unsupportedQBitTypes);
+        if (!coveredTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
             throw new SkipException("Not all data sets were read, cannot tell whether known issues still happen");
         }
         List<String> fixed = new ArrayList<>();
@@ -131,6 +133,13 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
     private void runPojoReadTest(DataSetEntry entry, DataSetPojo pojo, boolean trackKnownIssues) throws Exception {
         if (TIME_TYPE.matcher(entry.getType()).find() && serverVersion.check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
+        }
+        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
+        if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
+            if (trackKnownIssues) {
+                unsupportedQBitTypes.add(entry.getType());
+            }
+            throw new SkipException(entry.getType() + " requires ClickHouse " + qbitVersion + "+");
         }
 
         DataTypeGenerator generator = GenerateTestDataSet.parseType(entry.getType());
@@ -199,16 +208,6 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
     private static boolean isTimeValue(Object expected, Object actual) {
         return expected instanceof Duration && actual instanceof LocalDateTime
                 && expected.equals(Duration.between(EPOCH, (LocalDateTime) actual));
-    }
-
-    private static boolean isTimeWithAddedFraction(Object expected, Object actual) {
-        if (!(expected instanceof Duration) || !((Duration) expected).isNegative()
-                || !(actual instanceof LocalDateTime)) {
-            return false;
-        }
-        Duration magnitude = ((Duration) expected).negated();
-        return Duration.ofSeconds(-magnitude.getSeconds(), magnitude.getNano())
-                .equals(Duration.between(EPOCH, (LocalDateTime) actual));
     }
 
     private static boolean isMappedIpv4Address(Object expected, Object actual) {
