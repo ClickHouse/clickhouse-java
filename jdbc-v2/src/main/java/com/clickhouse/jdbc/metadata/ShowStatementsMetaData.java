@@ -70,6 +70,9 @@ final class ShowStatementsMetaData {
     // UNKNOWN_TABLE, UNKNOWN_DATABASE, ACCESS_DENIED, DATALAKE_DATABASE_ERROR
     private static final Set<Integer> SKIPPED_OBJECT_ERROR_CODES = new HashSet<>(Arrays.asList(60, 81, 497, 736));
 
+    // UNSUPPORTED_METHOD
+    private static final int PARAMETERIZED_VIEW_ERROR_CODE = 1;
+
     // DESCRIBE indents named tuple elements on new lines when print_pretty_type_names is enabled. The setting is not
     // changed in the query because readonly=1 users cannot change settings.
     private static final Pattern PRETTY_TYPE_OPENING = Pattern.compile("\\(\n *");
@@ -144,7 +147,7 @@ final class ShowStatementsMetaData {
                 try {
                     records.addAll(describeTable(table[0], table[1], columnNameMatcher));
                 } catch (SQLException e) {
-                    if (!isSkippedObjectError(e)) {
+                    if (!isSkippedObjectError(e) && !isParameterizedViewError(table[2], e)) {
                         throw e;
                     }
                     // skipped: not logged
@@ -344,6 +347,15 @@ final class ShowStatementsMetaData {
      */
     private static boolean isSkippedObjectError(SQLException e) {
         return SKIPPED_OBJECT_ERROR_CODES.contains(e.getErrorCode());
+    }
+
+    /**
+     * Returns true for the error of {@code DESCRIBE TABLE} for a parameterized view. The server cannot infer the columns
+     * without parameter values, and system.columns has no rows for such a view. The error code is generic, so only views
+     * are checked.
+     */
+    private static boolean isParameterizedViewError(String engine, SQLException e) {
+        return "View".equals(engine) && e.getErrorCode() == PARAMETERIZED_VIEW_ERROR_CODE;
     }
 
     /**
