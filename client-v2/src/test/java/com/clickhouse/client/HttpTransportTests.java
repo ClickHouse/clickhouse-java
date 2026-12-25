@@ -24,6 +24,7 @@ import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
 import com.clickhouse.client.api.internal.ServerSettings;
+import com.clickhouse.client.api.internal.SslContextProvider;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
@@ -35,6 +36,7 @@ import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
 import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
+import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
@@ -408,6 +410,55 @@ public class HttpTransportTests extends BaseIntegrationTest {
             e.printStackTrace();
             Assert.fail(e.getMessage());
         }
+    }
+
+    @Test(groups = { "integration" })
+    public void testSecureConnectionUsesTls13() throws Exception {
+        String[] jdkProtocols = SSLContext.getDefault().getDefaultSSLParameters().getProtocols();
+        if (jdkProtocols == null || !Arrays.asList(jdkProtocols).contains("TLSv1.3")) {
+            throw new SkipException("TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
+        }
+
+        ClickHouseNode secureServer = getSecureServer(ClickHouseProtocol.HTTP);
+        SslContextProvider.Builder sslContextBuilder = new SslContextProvider().builder();
+        String endpoint;
+        if (isCloud()) {
+            endpoint = "https://" + secureServer.getHost() + ":" + secureServer.getPort();
+        } else {
+            endpoint = "https://localhost:" + secureServer.getPort();
+            sslContextBuilder.rootCertificate("containers/clickhouse-server/certs/localhost.crt");
+        }
+        SSLContext baseContext = sslContextBuilder.build();
+        Assert.assertTrue(Arrays.asList(baseContext.getDefaultSSLParameters().getProtocols()).contains("TLSv1.3"),
+                "Default TLS versions of the SSL context of SslContextProvider: "
+                        + Arrays.toString(baseContext.getDefaultSSLParameters().getProtocols()));
+
+        SocketRecordingSSLContext sslContext = new SocketRecordingSSLContext(baseContext);
+        try (Client client = new Client.Builder()
+                .addEndpoint(endpoint)
+                .setUsername("default")
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setSSLContext(sslContext)
+                .build()) {
+            ClickHouseVersion serverVersion = ClickHouseVersion.of(
+                    client.queryAll("SELECT version()").get(0).getString(1));
+            if (serverVersion.isOlderThan("22.8")) {
+                throw new SkipException("TLS 1.3 is not expected from ClickHouse " + serverVersion);
+            }
+            Assert.assertEquals(client.queryAll("SELECT 1").get(0).getString(1), "1");
+        }
+
+        int handshakes = 0;
+        for (SSLSocket socket : sslContext.getSockets()) {
+            String protocol = socket.getSession().getProtocol();
+            if ("NONE".equals(protocol)) {
+                continue;
+            }
+            handshakes++;
+            Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
+        }
+        Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake");
     }
 
     @Test(groups = { "integration" })
@@ -1109,7 +1160,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     @Test(groups = { "integration" }, dataProvider = "testPasswordAuthenticationProvider", dataProviderClass = HttpTransportTests.class)
-    public void testPasswordAuthentication(String identifyWith, String identifyBy, boolean failsWithHeaders) throws Exception {
+    public void testPasswordAuthentication(String identifyWith, String identifyBy, String failsWithHeadersOnVersions) throws Exception {
         if (isCloud()) {
             return; // Current test is working only with local server because of self-signed certificates.
         }
@@ -1139,19 +1190,25 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     Assert.fail("Failed to authenticate", e);
                 }
 
-                if (failsWithHeaders) {
-                    try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost",server.getPort(), false)
-                            .setUsername(user)
-                            .setPassword(identifyBy)
-                            .useHTTPBasicAuth(false)
-                            .build()) {
+                String serverVersion = adminClient.queryAll("SELECT version()").get(0).getString(1);
+                boolean failsWithHeaders = ClickHouseVersion.of(serverVersion).check(failsWithHeadersOnVersions);
+                try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost",server.getPort(), false)
+                        .setUsername(user)
+                        .setPassword(identifyBy)
+                        .useHTTPBasicAuth(false)
+                        .build()) {
 
-                        Assert.expectThrows(ClientException.class, () ->
+                    if (failsWithHeaders) {
+                        ClientException error = Assert.expectThrows(ClientException.class, () ->
                                 client.queryAll("SELECT user()").get(0).getString(1));
-
-                    } catch (Exception e) {
-                        Assert.fail("Unexpected exception", e);
+                        ServerException serverException = findServerException(error);
+                        Assert.assertNotNull(serverException, "Expected ServerException in cause chain");
+                        Assert.assertEquals(serverException.getCode(), 516);
+                    } else {
+                        Assert.assertEquals(client.queryAll("SELECT user()").get(0).getString(1), user);
                     }
+                } catch (Exception e) {
+                    Assert.fail("Unexpected exception", e);
                 }
             } finally {
                 adminClient.execute("DROP USER IF EXISTS " + user).get().close();
@@ -1162,14 +1219,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "testPasswordAuthenticationProvider")
     public static Object[][] testPasswordAuthenticationProvider() {
         return new Object[][] {
-                { "plaintext_password", "password", false},
-                { "plaintext_password", "", false },
-                { "plaintext_password", "S3Cr=?t", true},
-                { "plaintext_password", "123§", true },
-                { "sha256_password", "password", false },
-                { "sha256_password", "123§", true },
-                { "sha256_password", "S3Cr=?t", true},
-                { "sha256_password", "S3Cr?=t", false},
+                { "plaintext_password", "password", null },
+                { "plaintext_password", "", null },
+                { "plaintext_password", "S3Cr=?t", "(,27.1)" },
+                { "plaintext_password", "123§", "(,)" },
+                { "sha256_password", "password", null },
+                { "sha256_password", "123§", "(,)" },
+                { "sha256_password", "S3Cr=?t", "(,27.1)" },
+                { "sha256_password", "S3Cr?=t", null },
         };
     }
 

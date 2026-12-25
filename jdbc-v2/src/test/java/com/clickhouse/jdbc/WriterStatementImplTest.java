@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 @Test(groups = {"integration"})
 public class WriterStatementImplTest extends JdbcIntegrationTest {
@@ -1404,7 +1405,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
     public void testInsertIntoTableNamedByStatement(String parser, String target, String[] databases,
                                                     String[] tables, String error) throws SQLException {
         String suffix = UUID.randomUUID().toString().replace('-', '_');
-        String sql = "INSERT INTO " + String.format(target, suffix) + " VALUES (?)";
+        UnaryOperator<String> name = template -> String.format(template, suffix).replace("wq", getDatabase() + "_wq");
+        String sql = "INSERT INTO " + name.apply(target) + " VALUES (?)";
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
         properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
@@ -1412,13 +1414,13 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         try (Connection connection = getJdbcConnection(properties); Statement stmt = connection.createStatement()) {
             try {
                 for (String database : databases) {
-                    stmt.execute("CREATE DATABASE " + String.format(database, suffix) + onCluster());
+                    stmt.execute("CREATE DATABASE " + name.apply(database) + onCluster());
                 }
                 int tablesInTestDatabase = 0;
                 for (int i = 0; i < tables.length; i++) {
                     String table = tables[i];
                     boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
-                    stmt.execute("CREATE TABLE " + String.format(table, suffix) + (inOtherDatabase ? onCluster() : "")
+                    stmt.execute("CREATE TABLE " + name.apply(table) + (inOtherDatabase ? onCluster() : "")
                             + (i == 0 ? " (id Int32)" : " (id Int64)") + " ORDER BY ()");
                     if (!inOtherDatabase) {
                         tablesInTestDatabase++;
@@ -1446,7 +1448,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                 }
 
                 for (int i = 0; i < tables.length; i++) {
-                    String table = String.format(tables[i], suffix);
+                    String table = name.apply(tables[i]);
                     try (ResultSet rs = stmt.executeQuery("SELECT count() FROM " + table)) {
                         Assert.assertTrue(rs.next());
                         Assert.assertEquals(rs.getLong(1), error == null && i == 0 ? 1L : 0L, sql + " -> " + table);
@@ -1455,11 +1457,11 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             } finally {
                 for (String table : tables) {
                     if (Arrays.stream(databases).noneMatch(d -> table.startsWith(d + "."))) {
-                        stmt.execute("DROP TABLE IF EXISTS " + String.format(table, suffix));
+                        stmt.execute("DROP TABLE IF EXISTS " + name.apply(table));
                     }
                 }
                 for (String database : databases) {
-                    stmt.execute("DROP DATABASE IF EXISTS " + String.format(database, suffix) + onCluster());
+                    stmt.execute("DROP DATABASE IF EXISTS " + name.apply(database) + onCluster());
                 }
             }
         }
