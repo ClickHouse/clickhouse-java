@@ -507,21 +507,21 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        setParameterValue(parameterIndex, DataTypeUtils.toLocalDate(x, tz));
+        setParameterValue(parameterIndex, x == null ? null : DataTypeUtils.toLocalDate(x, tz));
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        setParameterValue(parameterIndex, DataTypeUtils.toLocalTime(x, tz));
+        setParameterValue(parameterIndex, x == null ? null : DataTypeUtils.toLocalTime(x, tz));
     }
 
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         ensureOpen();
         TimeZone tz = (cal == null ? defaultCalendar : cal).getTimeZone();
-        setParameterValue(parameterIndex, DataTypeUtils.toZonedDateTime(x, tz));
+        setParameterValue(parameterIndex, x == null ? null : DataTypeUtils.toZonedDateTime(x, tz));
     }
 
     @Override
