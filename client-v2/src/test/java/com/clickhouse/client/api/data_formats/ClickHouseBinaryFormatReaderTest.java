@@ -1,11 +1,13 @@
 package com.clickhouse.client.api.data_formats;
 
+import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.format.BinaryStreamUtils;
 import org.testng.Assert;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.io.ByteArrayInputStream;
@@ -15,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
@@ -932,5 +935,104 @@ public class ClickHouseBinaryFormatReaderTest {
                 new BinaryStreamReader.DefaultByteBufferAllocator());
 
         Assert.assertThrows(EOFException.class, () -> reader.readRecord(new LinkedHashMap<>()));
+    }
+
+    @DataProvider(name = "truncatedHugeStringLengths")
+    public static Object[][] truncatedHugeStringLengths() {
+        return new Object[][] {
+                {Integer.MAX_VALUE},
+                {1 << 30},
+        };
+    }
+
+    @Test(dataProvider = "truncatedHugeStringLengths")
+    public void testRowBinaryTruncatedHugeStringHeaderThrowsClientException(int claimedLength) throws IOException {
+        QuerySettings querySettings = new QuerySettings().setUseTimeZone("UTC");
+
+        // Truncated column name
+        ByteArrayOutputStream nameOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(nameOut, 1);
+        BinaryStreamUtils.writeVarInt(nameOut, claimedLength);
+        nameOut.write(new byte[] {'a', 'b'});
+        ClientException nameEx = Assert.expectThrows(ClientException.class,
+                () -> new RowBinaryWithNamesAndTypesFormatReader(new ByteArrayInputStream(nameOut.toByteArray()),
+                        querySettings, new BinaryStreamReader.CachingByteBufferAllocator()));
+        Assert.assertTrue(nameEx.getCause() instanceof EOFException, "Unexpected cause: " + nameEx.getCause());
+
+        // Truncated column type
+        ByteArrayOutputStream typeOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(typeOut, 1);
+        BinaryStreamUtils.writeString(typeOut, "s");
+        BinaryStreamUtils.writeVarInt(typeOut, claimedLength);
+        typeOut.write(new byte[] {'a', 'b'});
+        ClientException typeEx = Assert.expectThrows(ClientException.class,
+                () -> new RowBinaryWithNamesAndTypesFormatReader(new ByteArrayInputStream(typeOut.toByteArray()),
+                        querySettings, new BinaryStreamReader.CachingByteBufferAllocator()));
+        Assert.assertTrue(typeEx.getCause() instanceof EOFException, "Unexpected cause: " + typeEx.getCause());
+    }
+
+    @Test(dataProvider = "truncatedHugeStringLengths")
+    public void testRowBinaryTruncatedHugeStringValueDoesNotOom(int claimedLength) throws IOException {
+        QuerySettings querySettings = new QuerySettings().setUseTimeZone("UTC");
+
+        // 17-byte single-column RowBinaryWithNamesAndTypes response
+        ByteArrayOutputStream singleColOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(singleColOut, 1);
+        BinaryStreamUtils.writeString(singleColOut, "s");
+        BinaryStreamUtils.writeString(singleColOut, "String");
+        BinaryStreamUtils.writeVarInt(singleColOut, claimedLength);
+        singleColOut.write(new byte[] {'a', 'b'});
+        RowBinaryWithNamesAndTypesFormatReader singleColReader = new RowBinaryWithNamesAndTypesFormatReader(
+                new ByteArrayInputStream(singleColOut.toByteArray()),
+                querySettings, new BinaryStreamReader.CachingByteBufferAllocator());
+        Assert.assertNull(singleColReader.next());
+
+        // Two-column RowBinaryWithNamesAndTypes response truncated in second column
+        ByteArrayOutputStream twoColOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(twoColOut, 2);
+        BinaryStreamUtils.writeString(twoColOut, "id");
+        BinaryStreamUtils.writeString(twoColOut, "s");
+        BinaryStreamUtils.writeString(twoColOut, "Int32");
+        BinaryStreamUtils.writeString(twoColOut, "String");
+        BinaryStreamUtils.writeInt32(twoColOut, 1);
+        BinaryStreamUtils.writeVarInt(twoColOut, claimedLength);
+        twoColOut.write(new byte[] {'a', 'b'});
+        RowBinaryWithNamesAndTypesFormatReader twoColReader = new RowBinaryWithNamesAndTypesFormatReader(
+                new ByteArrayInputStream(twoColOut.toByteArray()),
+                querySettings, new BinaryStreamReader.CachingByteBufferAllocator());
+        ClientException ex = Assert.expectThrows(ClientException.class, twoColReader::next);
+        Throwable root = ex;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        Assert.assertTrue(root instanceof EOFException, "Unexpected root cause: " + root);
+    }
+
+    @Test
+    public void testRowBinaryReadsLargeStringWithTrailingColumn() throws IOException {
+        byte[] payload = new byte[200000];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) ('a' + (i % 26));
+        }
+        String expected = new String(payload, StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(out, 2);
+        BinaryStreamUtils.writeString(out, "s");
+        BinaryStreamUtils.writeString(out, "trail");
+        BinaryStreamUtils.writeString(out, "String");
+        BinaryStreamUtils.writeString(out, "Int32");
+        BinaryStreamUtils.writeVarInt(out, payload.length);
+        out.write(payload);
+        BinaryStreamUtils.writeInt32(out, 4242);
+
+        QuerySettings querySettings = new QuerySettings().setUseTimeZone("UTC");
+        RowBinaryWithNamesAndTypesFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(
+                new ByteArrayInputStream(out.toByteArray()),
+                querySettings, new BinaryStreamReader.CachingByteBufferAllocator());
+        Assert.assertNotNull(reader.next());
+        Assert.assertEquals(reader.getString("s"), expected);
+        Assert.assertEquals(reader.getInteger("trail"), 4242);
+        Assert.assertNull(reader.next());
     }
 }
