@@ -495,62 +495,31 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, DataTypeUtils.toLocalDate(x, cal.getTimeZone()));
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            writer.setValue(parameterIndex, DataTypeUtils.toLocalDate(x, cal.getTimeZone()));
+        }
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
-        LocalTime value = DataTypeUtils.toLocalTime(x, cal.getTimeZone());
-        ClickHouseColumn column = timeColumn(parameterIndex);
-        writer.setValue(parameterIndex, column == null ? value : timeTicks(column, value));
-    }
-
-    private boolean hasColumn(int parameterIndex) {
-        return parameterIndex >= 1 && parameterIndex <= tableSchema.getColumns().size();
-    }
-
-    /**
-     * @return the column of the parameter (inside {@code SimpleAggregateFunction}) when its type is {@code Time} or
-     *         {@code Time64}, or {@code null}
-     */
-    private ClickHouseColumn timeColumn(int parameterIndex) {
-        if (!hasColumn(parameterIndex)) {
-            return null;
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            writer.setValue(parameterIndex, DataTypeUtils.toLocalTime(x, cal.getTimeZone()));
         }
-        ClickHouseColumn column = tableSchema.getColumns().get(parameterIndex - 1);
-        while (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
-            column = column.getNestedColumns().get(0);
-        }
-        switch (column.getDataType()) {
-            case Time:
-            case Time64:
-                return column;
-            default:
-                return null;
-        }
-    }
-
-    /**
-     * Returns a time of day as the value that the writer stores for a {@code Time} or {@code Time64} column: the
-     * number of seconds, or the number of ticks of the column scale. The digits below the scale are dropped, as the
-     * server does in a cast.
-     */
-    private static Object timeTicks(ClickHouseColumn column, LocalTime value) {
-        if (column.getDataType() == ClickHouseDataType.Time) {
-            return value.toSecondOfDay();
-        }
-        long ticks = value.toNanoOfDay();
-        for (int scale = column.getScale(); scale < 9; scale++) {
-            ticks /= 10;
-        }
-        return ticks;
     }
 
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         ensureOpen();
-        writer.setDateTime(parameterIndex, DataTypeUtils.toLocalDateTime(x, cal.getTimeZone()));
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            writer.setDateTime(parameterIndex, DataTypeUtils.toLocalDateTime(x, cal.getTimeZone()));
+        }
     }
 
     @Override
