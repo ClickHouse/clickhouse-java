@@ -142,7 +142,8 @@ public enum ClientConfigProperties {
     USE_HTTP_COMPRESSION("client.use_http_compression", Boolean.class, "false"),
 
     @ConfigDescription("Size in bytes of the buffer for uncompressed data in block compression and decompression (LZ4 and "
-            + "ZSTD).")
+            + "ZSTD). The client sends request blocks of at most 1 MiB (1048576) of uncompressed data, also when a larger "
+            + "value is set.")
     COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE("compression.lz4.uncompressed_buffer_size", Integer.class, String.valueOf(CompressedBlockOutputStream.UNCOMPRESSED_BUFF_SIZE)),
 
     @ConfigDescription("Compression method for the request data that the client sends. Choices: LZ4, ZSTD.")
