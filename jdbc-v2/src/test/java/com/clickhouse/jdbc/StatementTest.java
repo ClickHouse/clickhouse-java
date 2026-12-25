@@ -1976,12 +1976,31 @@ public class StatementTest extends JdbcIntegrationTest {
                 {"SELECT 1 -- it's {fn \n, {fn UCASE(y)}", "SELECT 1 -- it's {fn \n, UCASE(y)"},
                 {"SELECT /* it's {fn */ {fn UCASE(y)}", "SELECT /* it's {fn */ UCASE(y)"},
                 {"SELECT 1 # don't {fn ", "SELECT 1 # don't {fn "},
+                // a heredoc is a string literal
+                {"SELECT $${fn UCASE(x)}$$, {fn UCASE(y)}", "SELECT $${fn UCASE(x)}$$, UCASE(y)"},
+                {"SELECT $t${ts '2020-01-01 00:00:00'} $$ {d '2020-01-01'}$t$", "SELECT $t${ts '2020-01-01 00:00:00'} $$ {d '2020-01-01'}$t$"},
+                {"SELECT $$it's$$, {fn UCASE('a')}", "SELECT $$it's$$, UCASE('a')"},
+                {"SELECT {fn CONCAT($$}$$, 'x')}", "SELECT CONCAT($$}$$, 'x')"},
+                // a dollar sign with no closing tag, or inside an identifier, does not open a heredoc
+                {"SELECT $$ {fn UCASE(y)}", "SELECT $$ UCASE(y)"},
+                {"SELECT a$$ + {fn ABS(b$$)}", "SELECT a$$ + ABS(b$$)"},
         };
     }
 
     @Test(dataProvider = "escapedSQLToNativeDP")
     public void testEscapedSQLToNative(String sql, String expected) {
         assertEquals(StatementImpl.escapedSQLToNative(sql), expected);
+    }
+
+    @Test(groups = {"integration"})
+    public void testEscapeSequencesInHeredoc() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT $${d '2020-01-01'}$$, $t$it's {fn UCASE(x)}$t$, {fn UCASE('a')}")) {
+            assertTrue(rs.next());
+            assertEquals(rs.getString(1), "{d '2020-01-01'}");
+            assertEquals(rs.getString(2), "it's {fn UCASE(x)}");
+            assertEquals(rs.getString(3), "A");
+        }
     }
 
 
