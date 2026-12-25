@@ -30,6 +30,7 @@ import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.GregorianCalendar;
+import java.util.Map;
 import java.util.TimeZone;
 
 import static org.testng.Assert.assertEquals;
@@ -261,6 +262,10 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
 
                 Assert.assertEquals(rs.getFetchSize(), 0);
                 rs.setFetchSize(10);
+                Assert.assertEquals(rs.getFetchSize(), 0);
+                Assert.assertEquals(Assert.expectThrows(SQLException.class, () -> rs.setFetchSize(-10)).getMessage(),
+                        "Number of rows should be a positive integer");
+                rs.setFetchSize(0);
                 Assert.assertEquals(rs.getFetchSize(), 0);
             }
         }
@@ -525,6 +530,54 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
             try (Statement stmt = conn.createStatement()) {
                 return stmt.executeUpdate(sql);
             }
+        }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "invalidColumns", dataProviderClass = ResultSetImplTest.class)
+    public void testGettersThrowSQLExceptionForInvalidColumn(String columnLabel, int columnIndex) throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
+            assertTrue(rs.next());
+            ResultSetImplTest.assertGettersThrowColumnErrors(rs, columnLabel, columnIndex);
+
+            assertEquals(rs.getString("txt"), "abc");
+            assertFalse(rs.wasNull());
+            assertEquals(rs.getInt("nul"), 0);
+            assertTrue(rs.wasNull());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testGetObjectThrowsSQLExceptionForNullType() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul, "
+                     + "CAST(7 AS Int32) AS i32")) {
+            ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
+            assertTrue(rs.next());
+            ResultSetImplTest.assertGetObjectThrowsSQLExceptionForNullType(rs);
+
+            Map<String, Class<?>> typeMap = Collections.singletonMap("Int32", Long.class);
+            assertEquals(rs.getObject("i32", typeMap), 7L);
+            assertEquals(rs.getObject(3, typeMap), 7L);
+            assertEquals(rs.getObject("i32", Collections.emptyMap()), 7);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testGettersThrowSQLExceptionWithoutCurrentRowOrWhenClosed() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet srcRs = stmt.executeQuery("SELECT 'abc' AS txt")) {
+            ResultSet rs = DetachedResultSet.createFromResultSet(srcRs, defaultCalendar, Collections.emptyList());
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1), null);
+
+            assertTrue(rs.next());
+            assertEquals(rs.getString("txt"), "abc");
+            assertFalse(rs.next());
+            ResultSetImplTest.assertGettersThrowSQLException(ResultSetImplTest.columnGetters(rs, "txt", 1), null);
+
+            rs.close();
+            ResultSetImplTest.assertMethodsThrowClosedException(rs, name -> name.startsWith("update"));
         }
     }
 }

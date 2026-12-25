@@ -1,10 +1,13 @@
 package com.clickhouse.jdbc.metadata;
 
 import com.clickhouse.jdbc.JdbcIntegrationTest;
+import com.clickhouse.jdbc.internal.ExceptionUtils;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -14,6 +17,9 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 
 import static org.testng.Assert.assertEquals;
@@ -74,6 +80,36 @@ public class ResultSetMetaDataImplTest extends JdbcIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "invalidColumnIndexes")
+    public void testColumnMethodsThrowSQLExceptionForInvalidIndex(int index) throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 1 AS a, 2 AS b, 3 AS c")) {
+            ResultSetMetaData rsmd = rs.getMetaData();
+            List<String> failures = new ArrayList<>();
+            for (Method method : ResultSetMetaData.class.getDeclaredMethods()) {
+                if (!Arrays.equals(method.getParameterTypes(), new Class<?>[]{int.class})) {
+                    continue;
+                }
+                try {
+                    method.invoke(rsmd, index);
+                    failures.add(method.getName() + " did not throw");
+                } catch (InvocationTargetException e) {
+                    Throwable cause = e.getCause();
+                    if (!(cause instanceof SQLException) || !("Column index out of range: " + index).equals(cause.getMessage())
+                            || !ExceptionUtils.SQL_STATE_CLIENT_ERROR.equals(((SQLException) cause).getSQLState())) {
+                        failures.add(method.getName() + " threw " + cause);
+                    }
+                }
+            }
+            Assert.assertTrue(failures.isEmpty(), String.join("\n", failures));
+        }
+    }
+
+    @DataProvider
+    public static Object[][] invalidColumnIndexes() {
+        return new Object[][]{{0}, {-1}, {4}};
     }
 
     @Test(groups = { "integration" })

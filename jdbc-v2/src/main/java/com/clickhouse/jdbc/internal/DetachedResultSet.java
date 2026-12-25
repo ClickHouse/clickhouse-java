@@ -122,13 +122,13 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
             return true;
         }
         row = ResultSetImpl.AFTER_LAST;
+        record = null;
         return false;
     }
 
     @Override
     public void close() throws SQLException {
         closed = true;
-        metaData = null;
         record = null;
         iterator = null;
     }
@@ -358,7 +358,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
         ensureOpen();
         Integer index = columnMap.get(columnLabel);
         if (index == null) {
-            throw new SQLException("Column not found: " + columnLabel, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+            throw ExceptionUtils.columnNotFound(columnLabel);
         }
         return index;
     }
@@ -470,6 +470,9 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public void setFetchSize(int rows) throws SQLException {
         ensureOpen();
+        if (rows < 0) {
+            throw new SQLException("Number of rows should be a positive integer");
+        }
     }
 
     @Override
@@ -770,13 +773,9 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
         if (map == null) {
             throw new SQLException("map must be not null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
         }
-        int columnIndex = columnMap.getOrDefault(columnLabel, -1);
-        if (columnIndex == -1) {
-            throw new SQLException("column " + columnLabel + " doesn't exist", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
-        }
-
+        int columnIndex = findColumn(columnLabel);
         String typeName = metaData.getColumnTypeName(columnIndex);
-        return getObject(columnLabel, map.get(typeName));
+        return getObjectImpl(columnLabel, map.get(typeName), null);
     }
 
     @Override
@@ -807,6 +806,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public Date getDate(String columnLabel, Calendar cal) throws SQLException {
         ensureOpen();
+        findColumn(columnLabel);
         try {
             Date date = getObject(columnLabel, Date.class);
             if (date != null) {
@@ -830,6 +830,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public Time getTime(String columnLabel, Calendar cal) throws SQLException {
         ensureOpen();
+        findColumn(columnLabel);
         try {
             Time time = getObject(columnLabel, Time.class);
             if (time != null) {
@@ -853,6 +854,7 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public Timestamp getTimestamp(String columnLabel, Calendar cal) throws SQLException {
         ensureOpen();
+        findColumn(columnLabel);
         try {
             Timestamp timestamp = getObject(columnLabel, Timestamp.class);
             if (timestamp != null) {
@@ -1170,10 +1172,17 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     @Override
     public <T> T getObject(String columnLabel, Class<T> type) throws SQLException {
         ensureOpen();
+        if (type == null) {
+            throw new SQLException("Type cannot be null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         return (T) getObjectImpl(columnLabel, type, null);
     }
 
     private Object getObjectImpl(String columnLabel, Class<?> type, Object nullValue) throws SQLException {
+        findColumn(columnLabel);
+        if (record == null) {
+            throw new SQLException("No current row", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         Object value = record.get(columnLabel);
         wasNull = value == null;
         if (wasNull) {
