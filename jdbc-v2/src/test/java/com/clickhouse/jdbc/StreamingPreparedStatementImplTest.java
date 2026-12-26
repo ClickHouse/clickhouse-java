@@ -1,5 +1,6 @@
 package com.clickhouse.jdbc;
 
+import com.clickhouse.client.api.internal.ServerSettings;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
@@ -10,11 +11,17 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Types;
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Properties;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
 
 @Test(groups = {"integration"})
@@ -33,6 +40,44 @@ public class StreamingPreparedStatementImplTest extends AbstractPreparedStatemen
     @Override
     protected String tablePrefix() {
         return "ps_stream_";
+    }
+
+    @Test
+    public void testIndependentBatchEntries() throws Exception {
+        String table = tablePrefix() + "independent_" + System.nanoTime();
+        runQuery("CREATE TABLE " + table + " (id Int32, label String) ORDER BY id");
+        try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF));
+             PreparedStatement ps = conn.prepareStatement("INSERT INTO " + table + " SELECT ?, ?")) {
+            waitForTableOnAllReplicas(table);
+            assertEquals(ps.getClass(), expectedPreparedStatementClass());
+            ps.setString(2, "short");
+            for (int i = 0; i < 10_000; i++) {
+                ps.setInt(1, i);
+                ps.addBatch();
+            }
+            ps.clearBatch();
+
+            char[] text = new char[70_000];
+            Arrays.fill(text, 'x');
+            String[] labels = {"first", new String(text) + "'\u4e2d", "last"};
+            for (int i = 0; i < labels.length; i++) {
+                ps.setInt(1, i);
+                ps.setString(2, labels[i]);
+                ps.addBatch();
+            }
+            assertEquals(ps.executeBatch().length, labels.length);
+            try (Statement query = conn.createStatement();
+                 ResultSet rows = query.executeQuery("SELECT id, label FROM " + table + " ORDER BY id")) {
+                for (int i = 0; i < labels.length; i++) {
+                    assertTrue(rows.next());
+                    assertEquals(rows.getInt(1), i);
+                    assertEquals(rows.getString(2), labels[i]);
+                }
+                assertFalse(rows.next());
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table + " SYNC");
+        }
     }
 
     @DataProvider
