@@ -24,7 +24,7 @@ import static org.testng.Assert.assertTrue;
 
 public abstract class BaseSqlParserFacadeTest {
 
-    private SqlParserFacade parser;
+    protected final SqlParserFacade parser;
 
     private final boolean javaCcBackend;
 
@@ -785,6 +785,17 @@ public abstract class BaseSqlParserFacadeTest {
 
         // Multi-line block comment spanning whitespace
         assertInsertColumns("INSERT INTO t (a /*\n  block\n  comment\n*/, b) VALUES (?, ?)", "a", "b");
+
+        // Whitespace and comments around the dot of a nested name
+        assertInsertColumns("INSERT INTO t (directory . id, name) VALUES (?, ?)", "directory.id", "name");
+        assertInsertColumns("INSERT INTO t (directory./* c */id) VALUES (?)", "directory.id");
+        assertInsertColumns("INSERT INTO t (`directory` /* c */ . -- c\n `id`) VALUES (?)", "directory.id");
+
+        // A line comment ends at a carriage return, as in the grammar
+        assertInsertColumns("INSERT INTO t (a -- c\r, b) VALUES (?, ?)", "a", "b");
+
+        // Comment markers inside a quoted name are part of the name
+        assertInsertColumns("INSERT INTO t (`a -- b`, `c /* d`) VALUES (?, ?)", "a -- b", "c /* d");
     }
 
     private void assertInsertColumns(String sql, String... expectedColumns) {

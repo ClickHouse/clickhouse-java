@@ -103,10 +103,10 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
                 } catch (NoSuchColumnException e) {
                     throw new SQLException(
                             "Column '" + column + "' does not exist in table '" + tableSchema.getTableName() + "'",
-                            "42703");
+                            ExceptionUtils.SQL_STATE_UNDEFINED_COLUMN, e);
                 }
                 insertColumns.add(col);
-                colNames.add(SQLUtils.enquoteIdentifier(column, false));
+                colNames.add(SQLUtils.enquoteIdentifier(col.getColumnName(), true));
             }
             this.tableSchema = new TableSchema(tableSchema.getTableName(), tableSchema.getQuery(),
                     tableSchema.getDatabaseName(), insertColumns);

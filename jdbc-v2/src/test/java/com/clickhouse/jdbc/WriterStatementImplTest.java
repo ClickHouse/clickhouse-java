@@ -1211,8 +1211,6 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         String table = "bt_writer_cols";
         Properties properties = new Properties();
         properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        // ANTLR4 backend extracts the explicit column list (default JAVACC does not).
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), "ANTLR4");
         properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
         try (Connection connection = getJdbcConnection(properties)) {
             try (Statement stmt = connection.createStatement()) {
@@ -1989,254 +1987,204 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
         return false;
     }
 
-    // --- Tests for issue #3422: RowBinary writer must respect the INSERT column list ---
-
     @DataProvider(name = "allParsers")
     Object[][] allParsers() {
-        return new Object[][]{
-                {"JAVACC"},
-                {"ANTLR4"},
-                {"ANTLR4_PARAMS_PARSER"},
-        };
+        return Arrays.stream(SqlParserFacade.SQLParser.values())
+                .map(parser -> new Object[]{parser.name()})
+                .toArray(Object[][]::new);
     }
 
-    /**
-     * INSERT INTO t (b, a) VALUES (?, ?) must store parameter 1 into column b and parameter 2 into
-     * column a, not the other way around. Before the fix, the writer ignored the column list and
-     * wrote values in the table's column order.
-     */
     @Test(groups = {"integration"}, dataProvider = "allParsers")
     public void testInsertColumnReordering(String parser) throws SQLException {
-        String table = "bt_writer_col_reorder_" + parser.toLowerCase();
-        Properties properties = new Properties();
-        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
-        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
-        try (Connection connection = getJdbcConnection(properties)) {
-            try (Statement stmt = connection.createStatement()) {
-                stmt.execute("DROP TABLE IF EXISTS " + table);
-                stmt.execute("CREATE TABLE " + table + " (a Int32, b Int32) ORDER BY ()");
-            }
-
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO " + table + " (b, a) VALUES (?, ?)")) {
-                Assert.assertTrue(ps instanceof WriterStatementImpl,
-                        "Expected WriterStatementImpl for parser " + parser);
-                ps.setInt(1, 10); // b = 10
-                ps.setInt(2, 20); // a = 20
-                Assert.assertEquals(ps.executeUpdate(), 1);
-            }
-
-            try (Statement stmt = connection.createStatement();
-                 ResultSet rs = stmt.executeQuery("SELECT a, b FROM " + table)) {
-                Assert.assertTrue(rs.next());
-                Assert.assertEquals(rs.getInt("a"), 20);
-                Assert.assertEquals(rs.getInt("b"), 10);
-                Assert.assertFalse(rs.next());
-            }
-        } finally {
-            runQuery("DROP TABLE IF EXISTS " + table);
-        }
-    }
-
-    /**
-     * INSERT INTO t (k, b) VALUES (?, ?) on a table (k Int32, a Nullable(Int32), b Nullable(Int32))
-     * must leave column a as NULL.
-     */
-    @Test(groups = {"integration"}, dataProvider = "allParsers")
-    public void testInsertColumnSubset(String parser) throws SQLException {
-        String table = "bt_writer_col_subset_" + parser.toLowerCase();
-        Properties properties = new Properties();
-        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
-        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
-        try (Connection connection = getJdbcConnection(properties)) {
-            try (Statement stmt = connection.createStatement()) {
-                stmt.execute("DROP TABLE IF EXISTS " + table);
-                stmt.execute("CREATE TABLE " + table +
-                        " (k Int32, a Nullable(Int32), b Nullable(Int32)) ORDER BY ()");
-            }
-
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO " + table + " (k, b) VALUES (?, ?)")) {
-                Assert.assertTrue(ps instanceof WriterStatementImpl,
-                        "Expected WriterStatementImpl for parser " + parser);
-                ps.setInt(1, 1);  // k = 1
-                ps.setInt(2, 42); // b = 42
-                Assert.assertEquals(ps.executeUpdate(), 1);
-            }
-
-            try (Statement stmt = connection.createStatement();
-                 ResultSet rs = stmt.executeQuery("SELECT k, a, b FROM " + table)) {
-                Assert.assertTrue(rs.next());
-                Assert.assertEquals(rs.getInt("k"), 1);
-                Assert.assertNull(rs.getObject("a"), "Column a should be NULL");
-                Assert.assertEquals(rs.getInt("b"), 42);
-                Assert.assertFalse(rs.next());
-            }
-        } finally {
-            runQuery("DROP TABLE IF EXISTS " + table);
-        }
-    }
-
-    /**
-     * executeBatch with a reordered column list must place values in the correct columns.
-     */
-    @Test(groups = {"integration"}, dataProvider = "allParsers")
-    public void testBatchInsertColumnReordering(String parser) throws SQLException {
-        String table = "bt_writer_batch_reorder_" + parser.toLowerCase();
-        Properties properties = new Properties();
-        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
-        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
-        try (Connection connection = getJdbcConnection(properties)) {
-            try (Statement stmt = connection.createStatement()) {
-                stmt.execute("DROP TABLE IF EXISTS " + table);
-                stmt.execute("CREATE TABLE " + table + " (a Int32, b String) ORDER BY ()");
-            }
-
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO " + table + " (b, a) VALUES (?, ?)")) {
-                Assert.assertTrue(ps instanceof WriterStatementImpl,
-                        "Expected WriterStatementImpl for parser " + parser);
-                ps.setString(1, "row1"); // b
-                ps.setInt(2, 1);         // a
-                ps.addBatch();
-                ps.setString(1, "row2"); // b
-                ps.setInt(2, 2);         // a
-                ps.addBatch();
-                int[] results = ps.executeBatch();
-                Assert.assertEquals(results.length, 2);
-            }
-
-            try (Statement stmt = connection.createStatement();
-                 ResultSet rs = stmt.executeQuery("SELECT a, b FROM " + table + " ORDER BY a")) {
-                Assert.assertTrue(rs.next());
-                Assert.assertEquals(rs.getInt("a"), 1);
-                Assert.assertEquals(rs.getString("b"), "row1");
-                Assert.assertTrue(rs.next());
-                Assert.assertEquals(rs.getInt("a"), 2);
-                Assert.assertEquals(rs.getString("b"), "row2");
-                Assert.assertFalse(rs.next());
-            }
-        } finally {
-            runQuery("DROP TABLE IF EXISTS " + table);
-        }
-    }
-
-    /**
-     * Backtick-quoted column names must be matched to the table schema correctly.
-     */
-    @Test(groups = {"integration"}, dataProvider = "allParsers")
-    public void testInsertQuotedColumnReordering(String parser) throws SQLException {
-        String table = "bt_writer_quoted_reorder_" + parser.toLowerCase();
-        Properties properties = new Properties();
-        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
-        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
-        try (Connection connection = getJdbcConnection(properties)) {
-            try (Statement stmt = connection.createStatement()) {
-                stmt.execute("DROP TABLE IF EXISTS " + table);
-                stmt.execute("CREATE TABLE " + table + " (a Int32, b Int32) ORDER BY ()");
-            }
-
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "INSERT INTO " + table + " (`b`, `a`) VALUES (?, ?)")) {
-                Assert.assertTrue(ps instanceof WriterStatementImpl,
-                        "Expected WriterStatementImpl for parser " + parser);
-                ps.setInt(1, 10); // b = 10
-                ps.setInt(2, 20); // a = 20
-                Assert.assertEquals(ps.executeUpdate(), 1);
-            }
-
-            try (Statement stmt = connection.createStatement();
-                 ResultSet rs = stmt.executeQuery("SELECT a, b FROM " + table)) {
-                Assert.assertTrue(rs.next());
-                Assert.assertEquals(rs.getInt("a"), 20);
-                Assert.assertEquals(rs.getInt("b"), 10);
-                Assert.assertFalse(rs.next());
-            }
-        } finally {
-            runQuery("DROP TABLE IF EXISTS " + table);
-        }
-    }
-
-    /**
-     * Preparing a statement with a column name that does not exist in the table schema must throw
-     * a {@link SQLException} with SQL state {@code 42703} (UNDEFINED_COLUMN) rather than an NPE.
-     */
-    @Test(groups = {"integration"}, dataProvider = "allParsers")
-    public void testInvalidColumnNameThrowsSqlException(String parser) throws SQLException {
-        String table = "bt_writer_invalid_col_" + parser.toLowerCase();
-        Properties properties = new Properties();
-        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
-        try (Connection connection = getJdbcConnection(properties)) {
-            try (Statement stmt = connection.createStatement()) {
-                stmt.execute("DROP TABLE IF EXISTS " + table);
-                stmt.execute("CREATE TABLE " + table + " (a Int32) ORDER BY ()");
-            }
-
-            try {
-                SQLException thrown = Assert.expectThrows(SQLException.class,
-                        () -> connection.prepareStatement(
-                                "INSERT INTO " + table + " (nonexistent) VALUES (?)"));
-                Assert.assertEquals(thrown.getSQLState(), "42703",
-                        "Expected UNDEFINED_COLUMN SQL state for parser " + parser);
-            } finally {
-                runQuery("DROP TABLE IF EXISTS " + table);
-            }
-        }
-    }
-
-    /**
-     * Calling {@code executeUpdate()} multiple times on the same statement must insert each row
-     * independently — no row data from a previous call must bleed into the next.
-     */
-    @Test(groups = {"integration"}, dataProvider = "allParsers")
-    public void testStatementReuseIsolatesRows(String parser) throws SQLException {
-        String table = "bt_writer_reuse_" + parser.toLowerCase();
-        Properties properties = new Properties();
-        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
-        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
-        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
-        try (Connection connection = getJdbcConnection(properties)) {
-            try (Statement stmt = connection.createStatement()) {
-                stmt.execute("DROP TABLE IF EXISTS " + table);
-                stmt.execute("CREATE TABLE " + table + " (id Int32, v String) ORDER BY id");
-            }
-
+        try (Connection connection = rowBinaryWriterConnection(parser)) {
+            String table = createTable(connection, "writer_col_reorder", "a Int32, b Int32");
             try {
                 try (PreparedStatement ps = connection.prepareStatement(
-                        "INSERT INTO " + table + " VALUES (?, ?)")) {
-                    Assert.assertTrue(ps instanceof WriterStatementImpl,
-                            "Expected WriterStatementImpl for parser " + parser);
-
-                    ps.setInt(1, 1);
-                    ps.setString(2, "first");
-                    Assert.assertEquals(ps.executeUpdate(), 1, "first executeUpdate");
-
-                    ps.setInt(1, 2);
-                    ps.setString(2, "second");
-                    Assert.assertEquals(ps.executeUpdate(), 1, "second executeUpdate");
-
-                    ps.setInt(1, 3);
-                    ps.setString(2, "third");
-                    Assert.assertEquals(ps.executeUpdate(), 1, "third executeUpdate");
+                        "INSERT INTO " + table + " (b, a) VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl, parser);
+                    ps.setInt(1, 10);
+                    ps.setInt(2, 20);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
                 }
-
-                List<String> actual = new ArrayList<>();
-                try (Statement stmt = connection.createStatement();
-                     ResultSet rs = stmt.executeQuery("SELECT id, v FROM " + table + " ORDER BY id")) {
-                    while (rs.next()) {
-                        actual.add(rs.getInt(1) + "=" + rs.getString(2));
-                    }
-                }
-                Assert.assertEquals(actual, Arrays.asList("1=first", "2=second", "3=third"),
-                        "Row isolation failed for parser " + parser);
+                Assert.assertEquals(selectRows(connection, "SELECT a, b FROM " + table),
+                        Collections.singletonList("20|10"), parser);
             } finally {
-                runQuery("DROP TABLE IF EXISTS " + table);
+                dropTable(connection, table);
             }
         }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testInsertColumnSubset(String parser) throws SQLException {
+        try (Connection connection = rowBinaryWriterConnection(parser)) {
+            String table = createTable(connection, "writer_col_subset",
+                    "k Int32, a Nullable(Int32), b Nullable(Int32), d String DEFAULT 'default'");
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO " + table + " (k, b) VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl, parser);
+                    ps.setInt(1, 1);
+                    ps.setInt(2, 42);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+                Assert.assertEquals(selectRows(connection, "SELECT k, a, b, d FROM " + table),
+                        Collections.singletonList("1|null|42|default"), parser);
+            } finally {
+                dropTable(connection, table);
+            }
+        }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testBatchInsertColumnReordering(String parser) throws SQLException {
+        try (Connection connection = rowBinaryWriterConnection(parser)) {
+            String table = createTable(connection, "writer_batch_reorder", "a Int32, b String");
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO " + table + " (b, a) VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl, parser);
+                    ps.setString(1, "row1");
+                    ps.setInt(2, 1);
+                    ps.addBatch();
+                    ps.setString(1, "row2");
+                    ps.setInt(2, 2);
+                    ps.addBatch();
+                    Assert.assertEquals(ps.executeBatch().length, 2);
+                }
+                Assert.assertEquals(selectRows(connection, "SELECT a, b FROM " + table + " ORDER BY a"),
+                        Arrays.asList("1|row1", "2|row2"), parser);
+            } finally {
+                dropTable(connection, table);
+            }
+        }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testInsertColumnNamesThatNeedQuotes(String parser) throws SQLException {
+        try (Connection connection = rowBinaryWriterConnection(parser)) {
+            String table = createTable(connection, "writer_quoted_cols",
+                    "`my col` String, `od``d` Int32, `col$1` Int32, `select` Int32, `n.id` Int32");
+            try {
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table
+                        + " (n.id, `select`, col$1, `od``d`, \"my col\") VALUES (?, ?, ?, ?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl, parser);
+                    ps.setInt(1, 5);
+                    ps.setInt(2, 4);
+                    ps.setInt(3, 3);
+                    ps.setInt(4, 2);
+                    ps.setString(5, "one");
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+                Assert.assertEquals(selectRows(connection,
+                                "SELECT `my col`, `od``d`, `col$1`, `select`, `n.id` FROM " + table),
+                        Collections.singletonList("one|2|3|4|5"), parser);
+            } finally {
+                dropTable(connection, table);
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testInsertWithUnsupportedColumnListUsesSqlPath() throws SQLException {
+        try (Connection connection = rowBinaryWriterConnection("JAVACC")) {
+            String table = createTable(connection, "writer_cols_except", "a Int32, b Int32 DEFAULT 7");
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO " + table + " (* EXCEPT (b)) VALUES (?)")) {
+                    Assert.assertFalse(ps instanceof WriterStatementImpl);
+                    ps.setInt(1, 1);
+                    Assert.assertEquals(ps.executeUpdate(), 1);
+                }
+                Assert.assertEquals(selectRows(connection, "SELECT a, b FROM " + table),
+                        Collections.singletonList("1|7"));
+            } finally {
+                dropTable(connection, table);
+            }
+        }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testUnknownInsertColumnThrowsUndefinedColumn(String parser) throws SQLException {
+        try (Connection connection = rowBinaryWriterConnection(parser)) {
+            String table = createTable(connection, "writer_unknown_col", "a Int32");
+            try {
+                SQLException thrown = Assert.expectThrows(SQLException.class, () -> connection.prepareStatement(
+                        "INSERT INTO " + table + " (a, nonexistent) VALUES (?, ?)"));
+                Assert.assertEquals(thrown.getSQLState(), ExceptionUtils.SQL_STATE_UNDEFINED_COLUMN, parser);
+                Assert.assertTrue(thrown.getMessage().contains("'nonexistent'"), thrown.getMessage());
+                Assert.assertNotNull(thrown.getCause(), parser);
+            } finally {
+                dropTable(connection, table);
+            }
+        }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "allParsers")
+    public void testInsertColumnListAcrossExecuteUpdateCalls(String parser) throws SQLException {
+        try (Connection connection = rowBinaryWriterConnection(parser)) {
+            String table = createTable(connection, "writer_cols_reuse", "id Int32, v String");
+            try {
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO " + table + " (v, id) VALUES (?, ?)")) {
+                    Assert.assertTrue(ps instanceof WriterStatementImpl, parser);
+                    String[] values = {"first", "second", "third"};
+                    for (int i = 0; i < values.length; i++) {
+                        ps.setString(1, values[i]);
+                        ps.setInt(2, i + 1);
+                        Assert.assertEquals(ps.executeUpdate(), 1, values[i]);
+                    }
+                }
+                Assert.assertEquals(selectRows(connection, "SELECT id, v FROM " + table + " ORDER BY id"),
+                        Arrays.asList("1|first", "2|second", "3|third"), parser);
+            } finally {
+                dropTable(connection, table);
+            }
+        }
+    }
+
+    private Connection rowBinaryWriterConnection(String parser) throws SQLException {
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), "true");
+        properties.setProperty(DriverProperties.SQL_PARSER.getKey(), parser);
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        return getJdbcConnection(properties);
+    }
+
+    private static String createTable(Connection connection, String prefix, String columns) throws SQLException {
+        String table = prefix + "_" + UUID.randomUUID().toString().replace('-', '_');
+        try (Statement stmt = connection.createStatement()) {
+            stmt.execute("CREATE TABLE " + table + " (" + columns + ") ORDER BY ()");
+        }
+        try {
+            waitForTableOnAllReplicas(table);
+        } catch (RuntimeException | Error e) {
+            dropTable(connection, table);
+            throw e;
+        }
+        return table;
+    }
+
+    private static void dropTable(Connection connection, String table) throws SQLException {
+        try (Statement stmt = connection.createStatement()) {
+            stmt.execute("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    /**
+     * Returns each row of the query as its values joined with {@code '|'}, with {@code null} for a NULL value.
+     */
+    private static List<String> selectRows(Connection connection, String query) throws SQLException {
+        List<String> rows = new ArrayList<>();
+        try (Statement stmt = connection.createStatement(); ResultSet rs = stmt.executeQuery(query)) {
+            int columns = rs.getMetaData().getColumnCount();
+            while (rs.next()) {
+                StringBuilder row = new StringBuilder();
+                for (int i = 1; i <= columns; i++) {
+                    row.append(i > 1 ? "|" : "").append(rs.getString(i));
+                }
+                rows.add(row.toString());
+            }
+        }
+        return rows;
     }
 }
