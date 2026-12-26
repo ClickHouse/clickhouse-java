@@ -18,6 +18,8 @@ public final class ParsedPreparedStatement {
 
     private String[] insertColumns;
 
+    private boolean unsupportedInsertColumns;
+
     private boolean useFunction;
 
     private boolean hasErrors;
@@ -74,6 +76,19 @@ public final class ParsedPreparedStatement {
 
     public void setInsertColumns(String[] insertColumns) {
         this.insertColumns = insertColumns;
+    }
+
+    /**
+     * Tells whether the INSERT names its columns with something other than a list of column names, for
+     * example {@code (* EXCEPT b)}. The column list is then unknown and {@link #getInsertColumns()} returns
+     * {@code null}.
+     */
+    public boolean isUnsupportedInsertColumns() {
+        return unsupportedInsertColumns;
+    }
+
+    public void setUnsupportedInsertColumns(boolean unsupportedInsertColumns) {
+        this.unsupportedInsertColumns = unsupportedInsertColumns;
     }
 
     public String getTable() {

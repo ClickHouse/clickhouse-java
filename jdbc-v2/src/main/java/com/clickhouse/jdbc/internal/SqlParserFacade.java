@@ -100,6 +100,23 @@ public abstract class SqlParserFacade {
             stmt.setInsertWithSelect(parsedStmt.containsKeyword("SELECT") && (parsedStmt.getStatementType() == StatementType.INSERT));
             stmt.setAssignValuesGroups(parsedStmt.getValueGroups());
 
+            // The RowBinary writer needs the INSERT column list to write the values in statement order.
+            if (parsedStmt.getStatementType() == StatementType.INSERT) {
+                String columnList = parsedStmt.getContentBetweenKeywords(
+                        ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_START,
+                        ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_END, 1);
+                if (!columnList.isEmpty()) {
+                    String[] insertColumns = parseInsertColumnNames(parsedStmt.getSQL(),
+                            parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_TABLE_COLUMNS_START),
+                            columnList);
+                    if (insertColumns != null) {
+                        stmt.setInsertColumns(insertColumns);
+                    } else {
+                        stmt.setUnsupportedInsertColumns(true);
+                    }
+                }
+            }
+
             Integer startIndex = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_VALUES_START);
             Integer endIndexValue = parsedStmt.getPositions().get(ClickHouseSqlStatement.KEYWORD_VALUES_END);
             if (startIndex != null && endIndexValue != null) {
@@ -229,6 +246,134 @@ public abstract class SqlParserFacade {
             return null; // no roles present
         }
 
+
+        /**
+         * Reads the names of an INSERT column list, such as {@code a, `b c`, `n`.`id`}, from the text between
+         * its parentheses. Whitespace and comments may stand between any two tokens. Quoted names are
+         * unescaped so that they match the names of the table schema, and the parts of a nested name are
+         * joined with {@code '.'}, as the ANTLR4 parser does.
+         *
+         * @param sql        text of the statement as the grammar rebuilt it
+         * @param listStart  index of the opening parenthesis of the column list in {@code sql}
+         * @param columnList text between the parentheses of the column list, not empty
+         * @return the names in statement order, or {@code null} when the list holds anything other than
+         *         column names, for example {@code * EXCEPT b} or {@code COLUMNS('x')}
+         */
+        private static String[] parseInsertColumnNames(String sql, int listStart, String columnList) {
+            try {
+                return isOutsideQuotesAndComments(sql, listStart) ? readInsertColumnNames(columnList) : null;
+            } catch (IllegalArgumentException e) { // unterminated quoted text or comment
+                return null;
+            }
+        }
+
+        /**
+         * Tells whether {@code index} is outside quoted text and comments. The grammar finds the opening
+         * parenthesis of the column list with {@code lastIndexOf} after it has read the next token, so a
+         * comment that follows the parenthesis and holds another parenthesis moves the position into it, as
+         * in {@code (-- (a,} on one line and {@code c)} on the next.
+         */
+        private static boolean isOutsideQuotesAndComments(String sql, int index) {
+            int i = 0;
+            while (i < index) {
+                char ch = sql.charAt(i);
+                int end;
+                if (ch == '`' || ch == '"' || ch == '\'') {
+                    end = ClickHouseUtils.skipQuotedString(sql, i, sql.length(), ch);
+                } else {
+                    end = skipBlanks(sql, i, sql.length());
+                    if (end == i) {
+                        end = i + 1;
+                    }
+                }
+                if (end > index) {
+                    return false;
+                }
+                i = end;
+            }
+            return true;
+        }
+
+        private static String[] readInsertColumnNames(String columnList) {
+            List<String> names = new ArrayList<>();
+            int len = columnList.length();
+            int index = skipBlanks(columnList, 0, len);
+            while (index < len) {
+                StringBuilder name = new StringBuilder();
+                while (true) {
+                    int partEnd = skipNamePart(columnList, index, len);
+                    if (partEnd == index) {
+                        return null;
+                    }
+                    String part = columnList.substring(index, partEnd);
+                    name.append(ClickHouseUtils.isQuote(part.charAt(0)) ? ClickHouseSqlUtils.unescape(part) : part);
+                    index = skipBlanks(columnList, partEnd, len);
+                    if (index == len || columnList.charAt(index) != '.') {
+                        break;
+                    }
+                    name.append('.');
+                    index = skipBlanks(columnList, index + 1, len);
+                    if (index == len) {
+                        return null;
+                    }
+                }
+                names.add(name.toString());
+                if (index < len) {
+                    if (columnList.charAt(index) != ',') {
+                        return null;
+                    }
+                    index = skipBlanks(columnList, index + 1, len);
+                    if (index == len) {
+                        return null;
+                    }
+                }
+            }
+            return names.isEmpty() ? null : names.toArray(new String[0]);
+        }
+
+        /**
+         * Skips one part of a column name: a name in backticks or double quotes, or an unquoted name made of
+         * word characters and dollar signs that does not start with a digit.
+         *
+         * @return index next to the part, or {@code startIndex} when no name part starts there
+         */
+        private static int skipNamePart(String columnList, int startIndex, int len) {
+            char ch = columnList.charAt(startIndex);
+            if (ch == '`' || ch == '"') {
+                return ClickHouseUtils.skipQuotedString(columnList, startIndex, len, ch);
+            }
+            if ((isWordChar(ch) && !(ch >= '0' && ch <= '9')) || ch == '$') {
+                return skipIdentifier(columnList, startIndex, len);
+            }
+            return startIndex;
+        }
+
+        /**
+         * Skips whitespace and comments ({@code --}, {@code //}, {@code #} and {@code /* *}{@code /}). The
+         * JavaCC token manager keeps the comments in the text of the statement.
+         *
+         * @return index of the next character that is neither whitespace nor part of a comment
+         */
+        private static int skipBlanks(String text, int startIndex, int len) {
+            int index = startIndex;
+            while (index < len) {
+                char ch = text.charAt(index);
+                char next = index + 1 < len ? text.charAt(index + 1) : '\0';
+                if (Character.isWhitespace(ch)) {
+                    index++;
+                } else if (ch == '#' || ((ch == '-' || ch == '/') && next == ch)) {
+                    // like the grammar, a line comment ends at a carriage return or a line feed
+                    while (index < len && text.charAt(index) != '\r' && text.charAt(index) != '\n') {
+                        index++;
+                    }
+                } else if (ch == '/' && next == '*') {
+                    index = ClickHouseUtils.skipMultiLineComment(text, index + 2, len);
+                } else {
+                    break;
+                }
+            }
+            return index;
+        }
 
         public ClickHouseSqlStatement parse(String sql) {
             JdbcParseHandler handler = JdbcParseHandler.getInstance();

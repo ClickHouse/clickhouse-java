@@ -31,4 +31,35 @@ public class JavaCCParserTest extends BaseSqlParserFacadeTest {
                 {"ALTER TABLE t ON CLUSTER $tag$c$tag$ DELETE WHERE 1", "c"},
         };
     }
+
+    @Test(dataProvider = "unsupportedInsertColumnsDP")
+    public void testUnsupportedInsertColumnList(String sql) {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement(sql);
+        Assert.assertFalse(stmt.isHasErrors(), sql);
+        Assert.assertTrue(stmt.isInsert(), sql);
+        Assert.assertNull(stmt.getInsertColumns(), sql);
+        Assert.assertTrue(stmt.isUnsupportedInsertColumns(), sql);
+    }
+
+    @DataProvider
+    public static Object[][] unsupportedInsertColumnsDP() {
+        return new Object[][] {
+                {"INSERT INTO t (* EXCEPT b) VALUES (?)"},
+                {"INSERT INTO t (COLUMNS('x')) VALUES (?)"},
+                {"INSERT INTO t (a + 1, b) VALUES (?, ?)"},
+                {"INSERT INTO t (a, b,) VALUES (?, ?)"},
+                {"INSERT INTO t ('a') VALUES (?)"},
+                {"INSERT INTO t (1) VALUES (?)"},
+                // The grammar records the opening parenthesis inside the comment
+                {"INSERT INTO t (-- (a,\n c) VALUES (?)"},
+                {"INSERT INTO t (# (a,\n c) VALUES (?)"},
+        };
+    }
+
+    @Test
+    public void testInsertWithoutColumnListIsSupported() {
+        ParsedPreparedStatement stmt = parser.parsePreparedStatement("INSERT INTO t VALUES (?, ?)");
+        Assert.assertNull(stmt.getInsertColumns());
+        Assert.assertFalse(stmt.isUnsupportedInsertColumns());
+    }
 }
