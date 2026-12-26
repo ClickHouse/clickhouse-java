@@ -18,13 +18,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -369,6 +373,11 @@ public enum ClientConfigProperties {
             return metadata;
         }
     },
+
+    // Default 64 MiB. Allowed range is 1 MiB through the 1 GiB protocol limit.
+    @ConfigDescription("Maximum uncompressed block size in bytes that the client accepts when reading compressed "
+            + "response blocks (LZ4 and ZSTD).")
+    COMPRESSION_MAX_BLOCK_SIZE("compression.max_block_size", Integer.class, "67108864"),
     ;
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientConfigProperties.class);
@@ -381,6 +390,21 @@ public enum ClientConfigProperties {
 
     private final Object defaultObjValue;
 
+    private final List<String> choices;
+
+    /**
+     * The constants that have the {@link Deprecated} annotation. A plain set, not reflection, so that
+     * {@link #isDeprecated()} also works in a native image.
+     */
+    private static final Set<ClientConfigProperties> DEPRECATED = Collections.unmodifiableSet(EnumSet.of(PRODUCT_NAME));
+
+    /**
+     * The properties whose value is a secret. Add a new property here when its value can be a password, a token or a
+     * private key.
+     */
+    private static final Set<ClientConfigProperties> SENSITIVE = Collections.unmodifiableSet(EnumSet.of(PASSWORD,
+            PROXY_PASSWORD, SSL_KEY_STORE_PASSWORD, SSL_KEY, ACCESS_TOKEN, BEARERTOKEN_AUTH));
+
     ClientConfigProperties(String key, Class<?> valueType) {
         this(key, valueType, null);
     }
@@ -390,6 +414,7 @@ public enum ClientConfigProperties {
         this.valueType = valueType;
         this.defaultValue = defaultValue;
         this.defaultObjValue = parseValue(defaultValue);
+        this.choices = choicesOf(valueType);
     }
 
     public String getKey() {
@@ -404,6 +429,61 @@ public enum ClientConfigProperties {
     public <T> T getDefObjVal() {
         return (T) defaultObjValue;
     }
+
+    /**
+     * Returns the type of the value. {@link #parseValue(String)} converts a string to this type. For a list or a map
+     * value, this is {@code List} or {@code Map}. For {@link #INPUT_OUTPUT_FORMAT}, {@link #parseValue(String)}
+     * returns a {@code String} for a format name that is not a {@link ClickHouseFormat} constant.
+     *
+     * @return the value type, not {@code null}
+     */
+    public Class<?> getValueType() {
+        return valueType;
+    }
+
+    /**
+     * Returns the values that the property accepts when its value type is an enum: the names of the enum constants,
+     * in the order of their declaration. The case of a value is not significant. Returns an empty list for other
+     * value types, and for {@link #INPUT_OUTPUT_FORMAT}, which also accepts the names of formats that the client does
+     * not know.
+     *
+     * @return an unmodifiable list of the values, or an empty list
+     */
+    public List<String> getChoices() {
+        return choices;
+    }
+
+    /**
+     * Returns {@code true} when the property is deprecated.
+     *
+     * @return {@code true} when the constant has the {@link Deprecated} annotation
+     */
+    public boolean isDeprecated() {
+        return DEPRECATED.contains(this);
+    }
+
+    /**
+     * Returns {@code true} when the value of the property is a secret, for example a password, a token or a private
+     * key. A tool that shows or logs a configuration must hide such a value. A property with the prefix
+     * {@link #HTTP_HEADER_PREFIX} or {@link #SERVER_SETTING_PREFIX} can also have a secret value.
+     *
+     * @return {@code true} when the value is a secret
+     */
+    public boolean isSensitive() {
+        return SENSITIVE.contains(this);
+    }
+
+    private static List<String> choicesOf(Class<?> valueType) {
+        if (!valueType.isEnum() || valueType.equals(ClickHouseFormat.class)) {
+            return Collections.emptyList();
+        }
+        List<String> names = new ArrayList<>();
+        for (Object constant : valueType.getEnumConstants()) {
+            names.add(constant.toString());
+        }
+        return Collections.unmodifiableList(names);
+    }
+
 
     public static final String HTTP_HEADER_PREFIX = "http_header_";
 
@@ -515,6 +595,58 @@ public enum ClientConfigProperties {
     }
 
     public static Map<String, Object> parseConfigMap(Map<String, String> configMap) {
+        return parseConfigMap(configMap, null);
+    }
+
+    /**
+     * Checks a configuration map with the rules of {@link #parseConfigMap(Map)}, and returns the problems instead of
+     * throwing an exception. A property has a problem when:
+     * <ul>
+     *     <li>its key is not the key of a constant and does not start with {@link #SERVER_SETTING_PREFIX},
+     *     {@link #HTTP_HEADER_PREFIX} or the prefix of custom settings ({@link #CUSTOM_SETTINGS_PREFIX}, default
+     *     {@code custom_}). The key is reported also when {@link #IGNORE_UNKNOWN_CONFIG_KEY} is {@code true};</li>
+     *     <li>its value cannot be converted to the value type of its constant ({@link #parseValue(String)});</li>
+     *     <li>it is {@link #SSL_CONTEXT}, also with a {@code null} value: a string cannot be an {@code SSLContext};</li>
+     *     <li>it is {@link #CUSTOM_SETTINGS_PREFIX} and its value is empty;</li>
+     *     <li>its key is {@code null}.</li>
+     * </ul>
+     * As for {@link Client.Builder#setOption(String, String)}, a property with a {@code null} value is not set, so it is
+     * not checked. The classes of {@link #TYPE_HINT_MAPPING} are loaded but not initialized. Rules that combine more
+     * than one property, for example the authentication options or SSL material together with an {@code SSLContext},
+     * are not checked.
+     * A Boolean value other than {@code true}, {@code 1} and {@code 0} converts to {@code false}, so it is not
+     * reported. {@link Client.Builder#build()} and the transport also check some values that
+     * {@link #parseValue(String)} accepts, and this method does not report them: for example a Boolean value other
+     * than {@code true} and {@code false} (also {@code null}) for {@link #USE_SERVER_TIMEZONE}, a negative
+     * {@link #SOCKET_OPERATION_TIMEOUT} or {@link #CONNECTION_TIMEOUT}, an empty {@link #SSL_MODE}, and a
+     * {@link #PROXY_TYPE} other than {@code HTTP} or {@code SOCKS}.
+     *
+     * @param configMap configuration properties, by key
+     * @return an unmodifiable map from the key of each property that has a problem to a description of the problem,
+     *         sorted by key, with a {@code null} key first; an empty map when no property has a problem
+     */
+    public static Map<String, String> validateConfigMap(Map<String, String> configMap) {
+        Map<String, String> problems = new TreeMap<>(Comparator.nullsFirst(Comparator.<String>naturalOrder()));
+        Map<String, String> setProperties = new HashMap<>();
+        for (Map.Entry<String, String> entry : configMap.entrySet()) {
+            if (entry.getKey() == null) {
+                problems.put(null, "The property name is null");
+            } else if (entry.getKey().equals(SSL_CONTEXT.getKey())) {
+                problems.put(SSL_CONTEXT.getKey(), "A string value cannot be an SSLContext. Use "
+                        + "Client.Builder.setSSLContext(SSLContext)");
+            } else if (entry.getValue() != null) {
+                setProperties.put(entry.getKey(), entry.getValue());
+            }
+        }
+        parseConfigMap(setProperties, problems);
+        return Collections.unmodifiableMap(problems);
+    }
+
+    /**
+     * Parses the configuration map. When {@code problems} is {@code null}, a problem throws an exception. Otherwise,
+     * each problem is added to {@code problems} by key, and nothing is thrown.
+     */
+    private static Map<String, Object> parseConfigMap(Map<String, String> configMap, Map<String, String> problems) {
         Map<String, Object> parsedConfig = new HashMap<>();
 
         Map<String, String> tmpMap = new HashMap<>(configMap);
@@ -523,12 +655,21 @@ public enum ClientConfigProperties {
             String value = tmpMap.remove(config.getKey());
             if (value != null) {
                 Object parsedValue;
-                switch (config) {
-                    case TYPE_HINT_MAPPING:
-                        parsedValue = translateTypeHintMapping(value);
-                        break;
-                    default:
-                        parsedValue = config.parseValue(value);
+                try {
+                    switch (config) {
+                        case TYPE_HINT_MAPPING:
+                            parsedValue = translateTypeHintMapping(value, problems == null);
+                            break;
+                        default:
+                            parsedValue = config.parseValue(value);
+                    }
+                } catch (RuntimeException | LinkageError e) {
+                    if (problems == null) {
+                        throw e;
+                    }
+                    problems.put(config.getKey(), "Invalid value: "
+                            + (e.getMessage() == null ? e.toString() : e.getMessage()));
+                    continue;
                 }
                 if (parsedValue != null) {
                     parsedConfig.put(config.getKey(), parsedValue);
@@ -536,21 +677,32 @@ public enum ClientConfigProperties {
             }
         }
 
-        final String customSettingsPrefix = configMap.getOrDefault(ClientConfigProperties.CUSTOM_SETTINGS_PREFIX.getKey(),
+        String customSettingsPrefix = configMap.getOrDefault(ClientConfigProperties.CUSTOM_SETTINGS_PREFIX.getKey(),
                 CUSTOM_SETTINGS_PREFIX.getDefaultValue());
         if (customSettingsPrefix == null || customSettingsPrefix.isEmpty()) {
-            throw new ClientException(ClientConfigProperties.CUSTOM_SETTINGS_PREFIX.getKey() + " must be not-blank");
+            String msg = ClientConfigProperties.CUSTOM_SETTINGS_PREFIX.getKey() + " must be not-blank";
+            if (problems == null) {
+                throw new ClientException(msg);
+            }
+            problems.put(CUSTOM_SETTINGS_PREFIX.getKey(), msg);
+            customSettingsPrefix = null;
         }
         for (String key : new HashSet<>(tmpMap.keySet())) {
             if (key.startsWith(HTTP_HEADER_PREFIX) || key.startsWith(SERVER_SETTING_PREFIX)) {
                 parsedConfig.put(key, tmpMap.remove(key));
-            } else if (key.startsWith(customSettingsPrefix)) {
+            } else if (customSettingsPrefix != null && key.startsWith(customSettingsPrefix)) {
                 parsedConfig.put(serverSetting(key), tmpMap.remove(key));
             }
         }
 
         tmpMap.remove(ClientConfigProperties.IGNORE_UNKNOWN_CONFIG_KEY);
         if (!tmpMap.isEmpty()) {
+            if (problems != null) {
+                for (String key : tmpMap.keySet()) {
+                    problems.put(key, "Unknown and unmapped config property");
+                }
+                return parsedConfig;
+            }
             String msg = "Unknown and unmapped config properties: " + tmpMap.keySet();
             if (Boolean.parseBoolean(String.valueOf(configMap.get(IGNORE_UNKNOWN_CONFIG_KEY)))) {
                 LOG.warn(msg);
@@ -661,6 +813,14 @@ public enum ClientConfigProperties {
     }
 
     public static Map<ClickHouseDataType, Class<?>> translateTypeHintMapping(String mappingStr) {
+        return translateTypeHintMapping(mappingStr, true);
+    }
+
+    /**
+     * Translates a type-hint mapping. When {@code initialize} is {@code false}, the classes are loaded but not
+     * initialized, so that a check of the mapping runs no code of the application.
+     */
+    private static Map<ClickHouseDataType, Class<?>> translateTypeHintMapping(String mappingStr, boolean initialize) {
         if (mappingStr == null || mappingStr.isEmpty()) {
             return AbstractBinaryFormatReader.NO_TYPE_HINT_MAPPING;
         }
@@ -669,8 +829,8 @@ public enum ClientConfigProperties {
         Map<ClickHouseDataType, Class<?>> hintMapping = new HashMap<>();
         try {
             for (Map.Entry<String, String> entry : mapping.entrySet()) {
-                hintMapping.put(ClickHouseDataType.of(entry.getKey()),
-                        Class.forName(entry.getValue()));
+                hintMapping.put(ClickHouseDataType.of(entry.getKey()), initialize ? Class.forName(entry.getValue())
+                        : Class.forName(entry.getValue(), false, ClientConfigProperties.class.getClassLoader()));
             }
         } catch (ClassNotFoundException e) {
             throw new ClientMisconfigurationException("Failed to translate type-hint mapping", e);

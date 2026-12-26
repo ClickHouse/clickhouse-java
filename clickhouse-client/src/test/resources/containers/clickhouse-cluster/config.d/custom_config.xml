@@ -16,14 +16,14 @@
             <verificationMode>relaxed</verificationMode>
             <caConfig>/etc/clickhouse-server/certs/marsnet_ca.crt</caConfig>
             <cacheSessions>true</cacheSessions>
-            <disableProtocols>sslv2,sslv3</disableProtocols>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
             <preferServerCiphers>true</preferServerCiphers>
         </server>
         <client>
             <loadDefaultCAFile>false</loadDefaultCAFile>
             <caConfig>/etc/clickhouse-server/certs/marsnet_ca.crt</caConfig>
             <cacheSessions>true</cacheSessions>
-            <disableProtocols>sslv2,sslv3</disableProtocols>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
             <preferServerCiphers>true</preferServerCiphers>
             <verificationMode>relaxed</verificationMode>
             <invalidCertificateHandler>

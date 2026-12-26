@@ -136,22 +136,76 @@ public final class TestDataSet {
         return definition.toString();
     }
 
+    /**
+     * @return {@code INSERT ... VALUES} statement, or {@code INSERT ... SELECT} when a value has another
+     *         {@link DataTypeGenerator#getInsertType insert type} than its column: then rows with the same insert
+     *         types are read with {@code format(Values, ...)} and cast to the column types, so that, for example,
+     *         every {@code Variant} value is stored in its alternative
+     */
     public String getInsertSql(String table) {
-        StringJoiner names = new StringJoiner(", ", "INSERT INTO " + table + " (", ") VALUES ");
+        StringJoiner names = new StringJoiner(", ", "INSERT INTO " + table + " (", ") ");
         names.add(ID_COLUMN);
         for (String name : columns.keySet()) {
             names.add(DataTypeGenerators.quoteIdentifier(name));
         }
-        return names + getValuesClause();
+        Map<List<String>, List<Object[]>> rowsByInsertTypes = rowsByInsertTypes();
+        if (rowsByInsertTypes == null) {
+            return names + "VALUES " + getValuesClause();
+        }
+        StringJoiner selects = new StringJoiner("\nUNION ALL\n", names.toString(), "");
+        for (Map.Entry<List<String>, List<Object[]>> group : rowsByInsertTypes.entrySet()) {
+            selects.add(selectRows(group.getKey(), group.getValue()));
+        }
+        return selects.toString();
+    }
+
+    /**
+     * @return rows grouped by the insert types of their values in the order of the first row of each group, or
+     *         {@code null} when every value has the type of its column
+     */
+    private Map<List<String>, List<Object[]>> rowsByInsertTypes() {
+        List<DataTypeGenerator> generators = new ArrayList<>(columns.values());
+        Map<List<String>, List<Object[]>> groups = new LinkedHashMap<>();
+        boolean cast = false;
+        for (Object[] row : rows) {
+            List<String> types = new ArrayList<>(generators.size());
+            for (int i = 0; i < generators.size(); i++) {
+                String type = generators.get(i).getInsertType(row[i + 1]);
+                cast |= !type.equals(generators.get(i).getType());
+                types.add(type);
+            }
+            groups.computeIfAbsent(types, k -> new ArrayList<>()).add(row);
+        }
+        return cast ? groups : null;
+    }
+
+    private String selectRows(List<String> insertTypes, List<Object[]> groupRows) {
+        List<String> names = new ArrayList<>(columns.keySet());
+        List<DataTypeGenerator> generators = new ArrayList<>(columns.values());
+        StringJoiner select = new StringJoiner(", ", "SELECT " + ID_COLUMN + ", ", "");
+        StringJoiner structure = new StringJoiner(", ", ID_COLUMN + " Int32, ", "");
+        for (int i = 0; i < names.size(); i++) {
+            String name = DataTypeGenerators.quoteIdentifier(names.get(i));
+            String type = generators.get(i).getType();
+            select.add(insertTypes.get(i).equals(type) ? name
+                    : "CAST(" + name + ", " + DataTypeGenerators.quote(type) + ")");
+            structure.add(name + " " + insertTypes.get(i));
+        }
+        return select + " FROM format(Values, " + DataTypeGenerators.quote(structure.toString()) + ", "
+                + DataTypeGenerators.quote(valuesClause(groupRows, ", ")) + ")";
     }
 
     /**
      * @return rows as SQL tuples separated by commas, for example {@code (0, 'a'),\n(1, 'b')}
      */
     public String getValuesClause() {
+        return valuesClause(rows, ",\n");
+    }
+
+    private String valuesClause(List<Object[]> clauseRows, String separator) {
         List<DataTypeGenerator> generators = new ArrayList<>(columns.values());
-        StringJoiner values = new StringJoiner(",\n");
-        for (Object[] row : rows) {
+        StringJoiner values = new StringJoiner(separator);
+        for (Object[] row : clauseRows) {
             StringJoiner tuple = new StringJoiner(", ", "(", ")");
             tuple.add(row[0].toString());
             for (int i = 0; i < generators.size(); i++) {

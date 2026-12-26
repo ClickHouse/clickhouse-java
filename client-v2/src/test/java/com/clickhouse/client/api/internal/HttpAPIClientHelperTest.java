@@ -2,14 +2,19 @@ package com.clickhouse.client.api.internal;
 
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
+import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.ClientFaultCause;
+import com.clickhouse.client.api.CompressionMethod;
+import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.client.api.ServerException;
+import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper.CustomSSLConnectionFactory;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
+import com.clickhouse.client.api.transport.internal.TransportResponse;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
@@ -21,9 +26,12 @@ import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.io.BasicHttpClientConnectionManager;
 import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactory;
 import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpHeaders;
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
+import org.apache.hc.core5.http.io.entity.InputStreamEntity;
 import org.apache.hc.core5.http.io.SocketConfig;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.mockito.ArgumentCaptor;
@@ -41,7 +49,10 @@ import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
@@ -57,6 +68,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -73,6 +85,46 @@ import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 
 public class HttpAPIClientHelperTest {
+
+    @Test
+    public void testWrapExceptionAddsQueryIdToTransferFailure() {
+        HttpAPIClientHelper helper = newHelper();
+        DataTransferException failure = new DataTransferException("read failed");
+
+        RuntimeException wrapped = helper.wrapException("request failed", failure, "query-123");
+
+        assertSame(wrapped, failure);
+        assertEquals(failure.getQueryId(), "query-123");
+    }
+
+    @Test
+    public void testResponseStreamPreservesUnderlyingIOException() throws Exception {
+        IOException socketClosed = new IOException("socket closed");
+        InputStream failing = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw socketClosed;
+            }
+        };
+        ClassicHttpResponse response = mock(ClassicHttpResponse.class);
+        when(response.getCode()).thenReturn(200);
+        when(response.getEntity()).thenReturn(new InputStreamEntity(failing, ContentType.APPLICATION_OCTET_STREAM));
+        HttpAPIClientHelper helper = newHelper();
+        injectMockHttpClient(helper, response);
+        Map<String, Object> requestConfig = new HashMap<>();
+        requestConfig.put(ClientConfigProperties.COMPRESS_SERVER_RESPONSE.getKey(), false);
+        requestConfig.put(ClientConfigProperties.QUERY_ID.getKey(), "query-123");
+        TransportRequest request = helper.createRequest(
+                new HttpEndpoint("localhost", 8123, false, "/"), requestConfig, "SELECT 1");
+
+        try (TransportResponse transportResponse = helper.executeRequest(request);
+             InputStream input = transportResponse.createDataInputStream()) {
+            IOException readFailure = Assert.expectThrows(IOException.class, input::read);
+            assertSame(readFailure, socketClosed);
+            IOException skipFailure = Assert.expectThrows(IOException.class, () -> input.skip(1));
+            assertSame(skipFailure, socketClosed);
+        }
+    }
 
     /**
      * The configured cipher suites must be forwarded to the base {@link SSLConnectionSocketFactory}, which is
@@ -545,8 +597,8 @@ public class HttpAPIClientHelperTest {
     }
 
     /**
-     * A {@code User-Agent} value of the client configuration that is longer than 200 characters is logged as a
-     * warning, when the client is created and when the client name changes. A value composed for one request is not
+     * A {@code User-Agent} value of the client configuration that is longer than 200 characters is reported by its
+     * length, without the value, as a warning when the client is created and when the client name changes. A value composed for one request is not
      * logged, so that the log does not repeat for every request.
      */
     @Test
@@ -556,8 +608,9 @@ public class HttpAPIClientHelperTest {
         String warning = "The User-Agent value is ";
 
         assertFalse(captureStdErr(() -> newClient(atLimit).close()).contains(warning));
-        assertTrue(captureStdErr(() -> newClient(overLimit).close())
-                .contains(warning + "201 characters long, more than 200"));
+        String logged = captureStdErr(() -> newClient(overLimit).close());
+        assertTrue(logged.contains(warning + "201 characters long, more than 200."), logged);
+        assertFalse(logged.contains(overLimit), "the User-Agent value must not be logged: " + logged);
 
         try (Client client = newClient("my-app/1.0")) {
             HttpAPIClientHelper helper = helperOf(client);
@@ -643,10 +696,274 @@ public class HttpAPIClientHelperTest {
                     "an unknown status code must be logged at WARN: " + logged);
             assertTrue(logged.contains(String.valueOf(statusCode)), "the HTTP status code must be logged: " + logged);
             assertTrue(logged.contains("qid-log-test"), "the query id must be logged: " + logged);
+            assertTrue(logged.contains("localhost:8123"), "the authority must be logged: " + logged);
         } else {
             assertFalse(logged.contains("Server returned error response"),
                     "status " + statusCode + " must not emit a server-error WARN: " + logged);
         }
+
+    }
+
+    /**
+     * Response compression wraps the error body, but ClickHouse still sends that body as plain text.
+     * The first compressed-block header byte then falls on the text ('x' or 'c' in "Exception").
+     * The reader must keep that text, including the part past the 25-byte header.
+     */
+    @DataProvider(name = "plainTextErrorsMisreadAsLz4")
+    public static Object[][] plainTextErrorsMisreadAsLz4() {
+        return new Object[][] {
+                // 3-digit code: header byte 16 is 'x' (120)
+                {372, "Code: 372. DB::Exception: Session doesn't exist (SESSION_NOT_FOUND) marker-372"},
+                // 2-digit code: header byte 16 is 'c' (99)
+                {60, "Code: 60. DB::Exception: Table default.t does not exist (UNKNOWN_TABLE) marker-60"},
+                // 4-digit code: the exception prefix runs past the compressed-block header
+                {1002, "Code: 1002. DB::Exception: Unknown table function (UNKNOWN_FUNCTION) marker-1002"},
+        };
+    }
+
+    @Test(dataProvider = "plainTextErrorsMisreadAsLz4")
+    public void testPlainTextClickHouseErrorIsReadWhenResponseCompressionIsEnabled(int serverCode, String body) {
+        HttpAPIClientHelper helper = newHelper();
+        ClassicHttpResponse response = compressedPlainTextResponse(serverCode, body);
+
+        String logged = captureStdErr(() -> {
+            Exception error = helper.readError(new HttpPost("http://localhost:8123/"), response);
+            ServerException serverError = (ServerException) error;
+            assertEquals(serverError.getCode(), serverCode);
+            assertTrue(serverError.getMessage().contains("marker-" + serverCode), serverError.getMessage());
+            assertFalse(serverError.getMessage().contains("Unreadable error message"), serverError.getMessage());
+        });
+        assertFalse(logged.contains("Failed to read error message"), logged);
+    }
+
+    @Test
+    public void testPlainTextNonClickHouseErrorIsReadWhenResponseCompressionIsEnabled() {
+        String body = "upstream rejected the request before ClickHouse parsed it marker-proxy";
+        HttpAPIClientHelper helper = newHelper();
+        ClassicHttpResponse response = compressedPlainTextResponse(0, body);
+
+        Exception error = helper.readError(new HttpPost("http://localhost:8123/"), response);
+        ServerException serverError = (ServerException) error;
+        assertEquals(serverError.getCode(), ServerException.CODE_UNKNOWN);
+        assertTrue(serverError.getMessage().contains("marker-proxy"), serverError.getMessage());
+    }
+
+    @Test
+    public void testPlainTextErrorIsRecoveredWhenMagicByteCollides() {
+        byte[] body = new byte[48];
+        Arrays.fill(body, (byte) 'a');
+        body[CompressedBlockInputStream.MAGIC_NUM_POS] = CompressedBlockInputStream.MAGIC_LZ4;
+        CompressedBlockInputStream.setInt32(body, 17, CompressedBlockInputStream.DEFAULT_MAX_BLOCK_SIZE + 1);
+        HttpEntity raw = new ByteArrayEntity(body, ContentType.TEXT_PLAIN);
+        HttpEntity compressed = new CompressedBlockEntity(raw, false, true, false, 1024,
+                CompressedBlockInputStream.DEFAULT_MAX_BLOCK_SIZE, true,
+                LZ4Factory.fastestInstance(), CompressionMethod.LZ4);
+        HttpAPIClientHelper helper = newHelper();
+
+        ServerException serverError = readNonClickHouseError(helper, responseWithEntity(compressed));
+
+        assertFalse(serverError.getMessage().startsWith("unknown server error"), serverError.getMessage());
+        assertTrue(serverError.getMessage().contains("transport error: 502"), serverError.getMessage());
+    }
+
+    /**
+     * The compressed reader consumes the 25-byte header, then the body ends.
+     * The message is that header, not "unknown server error".
+     */
+    @Test
+    public void testNonClickHouseErrorKeepsHeaderWhenBodyEndsThere() {
+        String headerText = "abcdefghijabcdefghijabcde"; // exactly one compressed-block header
+        assertEquals(headerText.length(), CompressedBlockInputStream.HEADER_LENGTH);
+        HttpAPIClientHelper helper = newHelper();
+
+        ServerException serverError = readNonClickHouseError(helper, compressedPlainTextResponse(0, headerText));
+
+        assertEquals(serverError.getMessage(), headerText + " (transport error: 502)");
+    }
+
+    /**
+     * The reader keeps at most {@code ERROR_BODY_BUFFER_SIZE} bytes. Bytes past that cap are dropped.
+     */
+    @Test
+    public void testNonClickHouseErrorMessageIsCappedAtBuffer() {
+        final int cap = 1024;
+        byte[] body = new byte[cap + 4];
+        Arrays.fill(body, (byte) 'a');
+        byte[] head = "HEAD".getBytes(StandardCharsets.UTF_8);
+        byte[] tail = "TAIL".getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(head, 0, body, 0, head.length);
+        body[cap - 1] = 'Z';
+        System.arraycopy(tail, 0, body, cap, tail.length);
+        HttpAPIClientHelper helper = newHelper();
+
+        ServerException serverError = readNonClickHouseError(helper,
+                compressedPlainTextResponse(0, new String(body, StandardCharsets.UTF_8)));
+
+        assertEquals(serverError.getMessage(),
+                new String(body, 0, cap, StandardCharsets.UTF_8) + " (transport error: 502)");
+    }
+
+    /**
+     * A stream that reports more bytes than the destination array must not extend the message past the buffer.
+     */
+    @Test
+    public void testNonClickHouseErrorIgnoresReadCountPastBuffer() {
+        final int cap = 1024; // ERROR_BODY_BUFFER_SIZE
+        byte[] payload = "proxy-marker".getBytes(StandardCharsets.UTF_8);
+        InputStream lying = new InputStream() {
+            private boolean readOnce;
+
+            @Override
+            public int read() {
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                if (readOnce || len <= 0) {
+                    return -1;
+                }
+                readOnce = true;
+                Arrays.fill(b, off, off + len, (byte) 'x');
+                System.arraycopy(payload, 0, b, off, Math.min(payload.length, len));
+                return Integer.MAX_VALUE;
+            }
+        };
+        HttpAPIClientHelper helper = newHelper();
+
+        ServerException serverError = readNonClickHouseError(helper,
+                responseWithEntity(new InputStreamEntity(lying, ContentType.TEXT_PLAIN)));
+
+        String body = serverError.getMessage().substring(0, serverError.getMessage().indexOf(" (transport error:"));
+        assertEquals(body.length(), cap);
+        assertTrue(body.startsWith("proxy-marker"), body);
+    }
+
+    /**
+     * A compressed-block header larger than the error buffer is copied only up to the buffer.
+     */
+    @Test
+    public void testNonClickHouseErrorCapsCopiedHeaderAtBuffer() {
+        final int cap = 1024;
+        byte[] header = new byte[cap * 2];
+        Arrays.fill(header, (byte) 'b');
+        System.arraycopy("HEAD".getBytes(StandardCharsets.UTF_8), 0, header, 0, 4);
+        System.arraycopy("TAIL".getBytes(StandardCharsets.UTF_8), 0, header, cap, 4);
+        HttpAPIClientHelper helper = newHelper();
+        InputStream body = new HeaderOverrideStream(header, new ByteArrayInputStream(new byte[0]));
+
+        ServerException serverError = readNonClickHouseError(helper,
+                responseWithEntity(new InputStreamEntity(body, ContentType.TEXT_PLAIN)));
+
+        assertEquals(serverError.getMessage(),
+                new String(header, 0, cap, StandardCharsets.UTF_8) + " (transport error: 502)");
+    }
+
+    /**
+     * Bytes already taken from a false compressed header stay in the message when the remainder read fails.
+     */
+    @Test
+    public void testNonClickHouseErrorKeepsHeaderWhenRemainderReadFails() {
+        String headerText = "abcdefghijabcdefghijabcde";
+        assertEquals(headerText.length(), CompressedBlockInputStream.HEADER_LENGTH);
+        InputStream failingRemainder = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("remainder failed");
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                throw new IOException("remainder failed");
+            }
+        };
+        HttpAPIClientHelper helper = newHelper();
+        InputStream body = new HeaderOverrideStream(headerText.getBytes(StandardCharsets.UTF_8), failingRemainder);
+
+        String logged = captureStdErr(() -> {
+            ServerException serverError = readNonClickHouseError(helper,
+                    responseWithEntity(new InputStreamEntity(body, ContentType.TEXT_PLAIN)));
+            assertEquals(serverError.getMessage(), headerText + " (transport error: 502)");
+        });
+        assertTrue(logged.contains("Failed to read error message"), logged);
+        assertTrue(logged.contains("remainder failed"), logged);
+    }
+
+    @Test
+    public void testShortPlainTextNonClickHouseErrorIsReadWhenResponseCompressionIsEnabled() {
+        HttpAPIClientHelper helper = newHelper();
+        ClassicHttpResponse shortText = compressedPlainTextResponse(0, "404 page not found");
+
+        String logged = captureStdErr(() -> {
+            ServerException serverError = readNonClickHouseError(helper, shortText);
+            assertEquals(serverError.getMessage(), "404 page not found (transport error: 502)");
+        });
+        assertFalse(logged.contains("Failed to read error message"), logged);
+
+        ServerException whitespaceError = readNonClickHouseError(helper, compressedPlainTextResponse(0, "   \n"));
+        assertEquals(whitespaceError.getMessage(), "<empty body response> (transport error: 502)");
+
+        InputStream failingAtZero = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                throw new IOException("connection reset");
+            }
+        };
+        HttpEntity compressedFailing = new CompressedBlockEntity(
+                new InputStreamEntity(failingAtZero, ContentType.TEXT_PLAIN),
+                false, true, false, 1024, CompressedBlockInputStream.DEFAULT_MAX_BLOCK_SIZE,
+                true, LZ4Factory.fastestInstance(), CompressionMethod.LZ4);
+        String loggedFailure = captureStdErr(() -> {
+            ServerException serverError = readNonClickHouseError(helper, responseWithEntity(compressedFailing));
+            assertEquals(serverError.getMessage(), "unknown server error (transport error: 502)");
+        });
+        assertTrue(loggedFailure.contains("Failed to read error message"), loggedFailure);
+    }
+
+    /**
+     * A body shorter than a compressed block is a truncated read, not a plain-text error page.
+     * It must stay an unreadable server error instead of being decoded from a partial header.
+     */
+    @Test
+    public void testTruncatedCompressedErrorBodyStaysUnreadable() {
+        HttpAPIClientHelper helper = newHelper();
+        ClassicHttpResponse response = compressedPlainTextResponse(60, "Code: 60");
+
+        String logged = captureStdErr(() -> {
+            Exception error = helper.readError(new HttpPost("http://localhost:8123/"), response);
+            ServerException serverError = (ServerException) error;
+            assertEquals(serverError.getCode(), 60);
+            assertTrue(serverError.getMessage().contains("Unreadable error message"), serverError.getMessage());
+        });
+        assertTrue(logged.contains("Failed to read error message"), logged);
+    }
+
+    private static ClassicHttpResponse compressedPlainTextResponse(int serverCode, String body) {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > CompressedBlockInputStream.MAGIC_NUM_POS) {
+            int magic = bytes[CompressedBlockInputStream.MAGIC_NUM_POS] & 0xFF;
+            assertFalse(magic == (CompressedBlockInputStream.MAGIC_LZ4 & 0xFF)
+                            || magic == (CompressedBlockInputStream.MAGIC_ZSTD_3 & 0xFF)
+                            || magic == (CompressedBlockInputStream.MAGIC_NONE & 0xFF),
+                    "the body must be plain text, not a compressed block (magic " + magic + ")");
+        }
+        HttpEntity raw = new ByteArrayEntity(bytes, ContentType.TEXT_PLAIN);
+        HttpEntity compressed = new CompressedBlockEntity(raw, false, true, false,
+                1024, CompressedBlockInputStream.DEFAULT_MAX_BLOCK_SIZE, true,
+                LZ4Factory.fastestInstance(), CompressionMethod.LZ4);
+
+        ClassicHttpResponse response = mock(ClassicHttpResponse.class);
+        when(response.getCode()).thenReturn(serverCode == 0 ? 502 : 500);
+        when(response.getFirstHeader(ClickHouseHttpProto.HEADER_EXCEPTION_CODE))
+                .thenReturn(serverCode == 0 ? null
+                        : new BasicHeader(ClickHouseHttpProto.HEADER_EXCEPTION_CODE, Integer.toString(serverCode)));
+        when(response.getEntity()).thenReturn(compressed);
+        return response;
     }
 
     /**
@@ -687,32 +1004,68 @@ public class HttpAPIClientHelperTest {
     private static final String CANARY_HEADER_VALUE = "canary-header-5b1d";
     private static final String CANARY_SQL = "SELECT 'canary-sql-8d4f'";
     private static final String CANARY_RESPONSE = "canary-response-1e6c";
+    private static final String CANARY_ERROR = "canary-error-6f0a";
+    private static final String CANARY_QUERY_ID = "canary-query-id-3a7e";
+    private static final String CANARY_URL_VALUE = "canary-url-value-4d8f";
+    private static final String CANARY_APP = "canary-app-9c2b";
+    private static final String CANARY_METADATA = "canary-metadata-0b5e";
+    private static final String DEAD_ENDPOINT = "http://127.0.0.1:1";
+    /** Every logger of client-v2. slf4j-simple caches loggers by name, so a level set here is the level they use. */
+    private static final List<String> CLIENT_LOGGERS = Arrays.asList(
+            "com.clickhouse.client.api.Client",
+            "com.clickhouse.client.api.ClientConfigProperties",
+            "com.clickhouse.client.api.data_formats.internal.AbstractBinaryFormatReader",
+            "com.clickhouse.client.api.data_formats.internal.ProcessParser",
+            "com.clickhouse.client.api.internal.EnvUtils",
+            "com.clickhouse.client.api.internal.HttpAPIClientHelper",
+            "com.clickhouse.client.api.internal.WorkloadIdentitySupport",
+            "com.clickhouse.client.api.serde.POJOSerDe",
+            "com.clickhouse.client.api.transport.ClientNodeSelector");
 
     @DataProvider(name = "wireLoggingCases")
     public static Object[][] wireLoggingCases() {
         return new Object[][] {
-                // connection pool, HTTPS, authentication
-                {true, false, "basic"},
-                {false, false, "password_header"},
-                {true, true, "bearer"},
-                {false, true, "basic"},
+                // connection pool, HTTPS, authentication, server error response
+                {true, false, "basic", false},
+                {false, false, "password_header", false},
+                {true, true, "bearer", false},
+                {false, true, "basic", false},
+                {true, false, "password_header", true},
+                {false, true, "bearer", true},
         };
     }
 
+    /**
+     * With the Apache HttpClient wire logger at DEBUG and every client logger at TRACE, a request that fails over
+     * from a dead endpoint and then succeeds or gets a server error logs none of the credentials, headers, SQL,
+     * bodies, URL values, application metadata or the query ID. (The endpoint address appears in the DEBUG log of
+     * the Apache HttpClient connection operator, which this test enables, so it is checked by the failover test.)
+     */
     @Test(dataProvider = "wireLoggingCases")
-    public void testNoWireLoggingWhenWireLoggerIsDebug(boolean connectionPool, boolean secure, String auth)
-            throws Exception {
+    public void testNoWireOrSensitiveLoggingAtTrace(boolean connectionPool, boolean secure, String auth,
+                                                    boolean serverError) throws Exception {
         WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort().dynamicHttpsPort()
                 .notifier(new ConsoleNotifier(false)));
         int wireLevel = setLogLevel(WIRE_LOGGER, LocationAwareLogger.DEBUG_INT);
         int operatorLevel = setLogLevel(CONNECTION_OPERATOR_LOGGER, LocationAwareLogger.DEBUG_INT);
+        Map<String, Integer> clientLevels = new HashMap<>();
+        for (String logger : CLIENT_LOGGERS) {
+            clientLevels.put(logger, setLogLevel(logger, LocationAwareLogger.TRACE_INT));
+        }
         try {
             server.start();
-            server.stubFor(WireMock.post(WireMock.anyUrl()).willReturn(WireMock.ok(CANARY_RESPONSE)));
+            server.stubFor(WireMock.post(WireMock.anyUrl()).willReturn(serverError
+                    ? WireMock.aResponse().withStatus(500)
+                            .withHeader(ClickHouseHttpProto.HEADER_EXCEPTION_CODE, "62")
+                            .withBody("Code: 62. DB::Exception: " + CANARY_ERROR + " " + CANARY_SQL)
+                    : WireMock.ok(CANARY_RESPONSE)));
             Client.Builder builder = new Client.Builder()
+                    .addEndpoint(DEAD_ENDPOINT)
                     .addEndpoint(secure ? "https://localhost:" + server.httpsPort() : "http://localhost:" + server.port())
                     .enableConnectionPool(connectionPool)
                     .compressServerResponse(false)
+                    .serverSetting("log_comment", CANARY_URL_VALUE)
+                    .setClientName(CANARY_APP, Collections.singletonMap("canary", CANARY_METADATA))
                     .httpHeader(CANARY_HEADER_NAME, CANARY_HEADER_VALUE);
             if (secure) {
                 builder.setSSLMode(SSLMode.TRUST);
@@ -725,11 +1078,18 @@ public class HttpAPIClientHelperTest {
             }
 
             assertTrue(LoggerFactory.getLogger(WIRE_LOGGER).isDebugEnabled());
+            assertTrue(LoggerFactory.getLogger(Client.class).isTraceEnabled());
+            CommandSettings settings = new CommandSettings();
+            settings.setQueryId(CANARY_QUERY_ID);
             String logged = captureStdErr(() -> {
                 try (Client client = builder.build()) {
-                    client.execute(CANARY_SQL).get(10, TimeUnit.SECONDS).close();
+                    client.execute(CANARY_SQL, settings).get(10, TimeUnit.SECONDS).close();
+                    assertFalse(serverError, "a server error must fail the request");
                 } catch (Exception e) {
-                    throw new RuntimeException(e);
+                    Throwable failure = e instanceof ExecutionException ? e.getCause() : e;
+                    assertTrue(serverError, "the request must succeed: " + failure);
+                    assertTrue(failure.getMessage().contains(CANARY_ERROR),
+                            "the server error must still reach the caller: " + failure);
                 }
             });
             assertTrue(LoggerFactory.getLogger(WIRE_LOGGER).isDebugEnabled(), "the client must not change logger levels");
@@ -748,13 +1108,24 @@ public class HttpAPIClientHelperTest {
 
             assertTrue(logged.contains(" connected "), "DEBUG logs of other Apache HttpClient loggers must stay: "
                     + logged);
+            assertTrue(logged.contains("quarantined"), "the client logs must be captured: " + logged);
+            if (!serverError) {
+                assertTrue(logged.contains("Query succeeded after 1 retry;"),
+                        "the recovered retry must be logged: " + logged);
+            }
+            // SQL and the server error text are not asserted: the DEBUG log of a failed request keeps the exception
+            // with its stack trace, as the maintainer asked.
             for (String canary : Arrays.asList(CANARY_PASSWORD, CANARY_BASIC, CANARY_TOKEN, CANARY_HEADER_VALUE,
-                    CANARY_SQL, CANARY_RESPONSE)) {
+                    CANARY_RESPONSE, CANARY_URL_VALUE,
+                    CANARY_APP, CANARY_METADATA)) {
                 assertFalse(logged.contains(canary), "'" + canary + "' must not be logged: " + logged);
             }
         } finally {
             setLogLevel(WIRE_LOGGER, wireLevel);
             setLogLevel(CONNECTION_OPERATOR_LOGGER, operatorLevel);
+            for (Map.Entry<String, Integer> level : clientLevels.entrySet()) {
+                setLogLevel(level.getKey(), level.getValue());
+            }
             server.stop();
         }
     }
@@ -875,5 +1246,60 @@ public class HttpAPIClientHelperTest {
         Field field = SSLConnectionSocketFactory.class.getDeclaredField("supportedCipherSuites");
         field.setAccessible(true);
         return (String[]) field.get(factory);
+    }
+
+    private static ServerException readNonClickHouseError(HttpAPIClientHelper helper, ClassicHttpResponse response) {
+        Exception error = helper.readError(new HttpPost("http://localhost:8123/"), response);
+        ServerException serverError = (ServerException) error;
+        assertEquals(serverError.getCode(), ServerException.CODE_UNKNOWN);
+        return serverError;
+    }
+
+    private static ClassicHttpResponse responseWithEntity(HttpEntity entity) {
+        ClassicHttpResponse response = mock(ClassicHttpResponse.class);
+        when(response.getCode()).thenReturn(502);
+        when(response.getFirstHeader(ClickHouseHttpProto.HEADER_EXCEPTION_CODE)).thenReturn(null);
+        when(response.getEntity()).thenReturn(entity);
+        return response;
+    }
+
+    /**
+     * Presents a caller-supplied header buffer, as {@link CompressedBlockInputStream#getHeaderBuffer()} does
+     * after an invalid compressed-block magic byte.
+     */
+    private static final class HeaderOverrideStream extends CompressedBlockInputStream {
+        private final byte[] header;
+        private final InputStream rest;
+
+        HeaderOverrideStream(byte[] header, InputStream rest) {
+            super(new ByteArrayInputStream(new byte[0]), LZ4Factory.fastestInstance().fastDecompressor(), 64);
+            this.header = header;
+            this.rest = rest;
+        }
+
+        @Override
+        public int read() throws IOException {
+            throw new java.io.StreamCorruptedException("Invalid LZ4 magic byte");
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            throw new java.io.StreamCorruptedException("Invalid LZ4 magic byte");
+        }
+
+        @Override
+        public byte[] getHeaderBuffer() {
+            return header;
+        }
+
+        @Override
+        public int getHeaderBytesRead() {
+            return header.length;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return rest;
+        }
     }
 }

@@ -8,9 +8,12 @@ import com.clickhouse.client.ClickHouseServerForTest;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientFaultCause;
+import com.clickhouse.client.api.ConnectionInitiationException;
 import com.clickhouse.client.api.DataStreamWriter;
 import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.TransportException;
+import com.clickhouse.client.api.command.CommandResponse;
+import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
@@ -26,9 +29,11 @@ import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseFormat;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.NoHttpResponseException;
 import org.testcontainers.utility.ThrowingFunction;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -364,6 +369,130 @@ public class TransportBaseTests extends BaseIntegrationTest {
 
         Assert.assertEquals(mockServer.findAll(WireMock.postRequestedFor(WireMock.anyUrl())).size(),
                 expectRetry ? maxRetries + 1 : 1, "[" + operation + "] unexpected number of attempts");
+    }
+
+    @DataProvider(name = "noResponseRetryPerOperationProvider")
+    public static Object[][] noResponseRetryPerOperationProvider() {
+        List<ClientFaultCause> retriesOff = Collections.singletonList(ClientFaultCause.None);
+        List<Object[]> cases = new ArrayList<>();
+        for (Object[] op : operationsWithRetryCauses(retriesOff)) {
+            cases.add(new Object[]{op[0], op[1], false});
+        }
+        cases.add(new Object[]{"execute", executeInsert(retriesOff), false});
+        for (Object[] op : operationProvider()) {
+            cases.add(new Object[]{op[0], op[1], true});
+        }
+        cases.add(new Object[]{"execute", executeInsert(null), true});
+        return cases.toArray(new Object[0][]);
+    }
+
+    private static ThrowingFunction<Client, Void> executeInsert(List<ClientFaultCause> retryCauses) {
+        return (client) -> {
+            CommandSettings settings = new CommandSettings();
+            if (retryCauses != null) {
+                settings.setOption(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(), retryCauses);
+            }
+            try (CommandResponse response = client.execute("INSERT INTO table01 VALUES (1)", settings)
+                    .get(30, TimeUnit.SECONDS)) {
+                return null;
+            }
+        };
+    }
+
+    /**
+     * A request with no response ({@code NoHttpResponse}, in the default retry causes) can have run on the server,
+     * so a retry can run a write twice. {@link ClientFaultCause#None} in the operation settings turns off all
+     * retries of that operation: the caller gets the failure after one attempt. Without it, the client sends the
+     * request again.
+     */
+    @Test(groups = {"integration"}, dataProvider = "noResponseRetryPerOperationProvider")
+    public void testRetriesDisabledPerOperationAfterNoResponse(String operation,
+                                                               ThrowingFunction<Client, Void> function,
+                                                               boolean expectRetry) {
+        if (isCloud()) {
+            return; // mocked server
+        }
+
+        WireMockServer mockServer = startMockServer();
+        mockServer.addStubMapping(WireMock.post(WireMock.anyUrl())
+                .inScenario("NoResponse")
+                .whenScenarioStateIs(STARTED)
+                .willSetStateTo("Recovered")
+                .willReturn(WireMock.aResponse().withFault(Fault.EMPTY_RESPONSE)).build());
+        mockServer.addStubMapping(WireMock.post(WireMock.anyUrl())
+                .inScenario("NoResponse")
+                .whenScenarioStateIs("Recovered")
+                .willReturn(WireMock.aResponse()
+                        .withStatus(HttpStatus.SC_OK)
+                        .withHeader("X-ClickHouse-Summary",
+                                "{ \"read_bytes\": \"10\", \"read_rows\": \"1\"}")).build());
+
+        ConnectionInitiationException failure = null;
+        try (Client client = mockServerClient(mockServer, 3)) {
+            function.apply(client);
+        } catch (ConnectionInitiationException e) {
+            failure = e;
+        } catch (Exception e) {
+            Assert.fail("[" + operation + "] unexpected exception type", e);
+        } finally {
+            mockServer.stop();
+        }
+
+        Assert.assertEquals(mockServer.findAll(WireMock.postRequestedFor(WireMock.anyUrl())).size(),
+                expectRetry ? 2 : 1, "[" + operation + "] unexpected number of attempts");
+        if (expectRetry) {
+            Assert.assertNull(failure, "[" + operation + "] expected success after a retry");
+        } else {
+            Assert.assertNotNull(failure, "[" + operation + "] expected the failure of the first attempt");
+            Assert.assertTrue(failure.getCause() instanceof NoHttpResponseException,
+                    "[" + operation + "] unexpected cause: " + failure.getCause());
+        }
+    }
+
+    /**
+     * With two endpoints, a retry count of {@code 0} still sends the request to the next endpoint after a request with
+     * no response. {@link ClientFaultCause#None} in the operation settings also stops that resend.
+     */
+    @Test(groups = {"integration"}, dataProvider = "noResponseRetryPerOperationProvider")
+    public void testRetriesDisabledPerOperationStopsFailover(String operation,
+                                                             ThrowingFunction<Client, Void> function,
+                                                             boolean expectResend) {
+        if (isCloud()) {
+            return; // mocked server
+        }
+
+        WireMockServer first = startMockServer();
+        WireMockServer second = startMockServer();
+        for (WireMockServer server : new WireMockServer[]{first, second}) {
+            server.addStubMapping(WireMock.post(WireMock.anyUrl())
+                    .willReturn(WireMock.aResponse().withFault(Fault.EMPTY_RESPONSE)).build());
+        }
+
+        try (Client client = new Client.Builder()
+                .addEndpoint(Protocol.HTTP, "localhost", first.port(), false)
+                .addEndpoint(Protocol.HTTP, "localhost", second.port(), false)
+                .setUsername("default")
+                .setPassword("mock-password")
+                .compressClientRequest(false)
+                .compressServerResponse(false)
+                .setMaxRetries(0)
+                .build()) {
+            function.apply(client);
+            Assert.fail("[" + operation + "] expected the failure of a request with no response");
+        } catch (ConnectionInitiationException e) {
+            Assert.assertTrue(e.getCause() instanceof NoHttpResponseException,
+                    "[" + operation + "] unexpected cause: " + e.getCause());
+        } catch (Exception e) {
+            Assert.fail("[" + operation + "] unexpected exception type", e);
+        } finally {
+            first.stop();
+            second.stop();
+        }
+
+        Assert.assertEquals(first.findAll(WireMock.postRequestedFor(WireMock.anyUrl())).size(), 1,
+                "[" + operation + "] unexpected number of attempts on the first endpoint");
+        Assert.assertEquals(second.findAll(WireMock.postRequestedFor(WireMock.anyUrl())).size(),
+                expectResend ? 1 : 0, "[" + operation + "] unexpected number of attempts on the second endpoint");
     }
 
     private static ResponseDefinitionBuilder timeoutExceededResponse() {

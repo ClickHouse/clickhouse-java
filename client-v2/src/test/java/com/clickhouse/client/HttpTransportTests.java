@@ -4,6 +4,7 @@ import com.clickhouse.client.api.ClickHouseException;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientException;
+import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.client.api.ClientFaultCause;
 import com.clickhouse.client.api.ClientMisconfigurationException;
 import com.clickhouse.client.api.ConnectionInitiationException;
@@ -23,16 +24,19 @@ import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.internal.HttpAPIClientHelper;
 import com.clickhouse.client.api.internal.HttpAPIClientHelperFactory;
 import com.clickhouse.client.api.internal.ServerSettings;
+import com.clickhouse.client.api.internal.SslContextProvider;
 import com.clickhouse.client.api.internal.ValidationUtils;
 import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
+import com.clickhouse.client.api.query.Records;
 import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
 import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
+import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
@@ -41,6 +45,9 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.http.trafficlistener.WiremockNetworkTrafficListener;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 import net.jpountz.lz4.LZ4Factory;
 import org.apache.hc.core5.http.ConnectionClosedException;
 import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
@@ -71,9 +78,12 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -115,6 +125,14 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
+
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotEquals;
@@ -392,6 +410,55 @@ public class HttpTransportTests extends BaseIntegrationTest {
             e.printStackTrace();
             Assert.fail(e.getMessage());
         }
+    }
+
+    @Test(groups = { "integration" })
+    public void testSecureConnectionUsesTls13() throws Exception {
+        String[] jdkProtocols = SSLContext.getDefault().getDefaultSSLParameters().getProtocols();
+        if (jdkProtocols == null || !Arrays.asList(jdkProtocols).contains("TLSv1.3")) {
+            throw new SkipException("TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
+        }
+
+        ClickHouseNode secureServer = getSecureServer(ClickHouseProtocol.HTTP);
+        SslContextProvider.Builder sslContextBuilder = new SslContextProvider().builder();
+        String endpoint;
+        if (isCloud()) {
+            endpoint = "https://" + secureServer.getHost() + ":" + secureServer.getPort();
+        } else {
+            endpoint = "https://localhost:" + secureServer.getPort();
+            sslContextBuilder.rootCertificate("containers/clickhouse-server/certs/localhost.crt");
+        }
+        SSLContext baseContext = sslContextBuilder.build();
+        Assert.assertTrue(Arrays.asList(baseContext.getDefaultSSLParameters().getProtocols()).contains("TLSv1.3"),
+                "Default TLS versions of the SSL context of SslContextProvider: "
+                        + Arrays.toString(baseContext.getDefaultSSLParameters().getProtocols()));
+
+        SocketRecordingSSLContext sslContext = new SocketRecordingSSLContext(baseContext);
+        try (Client client = new Client.Builder()
+                .addEndpoint(endpoint)
+                .setUsername("default")
+                .setPassword(ClickHouseServerForTest.getPassword())
+                .setSSLContext(sslContext)
+                .build()) {
+            ClickHouseVersion serverVersion = ClickHouseVersion.of(
+                    client.queryAll("SELECT version()").get(0).getString(1));
+            if (serverVersion.isOlderThan("22.8")) {
+                throw new SkipException("TLS 1.3 is not expected from ClickHouse " + serverVersion);
+            }
+            Assert.assertEquals(client.queryAll("SELECT 1").get(0).getString(1), "1");
+        }
+
+        int handshakes = 0;
+        for (SSLSocket socket : sslContext.getSockets()) {
+            String protocol = socket.getSession().getProtocol();
+            if ("NONE".equals(protocol)) {
+                continue;
+            }
+            handshakes++;
+            Assert.assertEquals(protocol, "TLSv1.3", "TLS version of a connection of the client");
+        }
+        Assert.assertTrue(handshakes > 0, "The client completed no TLS handshake");
     }
 
     @Test(groups = { "integration" })
@@ -1093,7 +1160,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     @Test(groups = { "integration" }, dataProvider = "testPasswordAuthenticationProvider", dataProviderClass = HttpTransportTests.class)
-    public void testPasswordAuthentication(String identifyWith, String identifyBy, boolean failsWithHeaders) throws Exception {
+    public void testPasswordAuthentication(String identifyWith, String identifyBy, String failsWithHeadersOnVersions) throws Exception {
         if (isCloud()) {
             return; // Current test is working only with local server because of self-signed certificates.
         }
@@ -1123,19 +1190,25 @@ public class HttpTransportTests extends BaseIntegrationTest {
                     Assert.fail("Failed to authenticate", e);
                 }
 
-                if (failsWithHeaders) {
-                    try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost",server.getPort(), false)
-                            .setUsername(user)
-                            .setPassword(identifyBy)
-                            .useHTTPBasicAuth(false)
-                            .build()) {
+                String serverVersion = adminClient.queryAll("SELECT version()").get(0).getString(1);
+                boolean failsWithHeaders = ClickHouseVersion.of(serverVersion).check(failsWithHeadersOnVersions);
+                try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost",server.getPort(), false)
+                        .setUsername(user)
+                        .setPassword(identifyBy)
+                        .useHTTPBasicAuth(false)
+                        .build()) {
 
-                        Assert.expectThrows(ClientException.class, () ->
+                    if (failsWithHeaders) {
+                        ClientException error = Assert.expectThrows(ClientException.class, () ->
                                 client.queryAll("SELECT user()").get(0).getString(1));
-
-                    } catch (Exception e) {
-                        Assert.fail("Unexpected exception", e);
+                        ServerException serverException = findServerException(error);
+                        Assert.assertNotNull(serverException, "Expected ServerException in cause chain");
+                        Assert.assertEquals(serverException.getCode(), 516);
+                    } else {
+                        Assert.assertEquals(client.queryAll("SELECT user()").get(0).getString(1), user);
                     }
+                } catch (Exception e) {
+                    Assert.fail("Unexpected exception", e);
                 }
             } finally {
                 adminClient.execute("DROP USER IF EXISTS " + user).get().close();
@@ -1146,14 +1219,14 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "testPasswordAuthenticationProvider")
     public static Object[][] testPasswordAuthenticationProvider() {
         return new Object[][] {
-                { "plaintext_password", "password", false},
-                { "plaintext_password", "", false },
-                { "plaintext_password", "S3Cr=?t", true},
-                { "plaintext_password", "123§", true },
-                { "sha256_password", "password", false },
-                { "sha256_password", "123§", true },
-                { "sha256_password", "S3Cr=?t", true},
-                { "sha256_password", "S3Cr?=t", false},
+                { "plaintext_password", "password", null },
+                { "plaintext_password", "", null },
+                { "plaintext_password", "S3Cr=?t", "(,27.1)" },
+                { "plaintext_password", "123§", "(,)" },
+                { "sha256_password", "password", null },
+                { "sha256_password", "123§", "(,)" },
+                { "sha256_password", "S3Cr=?t", "(,27.1)" },
+                { "sha256_password", "S3Cr?=t", null },
         };
     }
 
@@ -1230,6 +1303,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
             }
             try (CommandResponse resp = client.execute("CREATE TABLE test_omm_table ( val String) ORDER BY () ").get()) {
             }
+            waitForTableOnAllReplicas(client, "test_omm_table");
 
             QuerySettings settings = new QuerySettings()
                     .serverSetting("send_progress_in_http_headers", "1")
@@ -1977,9 +2051,11 @@ public class HttpTransportTests extends BaseIntegrationTest {
             boolean hasChunkedPrematureCloseSignature = containsMessageInCauseChain(thrown,
                     "closing chunk expected",
                     "premature end of chunk coded message body",
-                    "failed to read header");
+                    "failed to read header",
+                    "bad chunk header",
+                    "truncated chunk");
             Assert.assertTrue(connectionClosedException != null || hasChunkedPrematureCloseSignature,
-                    "Expected chunked/premature-close failure signature, but was: " + thrown);
+                    "Expected chunked/premature-close failure signature, but was: " + describeCauseChain(thrown));
         } finally {
             mockServer.stop();
         }
@@ -2411,6 +2487,22 @@ public class HttpTransportTests extends BaseIntegrationTest {
         return null;
     }
 
+    private static String describeCauseChain(Throwable throwable) {
+        StringBuilder chain = new StringBuilder();
+        Throwable current = throwable;
+        while (current != null) {
+            if (chain.length() > 0) {
+                chain.append(" <- ");
+            }
+            chain.append(current.getClass().getName());
+            if (current.getMessage() != null) {
+                chain.append(": ").append(current.getMessage());
+            }
+            current = current.getCause();
+        }
+        return chain.toString();
+    }
+
     private static boolean containsMessageInCauseChain(Throwable throwable, String... parts) {
         Throwable current = throwable;
         while (current != null) {
@@ -2753,6 +2845,119 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     /**
+     * When the JDK offers the hybrid post-quantum group X25519MLKEM768 by default, a client with the default TLS
+     * settings must complete a query with a local server that accepts only TLS 1.3 and this group. As a control, a
+     * TLS 1.3 socket of the JDK must complete the handshake with that server when it offers only this group, and
+     * fail when it offers the other default groups.
+     */
+    @Test(groups = {"integration"})
+    public void testHybridPostQuantumKeyExchange() throws Exception {
+        String hybridGroup = "X25519MLKEM768";
+        SSLParameters defaults = SSLContext.getDefault().getDefaultSSLParameters();
+        String[] defaultGroups = null;
+        try {
+            defaultGroups = (String[]) SSLParameters.class.getMethod("getNamedGroups").invoke(defaults);
+        } catch (NoSuchMethodException e) {
+            // Java 8 to 19: SSLParameters has no named groups
+        }
+        if (defaultGroups == null || defaults.getProtocols() == null
+                || !Arrays.asList(defaultGroups).contains(hybridGroup)
+                || !Arrays.asList(defaults.getProtocols()).contains("TLSv1.3")) {
+            throw new SkipException(hybridGroup + " with TLS 1.3 is not a TLS client default of Java "
+                    + System.getProperty("java.version"));
+        }
+        Method setNamedGroups = SSLParameters.class.getMethod("setNamedGroups", String[].class);
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        String host = loopback.getHostAddress();
+
+        KeyPair caKeyPair = generateRsaKeyPair();
+        X500Name caSubject = new X500Name("CN=ClickHouse Java Test CA");
+        X509Certificate caCertificate = generateCertificate(caSubject, caSubject, caKeyPair.getPublic(),
+                caKeyPair.getPrivate(), caKeyPair.getPublic(), true, null);
+        KeyPair serverKeyPair = generateRsaKeyPair();
+        X509Certificate serverCertificate = generateCertificate(new X500Name("CN=" + host), caSubject,
+                serverKeyPair.getPublic(), caKeyPair.getPrivate(), caKeyPair.getPublic(), false,
+                new GeneralNames(new GeneralName(GeneralName.iPAddress, host)));
+        char[] password = "changeit".toCharArray();
+        KeyStore keyStore = KeyStore.getInstance("PKCS12");
+        keyStore.load(null, null);
+        keyStore.setKeyEntry("server", serverKeyPair.getPrivate(), password,
+                new Certificate[]{serverCertificate, caCertificate});
+        KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keyManagers.init(keyStore, password);
+        SSLContext serverContext = SSLContext.getInstance("TLS");
+        serverContext.init(keyManagers.getKeyManagers(), null, null);
+        SSLParameters serverParameters = new SSLParameters();
+        serverParameters.setProtocols(new String[]{"TLSv1.3"});
+        setNamedGroups.invoke(serverParameters, (Object) new String[]{hybridGroup});
+
+        HttpsServer server = HttpsServer.create(new InetSocketAddress(loopback, 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(serverContext) {
+            @Override
+            public void configure(HttpsParameters params) {
+                params.setSSLParameters(serverParameters);
+            }
+        });
+        server.createContext("/", exchange -> {
+            InputStream requestBody = exchange.getRequestBody();
+            while (requestBody.read() >= 0) {
+                // read the whole request before the answer
+            }
+            byte[] answer = "1\n".getBytes(StandardCharsets.US_ASCII);
+            exchange.getResponseHeaders().add(ClickHouseHttpProto.HEADER_QUERY_ID, UUID.randomUUID().toString());
+            exchange.sendResponseHeaders(HttpStatus.SC_OK, answer.length);
+            exchange.getResponseBody().write(answer);
+            exchange.close();
+        });
+        server.start();
+        try {
+            try (Client client = new Client.Builder()
+                    .addEndpoint("https://" + (host.contains(":") ? "[" + host + "]" : host) + ":"
+                            + server.getAddress().getPort())
+                    .setUsername("default")
+                    .setPassword("")
+                    .setRootCertificate(toPem(caCertificate))
+                    .compressServerResponse(false)
+                    .setSocketTimeout(10_000)
+                    .build();
+                 QueryResponse response = client.query("SELECT 1",
+                         new QuerySettings().setFormat(ClickHouseFormat.TabSeparated)).get(10, TimeUnit.SECONDS)) {
+                Assert.assertEquals(new String(readAllBytes(response.getInputStream()), StandardCharsets.US_ASCII),
+                        "1\n");
+            }
+
+            KeyStore trustStore = KeyStore.getInstance("PKCS12");
+            trustStore.load(null, null);
+            trustStore.setCertificateEntry("ca", caCertificate);
+            TrustManagerFactory trustManagers =
+                    TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            trustManagers.init(trustStore);
+            SSLContext controlContext = SSLContext.getInstance("TLS");
+            controlContext.init(null, trustManagers.getTrustManagers(), null);
+            List<String> classicalGroups = new ArrayList<>(Arrays.asList(defaultGroups));
+            classicalGroups.remove(hybridGroup);
+            jdkHandshake(controlContext, server.getAddress(), setNamedGroups, hybridGroup);
+            Assert.expectThrows(SSLException.class, () -> jdkHandshake(controlContext, server.getAddress(),
+                    setNamedGroups, classicalGroups.toArray(new String[0])));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void jdkHandshake(SSLContext context, InetSocketAddress address, Method setNamedGroups,
+                                     String... groups) throws Exception {
+        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(address.getAddress(),
+                address.getPort())) {
+            socket.setSoTimeout(10_000);
+            SSLParameters parameters = socket.getSSLParameters();
+            parameters.setProtocols(new String[]{"TLSv1.3"});
+            setNamedGroups.invoke(parameters, (Object) groups);
+            socket.setSSLParameters(parameters);
+            socket.startHandshake();
+        }
+    }
+
+    /**
      * Exercises {@code HttpAPIClientHelper.TransportRequestImpl#cancel()}, which is not reachable through the
      * high-level {@link Client} API. A {@link HttpAPIClientHelper} is created directly and used to start a request
      * for an effectively endless stream (reading from {@code system.numbers}) to emulate a long-running query.
@@ -2922,6 +3127,10 @@ public class HttpTransportTests extends BaseIntegrationTest {
 
     @Test(groups = {"integration"})
     public void testStickyReplica() {
+        if (isCloud()) {
+            // https://clickhouse.com/docs/products/cloud/features/infrastructure/replica-aware-routing
+            throw new SkipException("Replica-aware routing is not enabled on the Cloud test service");
+        }
         final String replicaKey = UUID.randomUUID().toString();
         QuerySettings stickyReplica = new QuerySettings().httpHeader(ClickHouseHttpProto.HEADER_REPLICA_TAG, replicaKey);
 
@@ -2936,5 +3145,123 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 }
             }
         }
+    }
+
+    @DataProvider(name = "serverCompressionModes")
+    private static Object[][] serverCompressionModes() {
+        return new Object[][] {
+                { false },
+                { true },
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "serverCompressionModes")
+    public void testMidStreamReadTimeoutExceptions(boolean compressResponse) throws Exception {
+        String sql = "SELECT number, randomString(2097152) AS pad, if(number = 0, 0, sleepEachRow(1)) AS s "
+                + "FROM system.numbers LIMIT 2";
+        try (Client client = newClient()
+                .compressServerResponse(compressResponse)
+                .useHttpCompression(false)
+                .binaryStringSupport(true)
+                .setSocketTimeout(400, ChronoUnit.MILLIS)
+                .setMaxRetries(0)
+                .build()) {
+            String rawQueryId = UUID.randomUUID().toString();
+            QuerySettings rawSettings = new QuerySettings()
+                    .setQueryId(rawQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            Assert.expectThrows(SocketTimeoutException.class, () -> {
+                try (QueryResponse response = client.query(sql, rawSettings).get(10, TimeUnit.SECONDS)) {
+                    InputStream stream = response.getInputStream();
+                    byte[] buf = new byte[8192];
+                    int firstRead = stream.read(buf);
+                    assertTrue(firstRead > 0, "Expected initial response bytes before stall, got: " + firstRead);
+                    while (stream.read(buf) != -1) {
+                        // keep draining until second block triggers socket timeout
+                    }
+                }
+            });
+
+            String readerQueryId = UUID.randomUUID().toString();
+            QuerySettings readerSettings = new QuerySettings()
+                    .setQueryId(readerQueryId)
+                    .waitEndOfQuery(false)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("http_response_buffer_size", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+
+            ClientException readerEx = Assert.expectThrows(ClientException.class, () -> {
+                try (QueryResponse response = client.query(sql, readerSettings).get(10, TimeUnit.SECONDS)) {
+                    ClickHouseBinaryFormatReader reader = client.newBinaryFormatReader(response);
+                    assertNotNull(reader.next(), "Expected first row before stall");
+                    while (reader.next() != null) {
+                        // keep reading rows until second block triggers socket timeout
+                    }
+                }
+            });
+            assertTrue(hasSocketTimeoutCause(readerEx), "Expected SocketTimeoutException cause, got: " + readerEx);
+
+            String queryAllId = UUID.randomUUID().toString();
+            QuerySettings queryAllSettings = new QuerySettings()
+                    .setQueryId(queryAllId)
+                    .serverSetting("max_block_size", "1")
+                    .serverSetting("max_threads", "1")
+                    .serverSetting("short_circuit_function_evaluation", "force_enable");
+            ClientException queryAllEx = Assert.expectThrows(
+                    ClientException.class, () -> client.queryAll(sql, queryAllSettings));
+            assertTrue(queryAllEx.getCause() instanceof DataTransferException,
+                    "Expected DataTransferException cause, got: " + queryAllEx.getCause());
+            assertEquals(((DataTransferException) queryAllEx.getCause()).getQueryId(), queryAllId);
+            assertTrue(hasSocketTimeoutCause(queryAllEx), "Expected SocketTimeoutException cause, got: " + queryAllEx);
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testQueryRecordsReleasesConnectionWhenReaderFails() throws Exception {
+        try (Client client = newClient()
+                .compressServerResponse(true)
+                .useHttpCompression(false)
+                .setMaxConnections(1)
+                .setConnectionRequestTimeout(2, ChronoUnit.SECONDS)
+                .build()) {
+            QuerySettings smallLimit = new QuerySettings()
+                    .setOption(ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey(), 64);
+
+            ExecutionException failure = Assert.expectThrows(ExecutionException.class, () -> {
+                try (Records records = client.queryRecords("SELECT randomString(4096)", smallLimit)
+                        .get(10, TimeUnit.SECONDS)) {
+                    Assert.fail("Expected reader initialization to fail, got " + records);
+                }
+            });
+            assertTrue(failure.getCause() instanceof ClientException,
+                    "Expected ClientException cause, got: " + failure.getCause());
+            assertTrue(hasCause(failure, java.io.StreamCorruptedException.class),
+                    "Expected StreamCorruptedException in cause chain, got: " + describeCauseChain(failure));
+
+            List<GenericRecord> followUp = client.queryAll("SELECT 42 AS answer");
+            assertEquals(followUp.size(), 1);
+            assertEquals(followUp.get(0).getInteger("answer"), 42);
+        }
+    }
+
+    private static boolean hasSocketTimeoutCause(Throwable throwable) {
+        return hasCause(throwable, SocketTimeoutException.class);
+    }
+
+    private static boolean hasCause(Throwable throwable, Class<? extends Throwable> expectedType) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (expectedType.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

@@ -85,7 +85,7 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
   (one parametrized test) rather than multiple near-identical test methods — it stays compact
   and is trivial to extend with another row.
 - Don't put issue/PR-number references or narrative explanations inside test code. Let the
-  test name and assertions speak; keep the "why" in the commit/PR and `CHANGELOG.md`.
+  test name and assertions speak; keep the "why" in the commit/PR and the `history/latest` change record.
 - For serialization/round-trip tests, place the field under test **in the middle of the
   schema** with a fixed-width column after it (e.g. `Tuple(Int32, Nullable(X), Float64)`) and
   assert the **whole** row — a dropped/extra byte then shifts every following field and is
@@ -108,11 +108,21 @@ Avoid broad dependency, formatting, or unrelated cleanup churn unless required b
   for results lives in `client-v2` `BinaryStreamReader` (where the column and its timezone are
   resolved during a read) — not in `clickhouse-data` `ClickHouseColumn`, which is a dead path
   for that behavior.
+- **Keep exception types aligned with the layer that throws them.** Low-level `InputStream` and
+  `OutputStream` implementations (such as `CompressedBlockInputStream` and
+  `CompressedBlockOutputStream`) must throw `java.io.IOException` (for example
+  `StreamCorruptedException` for malformed framing, and plain `IOException` rather than
+  `EOFException` for truncated compressed blocks), never `ClickHouseException` subclasses.
+  `ConnectionInitiationException`, `DataTransferException`, `TransportException`, and
+  `ServerException` belong at the transport request-execution boundary (`HttpAPIClientHelper`),
+  while format readers and `Client` response helpers wrap stream `IOException`s in
+  `ClientException`. See the Javadoc on `ClickHouseException` and its subclasses.
 
 ## Closeout checklist
 
 - Run the affected module's tests locally (see "Setup and test commands") before treating a change as done. Don't hand off a change with failing or unrun tests.
-- Update `CHANGELOG.md` for user-facing changes: what the problem was, how it was fixed, and a link to the issue.
+- Write the PR title and description for users, since they become the release notes: what the problem was, how it was fixed, and a link to the issue.
+- For user-facing changes, add a change record as `history/latest/<issue ref number>.md` (not to `CHANGELOG.md`, which is a stub): what the problem was, how it was fixed, and a link to the issue.
 - Update `docs/features.md` when a `client-v2` or `jdbc-v2` feature is added, removed, or its behavior intentionally changes.
 - In the final summary: state compatibility impact explicitly, describe any user-visible behavior
   change, and link the related issue (note that one should be created if it's missing).

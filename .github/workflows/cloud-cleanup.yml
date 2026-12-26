@@ -34,7 +34,7 @@ jobs:
       CLICKHOUSE_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD }}
-      # Longer than a cloud.yml job can run (timeout-minutes: 20), so a running job keeps its databases.
+      # Longer than a cloud.yml job can run (timeout-minutes: 30), so a running job keeps its databases.
       TTL_MINUTES: 60
       DRY_RUN: ${{ inputs.dry_run || false }}
     steps:
