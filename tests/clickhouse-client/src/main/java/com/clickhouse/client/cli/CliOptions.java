@@ -185,6 +185,7 @@ final class CliOptions {
         formatter.setOptionComparator(null);
         String header = "\nA clickhouse-client imitation that runs queries through clickhouse-java, so that the"
                 + " ClickHouse tests/clickhouse-test runner can drive it. Every \";\"-separated statement runs."
+                + " Semicolons inside quotes or comments (including //) do not split statements."
                 + " --SETTING=VALUE: log_comment, max_insert_threads, max_threads, send_logs_level, async_insert"
                 + " and enable_parallel_replicas go to the server, other settings are ignored."
                 + " --param_NAME=VALUE: a query parameter.\n\n";
