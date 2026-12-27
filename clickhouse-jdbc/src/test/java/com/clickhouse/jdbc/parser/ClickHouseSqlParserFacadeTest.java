@@ -130,6 +130,18 @@ public class ClickHouseSqlParserFacadeTest {
     }
 
     @Test(groups = "unit")
+    public void testTransactionAsColumnName() {
+        String drop = "DROP TABLE IF EXISTS t";
+        String create = "CREATE TABLE t (a Int32, transaction String) ENGINE=Memory";
+        ClickHouseSqlStatement[] stmts = parse(drop + ";" + create);
+
+        assertEquals(stmts.length, 2);
+        assertEquals(stmts[0].getStatementType(), StatementType.DROP);
+        assertEquals(stmts[1].getStatementType(), StatementType.CREATE);
+        assertEquals(stmts[1].getSQL(), create);
+    }
+
+    @Test(groups = "unit")
     public void testDeleteStatement() {
         String sql;
 
@@ -842,6 +854,8 @@ public class ClickHouseSqlParserFacadeTest {
         assertEquals(stmts[2].isTCL(), true);
         assertEquals(stmts[2].containsKeyword("RollBack"), true);
         assertEquals(stmts[2].getSQL(), "rollback");
+
+        checkSingleStatement(parse("begin transaction_id"), "begin transaction_id");
     }
 
     @Test(enabled = false)
