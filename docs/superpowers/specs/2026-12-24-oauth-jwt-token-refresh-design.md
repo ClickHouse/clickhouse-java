@@ -197,9 +197,10 @@ provider can also come later with no API change.
 
 No factory method sends a request or calls `source`. The first `getToken()` does.
 
-A renewal is not a part of the timeout of the operation. It sends at most two requests of about 20 s each
-(connect and response, with the default timeout), and `client_credentials` can wait 10 s between them
-(3.4). So the longest renewal takes about 50 s.
+A renewal is not a part of the timeout of the operation. One token request takes at most about 20 s
+(connect and response, with the default timeout). `client_credentials` sends one. `token_exchange` sends a
+second one only if `source` has another token after a rejection (3.3), so its longest renewal takes about
+40 s.
 
 The first operation inside the margin makes the renewal and waits for it. An application that cannot wait
 renews from its own timer, with a period shorter than the margin, and gives the client a provider that
@@ -223,9 +224,12 @@ each waiting thread would send its own request, one after the other.
 
 ```java
 abstract class CachingTokenProvider implements TokenProvider {
+    private static final long FAILURE_PAUSE_NANOS = TimeUnit.SECONDS.toNanos(1);
+
     private final Duration refreshMargin;
     private volatile Token cached;              // written only under "this"
     private CompletableFuture<Token> renewal;   // guarded by "this"; not null while a request runs
+    private long nextRequest = System.nanoTime();   // guarded by "this"; later than now after a failure
 
     /** Requests a new token. Never called by two threads at the same time. */
     protected abstract Token requestToken();
@@ -242,8 +246,8 @@ abstract class CachingTokenProvider implements TokenProvider {
             if (isFresh(cached)) {
                 return cached;
             }
-            if (renewal != null && isValid(cached)) {
-                return cached;                  // another thread renews it, do not wait
+            if (isValid(cached) && (renewal != null || System.nanoTime() - nextRequest < 0)) {
+                return cached;                  // another thread renews it, or a renewal failed just now
             }
             if (renewal == null) {
                 renewal = new CompletableFuture<>();
@@ -273,9 +277,11 @@ abstract class CachingTokenProvider implements TokenProvider {
         synchronized (this) {
             if (fresh != null) {
                 cached = fresh;
+            } else {
+                nextRequest = System.nanoTime() + FAILURE_PAUSE_NANOS;
             }
             usable = cached;                    // null if the old token was rejected during the request
-            renewal = null;                     // a failure is not cached: the next call tries again
+            renewal = null;
         }
         if (failure == null) {
             result.complete(fresh);             // also if it is already inside the margin
@@ -305,6 +311,9 @@ abstract class CachingTokenProvider implements TokenProvider {
 }
 ```
 
+- After a failed renewal, the provider sends no new request for 1 s if the current token is still valid.
+  Without this pause, each operation inside the margin would send one, also when the endpoint answers 429.
+  If there is no valid token, there is no pause: the next operation sends a request at once.
 - `forCaller()` keeps `isCredentialsRejected()` of a `TokenRequestException`. It wraps any other
   exception, for example from an application `source`.
 - The default margin (30 s) is longer than one request that times out (about 20 s). So, if the renewal
@@ -383,10 +392,6 @@ grant_type=client_credentials&scope=clickhouse%2F.default
 @Override
 protected Token requestToken() {
     TokenHttpClient.Response response = http.postForm(tokenUrl, form, basicAuth);
-    if (response.isTemporaryFailure()) {        // 429 or 503
-        response.waitBeforeRetry();             // Retry-After in seconds, at most the request timeout; default 1 s
-        response = http.postForm(tokenUrl, form, basicAuth);
-    }
     // RFC 6749, 5.2: invalid_client can be a 400
     response.requireOk(response.isUnauthorized() || response.getStatus() == 400);
     response.requireBearerTokenType();          // any case
@@ -726,9 +731,9 @@ Use WireMock for the token endpoint and for ClickHouse: the open-source server d
 
 | Class | Cases |
 |---|---|
-| `CachingTokenProvider` | 20 threads and one request; 20 threads get one failure; failed renewal with a valid and with an expired token; no wait while another thread renews a valid token; token already inside the margin; margin longer than the lifetime; no known expiry; rejection of the current and of an older token; rejection during a renewal |
+| `CachingTokenProvider` | 20 threads and one request; 20 threads get one failure; failed renewal with a valid and with an expired token; after a failure, at most one request each second with a valid token, and no pause with no valid token; no wait while another thread renews a valid token; token already inside the margin; margin longer than the lifetime; no known expiry; rejection of the current and of an older token; rejection during a renewal |
 | `CloudExchangeTokenProvider` | Body and headers; URL for each suffix; `evil.example/.clickhouse.cloud` refused; 401 with `fixedToken` (one request) and with a source that has a new token (two requests, both rejections reported); 200 with no `token` |
-| `ClientCredentialsTokenProvider` | Basic encoding of `:`, `%` and `+`; `post`; `scope` and `audience` only if set; `expires_in` as a string; 429, then 200; 400 is a rejection |
+| `ClientCredentialsTokenProvider` | Basic encoding of `:`, `%` and `+`; `post`; `scope` and `audience` only if set; `expires_in` as a string; 400 is a rejection; 429 and 503 are not, and there is one request |
 | `OAuthSettings` | Each rule of 3.5; HTTP to `localhost` accepted; no property value in a message |
 | `OAuthJsonReader` | Duplicate top-level name refused |
 | `TokenHttpClient` | Redirect; more than 1 MiB; timeout; proxy with a password; private CA as `sslrootcert` and as `trust_store`; public CA with a configured private CA; wrong certificate with `ssl_mode=trust` fails; no token or secret in logs at `TRACE` and in messages |
@@ -758,7 +763,8 @@ Each PR updates `docs/features.md` and adds a `history/latest` record.
 | Never send an operation again after a rejection | Send reads again | If only some operations recover, users make wrong assumptions. An insert cannot run twice, and no SQL check is necessary. |
 | jdbc-v2 shares providers | One for each connection | One token request for a pool (5.2) |
 | No timer | Renew in the background | No thread to manage. The cost: one operation waits for each renewal. An application can use its own timer (3.1). |
-| A failed renewal is not remembered | Block a rejected OAuth token | One temporary 403 would break a shared provider until all its connections are closed. |
+| A failed renewal causes only a pause of 1 s | Block a rejected OAuth token | One temporary 403 would break a shared provider until all its connections are closed. |
+| Never repeat a failed token request (3.3 sends a second one only with another token) | Send it again one time, or use the retries of the client | With a valid token, a failed renewal does not fail the operation. Without one, the operation fails, and applications need their own retry anyway. The retries of the client do not fit: they have no wait, and they mark the ClickHouse endpoint as failed. The cost: with no valid token, for example after an idle time, one short failure of the token endpoint fails an operation or a new connection. A retry can come later with no API change. |
 | No OAuth library (Nimbus) | Add it | The exchange is not standard OAuth, and the other flow is one form request. Spring Security needs a specific Nimbus version: 6.5 and 7.2 use different major versions with different APIs. |
 | Own JSON reader | Gson or Jackson | Both have `provided` scope, so they can be missing at run time. |
 | No property with the class name of a provider | Add one | It lets a JDBC URL load a class, which is a known attack. |
