@@ -48,6 +48,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.function.UnaryOperator;
 
 @Test(groups = {"integration"})
@@ -1266,6 +1267,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             final int[] closeAttempts = {0};
             PreparedStatement ps = connection.prepareStatement("INSERT INTO " + table + " (field1) VALUES (?)");
             Assert.assertTrue(ps instanceof WriterStatementImpl);
+            ps.setInt(1, 1);
 
             // Replace the writer's backing buffer with one that fails on close, so both cleanup paths hit
             // their defensive catch blocks: executeUpdate()'s finally -> resetWriter(), and close().
@@ -1280,7 +1282,7 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             });
 
             // executeUpdate()'s finally resets the writer, closing the buffer; the injected failure must be
-            // swallowed (an empty insert may error server-side, but the close failure must never be the cause).
+            // swallowed (the insert may error server-side, but the close failure must never be the cause).
             try {
                 ps.executeUpdate();
             } catch (SQLException e) {
@@ -1977,6 +1979,146 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
             }
         } finally {
             runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    @DataProvider(name = "insertPaths")
+    public static Object[][] insertPaths() {
+        return new Object[][] {{true}, {false}};
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "insertPaths")
+    public void testInsertRejectsParameterThatIsNotSet(boolean useWriter) throws Exception {
+        withParameterTable(useWriter, (stmt, readRows) -> {
+            assertParameterNotSet(stmt, 1);
+
+            stmt.setInt(1, 1);
+            stmt.setInt(3, 6);
+            stmt.setInt(4, 7);
+            assertParameterNotSet(stmt, 2);
+            Assert.assertEquals(stmt.executeBatch(), new int[0]);
+            Assert.assertEquals(readRows.call(), Collections.emptyList());
+
+            stmt.setNull(2, Types.INTEGER);
+            stmt.addBatch();
+            Assert.assertEquals(stmt.executeBatch(), new int[] {1});
+
+            stmt.clearParameters();
+            assertParameterNotSet(stmt, 1);
+            Assert.assertEquals(readRows.call(), Collections.singletonList("1,null,6,7"));
+        });
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "insertPaths")
+    public void testInsertKeepsParametersForNextRows(boolean useWriter) throws Exception {
+        withParameterTable(useWriter, (stmt, readRows) -> {
+            for (int i = 1; i <= 4; i++) {
+                stmt.setInt(i, i);
+            }
+            stmt.addBatch();
+            stmt.setInt(1, 2);
+            stmt.addBatch();
+            Assert.assertEquals(stmt.executeBatch(), new int[] {1, 1});
+
+            stmt.setInt(1, 3);
+            stmt.setNull(2, Types.INTEGER);
+            Assert.assertEquals(stmt.executeUpdate(), 1);
+            stmt.setInt(1, 4);
+            stmt.execute();
+            Assert.assertEquals(stmt.executeUpdate(), 1);
+            Assert.assertEquals(readRows.call(),
+                    Arrays.asList("1,2,3,4", "2,2,3,4", "3,null,3,4", "4,null,3,4", "4,null,3,4"));
+        });
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "insertPaths")
+    public void testExecuteBatchSendsOnlyAddedRows(boolean useWriter) throws Exception {
+        withParameterTable(useWriter, (stmt, readRows) -> {
+            for (int i = 1; i <= 4; i++) {
+                stmt.setInt(i, i);
+            }
+            Assert.assertEquals(stmt.executeLargeBatch(), new long[0]);
+            stmt.addBatch();
+            stmt.setInt(1, 2);
+            Assert.assertEquals(stmt.executeLargeBatch(), new long[] {1});
+            Assert.assertEquals(readRows.call(), Collections.singletonList("1,2,3,4"));
+        });
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterExecuteUpdateSendsEachAddedRowOnce() throws Exception {
+        withParameterTable(true, (stmt, readRows) -> {
+            for (int i = 1; i <= 4; i++) {
+                stmt.setInt(i, i);
+            }
+            stmt.addBatch();
+            Assert.assertEquals(stmt.executeUpdate(), 1);
+
+            stmt.setInt(1, 2);
+            stmt.addBatch();
+            stmt.setInt(1, 3);
+            Assert.assertEquals(stmt.executeUpdate(), 2);
+            Assert.assertEquals(readRows.call(), Arrays.asList("1,2,3,4", "2,2,3,4", "3,2,3,4"));
+        });
+    }
+
+    @Test(groups = {"integration"})
+    public void testWriterDropsRejectedRow() throws Exception {
+        withParameterTable(true, (stmt, readRows) -> {
+            for (int i = 1; i <= 4; i++) {
+                stmt.setInt(i, i);
+            }
+            stmt.addBatch();
+            stmt.setInt(1, 2);
+            stmt.setNull(4, Types.INTEGER);
+            Assert.expectThrows(SQLException.class, stmt::addBatch);
+            Assert.assertEquals(stmt.executeBatch(), new int[] {1});
+
+            stmt.setInt(4, 5);
+            stmt.addBatch();
+            Assert.assertEquals(stmt.executeBatch(), new int[] {1});
+            Assert.assertEquals(readRows.call(), Arrays.asList("1,2,3,4", "2,2,3,5"));
+        });
+    }
+
+    @FunctionalInterface
+    private interface ParameterTableTest {
+        void run(PreparedStatement stmt, Callable<List<String>> readRows) throws Exception;
+    }
+
+    private void withParameterTable(boolean useWriter, ParameterTableTest test) throws Exception {
+        String table = "writer_stmt_parameters_" + UUID.randomUUID().toString().replace('-', '_');
+        runQuery("CREATE TABLE " + table + " (id Int32, v Nullable(Int32), d Int32 DEFAULT 42, tail Int32) ORDER BY id");
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), String.valueOf(useWriter));
+        properties.setProperty(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF);
+        try {
+            waitForTableOnAllReplicas(table);
+            try (Connection connection = getJdbcConnection(properties);
+                 PreparedStatement stmt = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
+                Assert.assertEquals(stmt instanceof WriterStatementImpl, useWriter);
+                test.run(stmt, () -> {
+                    List<String> rows = new ArrayList<>();
+                    try (Statement select = connection.createStatement();
+                         ResultSet rs = select.executeQuery("SELECT id, v, d, tail FROM " + table + " ORDER BY id")) {
+                        while (rs.next()) {
+                            rows.add(rs.getInt(1) + "," + rs.getObject(2) + "," + rs.getInt(3) + "," + rs.getInt(4));
+                        }
+                    }
+                    return rows;
+                });
+            }
+        } finally {
+            runQuery("DROP TABLE IF EXISTS " + table);
+        }
+    }
+
+    private static void assertParameterNotSet(PreparedStatement stmt, int position) {
+        for (Assert.ThrowingRunnable call : Arrays.<Assert.ThrowingRunnable>asList(
+                stmt::addBatch, stmt::execute, stmt::executeUpdate, stmt::executeLargeUpdate)) {
+            Assert.assertEquals(Assert.expectThrows(SQLException.class, call).getMessage(),
+                    "Parameter at position '" + position + "' is not set");
         }
     }
 
