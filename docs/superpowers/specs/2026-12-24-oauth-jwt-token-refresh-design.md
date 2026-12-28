@@ -100,16 +100,30 @@ sets them in both places. jdbc-v2 copies them.
 
 ## 3. New classes in client-v2
 
-```
-com.clickhouse.client.api.auth                       public API
-    TokenProvider, Token, TokenProviders, OAuthProperties, TokenRequestException
-com.clickhouse.client.api.internal.oauth
-    CachingTokenProvider                             cache and renewal, base class
-    CloudExchangeTokenProvider, ClientCredentialsTokenProvider
-    OAuthSettings                                    parses and checks the properties
-    TokenHttpClient                                  Apache HttpClient 5 for token requests
-    CloudOAuthEndpoints, OAuthJsonReader, JwtUtils   from PR #3845 (the first is in api.auth there)
-```
+Public API, package `com.clickhouse.client.api.auth`:
+
+| Class | Why it exists |
+|---|---|
+| `TokenProvider` | The client needs a token for each request, but must not know where the token comes from. Each flow, and the code of an application, is one implementation. |
+| `Token` | The cache must know when to renew, so the value and its expiry stay together. `toString()` hides the value. |
+| `TokenProviders` | The only public way to make the built-in providers. Their classes stay internal, so we can change them. |
+| `OAuthProperties` | client-v2, jdbc-v2 and connectors use the same property names. |
+| `TokenRequestException` | "No token" is not an error of ClickHouse: the client must not retry it or mark the endpoint as failed. It also says if the credentials were rejected. |
+
+Internal, package `com.clickhouse.client.api.internal.oauth`:
+
+| Class | Why it exists |
+|---|---|
+| `CachingTokenProvider` | The client calls `getToken()` before each request, so the token must be cached. Both flows need the same rules for renewal and threads. This base class has them one time. |
+| `CloudExchangeTokenProvider` | A Cloud service needs a ClickHouse JWT, not the OAuth access token. This class exchanges one for the other. |
+| `ClientCredentialsTokenProvider` | A job or a tool has no user who can log in. This class gets a token with a client ID and a secret. |
+| `OAuthSettings` | A wrong configuration must fail when the provider is made, not at the first query. All rules for the properties are here. |
+| `TokenHttpClient` | Token requests go to another host and carry secrets. They need stricter rules than requests to ClickHouse: no redirects, the certificate is always checked, no headers in logs. |
+| `CloudOAuthEndpoints` | It finds the exchange URL from the host of the service, so users do not configure it. For an unknown host it gives no URL, so the OAuth token does not go to a wrong server. |
+| `OAuthJsonReader` | Token responses are JSON, and client-v2 cannot be sure that a JSON library is there at run time (section 8). |
+| `JwtUtils` | The exchange response has no expiry. It is only in the JWT. |
+
+The last three come from PR #3845. `CloudOAuthEndpoints` is in `api.auth` there.
 
 ### 3.1 Public API
 
@@ -449,6 +463,14 @@ signature: the server does.
 
 ## 4. Changes in client-v2
 
+| Class | What it does today | Why it changes |
+|---|---|---|
+| `Client.Builder` | Makes the client | The application gives the provider here. It also refuses `oauth_*` strings, which the client would not use. |
+| `CredentialsManager` | Checks that there is one authentication method. Keeps the user and password or the static token, which can change at run time. | It must refuse a provider together with another method. It does not keep the token of the provider. |
+| `HttpAPIClientHelper` | Sends each HTTP request | Only this class sees each attempt. So it adds the token, and tells the provider if the server rejects it. |
+| `ServerException` | Has the error code of the server | One rule must say which errors mean "credentials rejected". client-v2 and jdbc-v2 both use it. |
+| `SslContextProvider` | Makes the `SSLContext` | Token requests must trust the JVM CAs and the configured CA together (3.6). |
+
 ### 4.1 `Client.Builder`
 
 ```java
@@ -562,6 +584,15 @@ again after a rejected token**, read or insert. The operation fails with the err
 next one gets a new token.
 
 ## 5. Changes in jdbc-v2
+
+| Class | What it does today | Why it changes |
+|---|---|---|
+| `DriverProperties` | Lists the properties of the driver | The `oauth_*` keys must stay in the driver, because `Client.Builder` refuses them. Tools must see them in `getPropertyInfo()`. |
+| `JdbcConfiguration` | Reads the URL and the properties, and separates driver and client properties | A tool gives only strings, often with a user and a password. This class decides which of them authenticate the connection. |
+| `SharedTokenProviders` | New | Each connection has its own `Client`. Without this class, each connection of a pool would request its own token. |
+| `ConnectionImpl` | Makes the `Client` of one connection | It gives the provider to the client, and closes its handle with the connection. Wrong credentials must fail when the connection opens. |
+| `DataSourceImpl` | Makes connections from a URL and properties | An application with its own provider needs a setter for an object. |
+| `ExceptionUtils` | Makes a `SQLException` with a SQLState | Pools and applications must see from the SQLState that the credentials were rejected. |
 
 ### 5.1 `DriverProperties` and `JdbcConfiguration`
 
