@@ -1,421 +1,706 @@
-# OAuth and JWT token refresh in client-v2 and jdbc-v2: design
+# OAuth and JWT token refresh for client-v2 and jdbc-v2
 
-- Status: draft for review. Not approved.
-- Date: 2026-12-24. Updated 2026-12-28 after the first review.
-- Scope: `client-v2` and `jdbc-v2`. The legacy modules do not change.
-- Issues: #3145 (refresh tokens for OAuth), #3512 (interactive login).
-- Related work: draft PR #3845 (appendix B), clickhouse-odbc PR #756, clickhouse-connect
-  `token_provider`.
+Issue: [#3145](https://github.com/ClickHouse/clickhouse-java/issues/3145). Related draft: PR #3845.
 
-## 1. Abstract
+## 1. Problem
 
-client-v2 and jdbc-v2 send a static bearer token, and only the application can renew it. A
-ClickHouse Cloud JWT expires after about 5 minutes. BI tools configure a driver only with
-properties, pools hide the connections, and connectors (Kafka Sink) keep a client open for days.
-Thus these connections fail when the token expires.
+`bearer_token` is a fixed string. A ClickHouse Cloud JWT expires after about 5 minutes, and then every
+request fails. A Java application can call `client.updateBearerToken()`. A tool that has only a JDBC
+URL and properties cannot do anything.
 
-This design adds to client-v2 a token provider SPI and two default providers: the Cloud token
-exchange and the OAuth client credentials grant. jdbc-v2 uses them through properties.
+The client must get and renew the token itself. There are two flows:
 
-## 2. Components
+```
+token_exchange       OAuth access token ──POST tokenExchange──▶ ClickHouse JWT ──Bearer──▶ ClickHouse Cloud
+client_credentials   client ID + secret ──POST token URL──────▶ access token ──Bearer──▶ ClickHouse
+```
 
-| # | Component | Module | Purpose |
+In `token_exchange`, each new JWT comes from the same OAuth token, never from the old JWT. The client
+does not renew the OAuth token. When it expires, the application must supply another one (section 3.1,
+`source`).
+
+Not in this work: the refresh token grant, and an interactive browser login.
+
+## 2. Configuration
+
+### 2.1 Java client
+
+```java
+// ClickHouse Cloud: OAuth token -> JWT
+TokenProvider provider = TokenProviders.cloudExchange(
+        "abc123.eu-west-1.aws.clickhouse.cloud", TokenProviders.fixedToken(oauthAccessToken));
+
+// Own identity provider
+TokenProvider provider = TokenProviders.clientCredentials(
+        "https://login.example.com/oauth2/token", clientId, clientSecret,
+        Collections.singletonMap("oauth_scope", "clickhouse/.default"));
+
+// Own code. The client calls getToken() before each request, so return a cached token.
+TokenProvider provider = () -> tokenCache.current();
+
+Client client = new Client.Builder()
+        .addEndpoint("https://abc123.eu-west-1.aws.clickhouse.cloud:8443")
+        .setTokenProvider(provider)
+        .build();
+// ...
+client.close();
+provider.close();   // the client does not close it, so many clients can use one provider
+```
+
+A connector that has a string configuration calls the factory:
+
+```java
+if (config.containsKey("oauth_flow")) {
+    builder.setTokenProvider(TokenProviders.fromProperties(config, serviceHost));
+}
+```
+
+### 2.2 JDBC
+
+```java
+Properties info = new Properties();
+info.setProperty("oauth_flow", "token_exchange");
+info.setProperty("oauth_access_token", oauthAccessToken);
+DriverManager.getConnection("jdbc:clickhouse:https://abc123.eu-west-1.aws.clickhouse.cloud:8443/default", info);
+```
+
+```properties
+# Client credentials. A tool with only "user" and "password" fields puts the client ID and secret there.
+oauth_flow=client_credentials
+oauth_token_url=https://login.example.com/oauth2/token
+oauth_scope=clickhouse/.default
+user=my-client-id
+password=my-client-secret
+```
+
+```java
+info.put("token_provider", provider);       // an object, as for "ssl_context"
+dataSource.setTokenProvider(provider);      // the same for DataSourceImpl
+```
+
+### 2.3 Properties
+
+| Property | Flow | Default | Meaning |
 |---|---|---|---|
-| 1 | `TokenProvider` SPI and `Token` | client-v2, public | Give the client a token (section 4.1). |
-| 2 | Cloud exchange provider | client-v2, public | Exchanges an OAuth access token for a JWT (request A). |
-| 3 | Client credentials provider | client-v2, public | Gets a token from the IdP (request B), then optionally request A. |
-| 4 | Provider registry | client-v2, internal | Shares default providers between clients (section 4.3). |
-| 5 | Token HTTP client | client-v2, internal | Sends requests A and B (section 3.4). |
-| 6 | JSON reader, JWT `exp` helper | client-v2, internal | Read token responses and the JWT expiry (section 4.5). |
-| 7 | Token handling in `Client` | client-v2 | Adds the token to request C, handles a rejection (section 4.4). |
-| 8 | Property mapping | jdbc-v2 | Gives JDBC properties to `Client.Builder` (section 5). |
-| 9 | Provider object and class | jdbc-v2 | Gives an application provider to the client (section 5). |
-| 10 | Read classification, SQLState | jdbc-v2 | Marks safe reads, maps auth errors to `28000` (section 5). |
+| `oauth_flow` | | none, mandatory | `token_exchange` or `client_credentials` |
+| `oauth_access_token` | exchange | none, mandatory | OAuth access token. Secret. |
+| `oauth_token_exchange_url` | exchange | from the host (3.3) | Exchange endpoint. Mandatory for a host that is not ClickHouse Cloud. |
+| `oauth_token_url` | credentials | none, mandatory | Token endpoint of the identity provider |
+| `oauth_client_id`, `oauth_client_secret` | credentials | JDBC: `user`, `password` | The JDBC fallback applies only if both are missing. The second is a secret. |
+| `oauth_scope` | credentials | not sent | Entra ID and Okta need it |
+| `oauth_audience` | credentials | not sent | Auth0 needs it |
+| `oauth_client_auth` | credentials | `basic` | `basic`: HTTP Basic. `post`: ID and secret in the form body. |
+| `oauth_refresh_margin` | both | `30000` | Milliseconds. Renew the token this long before it expires. |
+| `oauth_request_timeout` | both | `10000` | Milliseconds. Connect timeout, and response timeout, of one token request. |
+
+The factory methods also accept these client properties, for token requests: `trust_store`,
+`key_store_type`, `key_store_password`, `sslrootcert`, `proxy_type`, `proxy_host`, `proxy_port`,
+`proxy_user`, `proxy_password`. A provider does not see the configuration of the client, so Java code
+sets them in both places. jdbc-v2 copies them.
+
+## 3. New classes in client-v2
 
 ```
-client-v2
-  Client --- getToken() before each attempt --> TokenProvider (SPI)
-    |                                          |-- application provider
-    |                                          |-- Cloud exchange provider ------> request A
-    |                                          '-- client credentials provider --> request B (+ A)
-    '--- request C: Authorization: Bearer <token> ---> ClickHouse
-  Registry: one shared default provider for each configuration
-
-jdbc-v2 (a consumer of client-v2)
-  string properties -> Client.Builder -> default provider from the registry
-  provider object   -> Client.Builder -> given to the client as it is
+com.clickhouse.client.api.auth                       public API
+    TokenProvider, Token, TokenProviders, OAuthProperties, TokenRequestException
+com.clickhouse.client.api.internal.oauth
+    CachingTokenProvider                             cache and renewal, base class
+    CloudExchangeTokenProvider, ClientCredentialsTokenProvider
+    OAuthSettings                                    parses and checks the properties
+    TokenHttpClient                                  Apache HttpClient 5 for token requests
+    CloudOAuthEndpoints, OAuthJsonReader, JwtUtils   from PR #3845 (the first is in api.auth there)
 ```
 
-Names follow PR #3845 where it has them. The rules, not the names, are the requirement.
+### 3.1 Public API
 
-## 3. Requests
+```java
+/** Gives the bearer token for requests to ClickHouse. Implementations must be thread-safe. */
+public interface TokenProvider extends AutoCloseable {
 
-### 3.1 Request A: Cloud token exchange
+    /**
+     * Returns a token that is valid now. The client calls this method before each HTTP attempt, so
+     * an implementation must cache its token. The call can block while a new token is requested.
+     *
+     * @throws TokenRequestException if there is no valid token; the operation then fails with no retry
+     *         (the client wraps any other RuntimeException in it)
+     */
+    Token getToken();
+
+    /**
+     * ClickHouse or a token endpoint refused this token. The next getToken() must not return it
+     * again, if the implementation can get another one.
+     */
+    default void onTokenRejected(Token rejected) {
+    }
+
+    /** The code that made the provider closes it. Client.close() does not. */
+    @Override
+    default void close() {
+    }
+}
+
+/** Refuses a blank value and control characters. toString() has no value. As in PR #3845. */
+public final class Token {
+    public Token(String value);
+    public Token(String value, Instant expiresAt);      // null: the expiry is not known
+    public String getValue();
+    public Instant getExpiresAt();
+    public boolean isExpired(Instant now);
+    public boolean isExpiringWithin(Duration leadTime, Instant now);
+}
+
+public final class TokenProviders {
+    /** Always returns the same token. onTokenRejected() does nothing. */
+    public static TokenProvider fixedToken(String token);
+
+    /**
+     * Exchanges the OAuth token of source for a JWT of one Cloud service. All endpoints of the
+     * client must belong to that service. close() does not close source. options: keys of 2.3.
+     */
+    public static TokenProvider cloudExchange(String serviceHost, TokenProvider source);
+    public static TokenProvider cloudExchange(String serviceHost, TokenProvider source, Map<String, String> options);
+
+    /** The access token goes to ClickHouse as it is. */
+    public static TokenProvider clientCredentials(String tokenUrl, String clientId, String clientSecret,
+                                                  Map<String, String> options);
+
+    /** Makes the provider that oauth_flow selects. Ignores keys that are not in 2.3, except oauth_* (3.5). */
+    public static TokenProvider fromProperties(Map<String, String> properties, String serviceHost);
+}
+
+/** There is no valid token. The message never has a secret or a response body. */
+public class TokenRequestException extends ClientException {
+    public TokenRequestException(String message, Throwable cause, boolean credentialsRejected);
+    public boolean isCredentialsRejected();     // false: network, timeout, other HTTP status, bad response
+}
+```
+
+`source` is a `TokenProvider` so that an application can renew the OAuth token itself. A refresh token
+provider can also come later with no API change.
+
+`OAuthProperties` has a `String` constant for each key of 2.3, `PREFIX = "oauth_"`, and
+`Set<String> TRANSPORT_KEYS` with the TLS and proxy keys. jdbc-v2 uses the same constants.
+
+No factory method sends a request or calls `source`. The first `getToken()` does.
+
+A renewal is not a part of the timeout of the operation. It sends at most two requests, so with the
+default timeout it can take about 40 s. An application that cannot wait calls `getToken()` from its own
+timer.
+
+### 3.2 `CachingTokenProvider`
+
+One renewal at a time. While it runs, other threads use the current token if it is still valid. If not,
+they wait, and all of them get the result, also a failure. A plain lock is not enough: after a failure,
+each waiting thread would send its own request, one after the other.
+
+```java
+abstract class CachingTokenProvider implements TokenProvider {
+    private final Duration refreshMargin;
+    private volatile Token cached;              // written only under "this"
+    private CompletableFuture<Token> renewal;   // guarded by "this"; not null while a request runs
+
+    /** Requests a new token. Never called by two threads at the same time. */
+    protected abstract Token requestToken();
+
+    @Override
+    public final Token getToken() {
+        Token token = cached;
+        if (isFresh(token)) {
+            return token;
+        }
+        CompletableFuture<Token> result;
+        boolean owner = false;
+        synchronized (this) {
+            if (isFresh(cached)) {
+                return cached;
+            }
+            if (renewal != null && isValid(cached)) {
+                return cached;                  // another thread renews it, do not wait
+            }
+            if (renewal == null) {
+                renewal = new CompletableFuture<>();
+                owner = true;
+            }
+            result = renewal;
+        }
+        if (owner) {
+            renew(result);                      // in the thread of the caller, no background thread
+        }
+        try {
+            return result.join();
+        } catch (CompletionException e) {
+            throw forCaller(e.getCause());      // a new TokenRequestException for each thread
+        }
+    }
+
+    private void renew(CompletableFuture<Token> result) {
+        Token fresh = null;
+        Throwable failure = null;
+        try {
+            fresh = requestToken();
+        } catch (Throwable e) {
+            failure = e;
+        }
+        Token usable;
+        synchronized (this) {
+            if (fresh != null) {
+                cached = fresh;
+            }
+            usable = cached;                    // null if the old token was rejected during the request
+            renewal = null;                     // a failure is not cached: the next call tries again
+        }
+        if (failure == null) {
+            result.complete(fresh);             // also if it is already inside the margin
+        } else if (isValid(usable)) {
+            LOG.warn("Token renewal failed ({}), using the current token until it expires",
+                    failure.getClass().getSimpleName());
+            result.complete(usable);
+        } else {
+            result.completeExceptionally(failure);
+        }
+    }
+
+    @Override
+    public final synchronized void onTokenRejected(Token rejected) {
+        if (cached != null && cached.getValue().equals(rejected.getValue())) {
+            cached = null;                      // a late rejection of an older token changes nothing
+        }
+    }
+
+    private static boolean isValid(Token token) {
+        return token != null && !token.isExpired(Instant.now());
+    }
+
+    private boolean isFresh(Token token) {
+        return token != null && !token.isExpiringWithin(refreshMargin, Instant.now());
+    }
+}
+```
+
+- `forCaller()` keeps `isCredentialsRejected()` of a `TokenRequestException`. It wraps any other
+  exception, for example from an application `source`.
+- The default timeout (10 s) is shorter than the margin (30 s). If they were equal, a request that times
+  out would always end after the current token expires.
+- `Instant.now()` is the local clock. If it is slow by more than the margin, some requests fail at each
+  expiry. The user documentation must say so.
+
+### 3.3 `CloudExchangeTokenProvider`
 
 ```
 POST https://console-api-internal.clickhouse.cloud/.api/auth/tokenExchange
 Authorization: Bearer <OAuth access token>
-Content-Type: application/json; charset=utf-8
-Accept: application/json
+Content-Type: application/json
 
-{"hostname": "<service host name>"}
+{"hostname":"abc123.eu-west-1.aws.clickhouse.cloud"}
+
+200 {"token":"<JWT>"}
 ```
 
-- Not standard OAuth. The driver uses the endpoint as it is (C1).
-- Host: from the parsed endpoint URI, without a trailing dot, in lower case, escaped in the body.
-  A JWT is for one service, so each endpoint host gets its own exchange provider.
-- URL: `oauth_token_exchange_url`, else the URL above for a host that ends with `.clickhouse.cloud`.
-  Else `Client.Builder.build()` throws `ClientMisconfigurationException`.
-- Success: HTTP 200 only, at most 1 MiB, a JSON object with a non-empty string `token` without
-  control characters. The JWT is valid for about 5 minutes. A call can wait for an idle service to
-  start.
-- Errors give the HTTP status, and `error` only if it is a known RFC 6749 or 6750 code. For 401 and
-  403, add a hint: OAuth apps must be enabled, and the token must be for this service.
-- On 401 or 403, get a new OAuth token one time, if the source can, and try again. A static OAuth
-  token cannot renew: the error tells the caller to use `updateOAuthAccessToken()`.
-- A JWT from the customer's IdP goes to ClickHouse without request A. The configuration turns the
-  exchange on.
+```java
+@Override
+protected Token requestToken() {
+    Token oauthToken = source.getToken();
+    TokenHttpClient.Response response = http.postJson(exchangeUrl, oauthToken, requestBody);
+    if (response.isUnauthorized()) {                                // 401 or 403
+        source.onTokenRejected(oauthToken);
+        Token other = source.getToken();
+        if (!other.getValue().equals(oauthToken.getValue())) {      // always equal for fixedToken()
+            response = http.postJson(exchangeUrl, other, requestBody);
+            if (response.isUnauthorized()) {
+                source.onTokenRejected(other);
+            }
+        }
+    }
+    response.requireOk(response.isUnauthorized());                  // throws if the status is not 200
+    String jwt = response.requireString("token");
+    return new Token(jwt, JwtUtils.extractExpiry(jwt));
+}
+```
 
-### 3.2 Request B: client credentials grant (R1)
+`CloudOAuthEndpoints.resolveTokenExchangeUrl(host)` uses the first suffix that matches. The PR #3845
+version knows only the first one.
+
+| Host ends with | URL host |
+|---|---|
+| `.clickhouse.cloud` | `console-api-internal.clickhouse.cloud` |
+| `.clickhouse-staging.com` | `console-api-internal.clickhouse-staging.com` |
+| `.clickhouse-dev.com` | `console-api-internal.clickhouse-dev.com` |
+
+For another host with no `oauth_token_exchange_url`, throw `ClientMisconfigurationException`.
+`normalizeHostname()` (PR #3845) makes the host lower case and removes the last dot. It returns null for
+a host with `/ : ? # @`, spaces or control characters: throw then. Add `"` and `\` to that list, so the
+JSON body needs no escaping. The class uses `Token.containsControlChars()`, which must become public if
+the class moves.
+
+jdbc-v2 sends the host of the JDBC URL. If that is not the host of the service (own DNS name, reverse
+proxy), use `cloudExchange(serviceHost, ...)` and the `token_provider` object. See question 3 in section 9.
+
+### 3.4 `ClientCredentialsTokenProvider`
 
 ```
 POST <oauth_token_url>
+Authorization: Basic base64(urlencode(client_id) + ":" + urlencode(client_secret))
 Content-Type: application/x-www-form-urlencoded
-Authorization: Basic base64(urlencode(client_id) ":" urlencode(client_secret))
 
-grant_type=client_credentials&scope=<oauth_scope>&audience=<oauth_audience>
+grant_type=client_credentials&scope=clickhouse%2F.default
+
+200 {"access_token":"...","token_type":"Bearer","expires_in":3600}
 ```
 
-- `oauth_flow=client_credentials` selects this flow (D2). `oauth_token_url` is mandatory.
-- Client authentication: `basic` (default) or `post` (in the form body).
-- `scope` and `audience` are sent only if set. Entra ID needs `scope=<application ID URI>/.default`,
-  Okta custom authorization servers need a custom scope, and Auth0 needs `audience`.
-  clickhouse-client has the same options (`--oauth-scope`, `--oauth-audience`) for device code
-  login.
-- After HTTP 429 or 503, one more request, after `Retry-After` (if shorter than the timeout) or 1 s.
-- Success: `access_token`, `token_type` `Bearer` (any case), optional `expires_in` (a number or a
-  string of digits).
-- With `oauth_token_exchange=true`, the token then goes to request A.
+```java
+@Override
+protected Token requestToken() {
+    TokenHttpClient.Response response = http.postForm(tokenUrl, form, basicAuth);
+    if (response.isTemporaryFailure()) {        // 429 or 503
+        response.waitBeforeRetry();             // Retry-After in seconds, at most the request timeout; default 1 s
+        response = http.postForm(tokenUrl, form, basicAuth);
+    }
+    // RFC 6749, 5.2: invalid_client can be a 400
+    response.requireOk(response.isUnauthorized() || response.getStatus() == 400);
+    response.requireBearerTokenType();          // any case
+    String token = response.requireString("access_token");
+    Instant expiresAt = response.getExpiresIn();    // a number or a string of digits; else null
+    return new Token(token, expiresAt != null ? expiresAt : JwtUtils.extractExpiry(token));
+}
+```
 
-### 3.3 Request C: requests to ClickHouse
+With `oauth_client_auth=post`, `basicAuth` is null and `form` also has `client_id` and `client_secret`.
 
-- The client adds `Authorization: Bearer <token>` when it builds each request, outside the request
-  settings map, so recorders do not see it. No `X-ClickHouse-User`, `X-ClickHouse-Key` or Basic.
-- An `Authorization` header that the caller sets for one operation keeps priority.
-- HTTPS only (HTTP only to loopback, for tests). No redirect to another host or port with a token.
-- Rejection: `X-ClickHouse-Exception-Code` 516, 192, 193, 194 or 720 (as in ODBC), or HTTP 401 or
-  403 with no code (for example, from a proxy). A malformed JWT gives code 36, not a rejection.
-  Not verified: the Cloud response for an expired exchanged JWT.
-- The server sets `X-ClickHouse-Query-Id` only after authentication. With this header, the query
-  started and can have changed data (clickhouse-connect issue #1239).
+### 3.5 `OAuthSettings`
 
-### 3.4 Token HTTP client
+`static OAuthSettings parse(Map<String, String>)`. `cloudExchange()` and `clientCredentials()` first add
+`oauth_flow` and their arguments to a copy of `options`, so there is one set of rules. It throws
+`ClientMisconfigurationException` for:
 
-Requests A and B use a separate instance, because the ClickHouse client has TLS settings for
-ClickHouse only. The library is a builder's call (PR #3845 uses Apache HttpClient 5). Rules:
+- a missing or unknown `oauth_flow`;
+- a missing mandatory property. Only `fromProperties()` checks `oauth_access_token`, because
+  `cloudExchange()` has `source`;
+- an unknown `oauth_*` key, or a key of the other flow, for example `oauth_scope` with `token_exchange`;
+- an unknown `oauth_client_auth`, a negative margin, or a timeout that is not a positive number;
+- a URL that is not HTTPS. HTTP is allowed only to `localhost`, `127.*` and `[::1]`, for tests.
 
-- HTTPS only (HTTP only to loopback). Always verify the host name and the certificate. Never use
-  `ssl_mode=trust`, the custom `SSLContext` or the client certificate. Trust store: D12.
-- No redirects, cookies, automatic retries (except section 3.2), or wire, header and body logs
-  (D10).
-- Response limit 1 MiB. Timeout `oauth_request_timeout` (30 s of inactivity). The client's proxy.
-- Made when first needed, closed by the provider's `close()`.
+The message has the property name, never the value.
 
-## 4. client-v2
+### 3.6 `TokenHttpClient`
 
-### 4.1 TokenProvider SPI
+```java
+final class TokenHttpClient implements AutoCloseable {
+    TokenHttpClient(OAuthSettings settings);
+    Response postJson(URI url, Token bearer, String json);
+    Response postForm(URI url, Map<String, String> form, String authorization);     // skips null values
+}
+```
 
-- A dedicated interface, not `Supplier<String>`, so that it can grow: `getToken()`,
-  `onAuthError(error, rejectedToken)`, `close()`.
-- `Token` holds the value and the expiry, if known. It refuses a blank value or control
-  characters. `toString()` and messages hide the value.
-- The client calls `getToken()` before each attempt, also before each retry.
-- An application provider is thread-safe and caches its own token. Give the same object to many
-  clients to share it.
+Start from `OAuthHttpClient` of PR #3845. It already has no redirects, no cookies, no automatic retry,
+`Accept-Encoding: identity`, timeouts and a 1 MiB response limit. Changes:
 
-### 4.2 Default providers and their cache
+- **Proxy**: `HttpClientBuilder.setProxy()` with a `BasicCredentialsProvider`, or
+  `SocketConfig.setSocksProxyAddress()`.
+- **TLS**: always check the certificate and the host name. `ssl_mode`, `ssl_context` and the client
+  certificate do not apply. Trust the JVM CAs **and** the configured CA:
 
-Each default provider caches its token with one reference and one lock. No cache library.
+  ```java
+  new SslContextProvider().builder().includeJvmTrust().rootCertificate(caCertificate).build();
+  ```
 
-- Valid: expiry not known, or `now < expiresAt - oauth_refresh_margin` (default 30 s).
-- No expiry in the response: read `exp` from the JWT (section 4.5). It is only a hint (C7).
-- A fresh token already inside the margin is used one time, not fetched again in a loop.
-- Single flight: one refresh at a time. Others wait, at most for the request timeout.
-- After a rejection, replace the token only if it is still the rejected one.
-- A failed refresh uses the cached token while it is not expired, else gives the error. No failure
-  is cached.
-- The exchange provider caches the OAuth token and the JWT separately.
-- Background refresh: D14.
+  `SslContextProvider` uses the configured CA *instead of* the JVM CAs today. With a private CA for
+  ClickHouse, a public identity provider would then fail. `includeJvmTrust()` is new: it puts
+  `getAcceptedIssuers()` of both trust managers in one `KeyStore`.
+- **Logs**: `NoWireLoggingConnectionFactory` writes no bodies, but the header logger of Apache HttpClient
+  still writes `Authorization` at `DEBUG`. For token requests, use a connection that overrides
+  `onRequestSubmitted()` and `onResponseReceived()` with empty methods.
+- **Errors**: `TokenRequestException` with the HTTP status, the origin of the URL and a known OAuth error
+  code: `Token endpoint https://login.example.com answered HTTP 401 (invalid_client)`.
 
-### 4.3 Registry
+### 3.7 `OAuthJsonReader` and `JwtUtils`
 
-One default provider serves all clients with the same string configuration (C3).
+Use them from PR #3845. One change: `OAuthJsonReader` must refuse a duplicate top-level name.
+`JwtUtils.extractExpiry()` reads `exp` and returns null if the token is not a JWT. It does not check the
+signature: the server does.
 
-- Key: mode, URLs, host, client ID, scope, audience, and a SHA-256 hash of the secret or the OAuth
-  access token.
-- A provider closes with its last client. Application provider objects are not in the registry.
-- `updateOAuthAccessToken()` moves only the calling client to the provider for its new key.
+## 4. Changes in client-v2
 
-### 4.4 Rejected token
+### 4.1 `Client.Builder`
 
-The transport reads `X-ClickHouse-Query-Id` from the response headers, not from
-`ServerException.getQueryId()`, which falls back to the request query ID.
+```java
+/** Authenticates with tokens of this provider. The application closes the provider. */
+public Builder setTokenProvider(TokenProvider tokenProvider)
+```
 
-| Condition | Action |
+- `setOption()` refuses a key that starts with `oauth_`, as it refuses `ssl_context` today. The message
+  names `TokenProviders.fromProperties()`. If not, a connector that sets `oauth_flow` here would connect
+  with its password when `ignore_unknown_config_key` is `true`.
+- `build()` refuses an endpoint that is not HTTPS, with the rule of 3.5.
+- `build()` gives the provider to `CredentialsManager` and, through the `Client` constructor, to
+  `HttpAPIClientHelper`.
+
+### 4.2 `CredentialsManager`
+
+`user` is `default` if it is not set. Without this branch the client would send `Basic default:`.
+
+```java
+public CredentialsManager(Map<String, String> config, boolean hasTokenProvider) {
+    // ... the four existing checks
+    if (hasTokenProvider) {
+        if (hasUserPassword || hasAccessToken || sslAuthEnabled || hasAuthHeader) {
+            throw new ClientMisconfigurationException(ONLY_ONE_METHOD_ERR_MSG);
+        }
+        updateBackedConfig(null, null, false, null);
+        return;
+    }
+```
+
+`updateBearerToken()` and `updateUserAndPassword()` then throw, as for any other authentication method.
+
+### 4.3 `HttpAPIClientHelper`
+
+The token is added when a request is sent, in `doExecuteRequest()`. All three retry loops in `Client`
+call it for each attempt, so each attempt has a valid token. Two other places do not work:
+
+- The request settings: `Client` makes them one time for an operation, so a retry sends the old token.
+- `createRequest()`: the request is not registered yet, so `cancelTransportRequest()` during a renewal
+  would do nothing, and the query would run later.
+
+```java
+private TransportResponse doExecuteRequest(TransportRequest transportRequest, Span requestSpan) throws Exception {
+    final HttpPost req = transportRequest.getDelegate();
+    final Token token = authorize(req);
+    // ... unchanged
+    } catch (Exception e) {                 // the last catch block
+        reportRejectedToken(token, e);
+        // ... unchanged
+}
+
+/** Adds the token to the request. Returns null if the request does not use the provider. */
+private Token authorize(HttpPost req) {
+    if (tokenProvider == null || req.containsHeader(HttpHeaders.AUTHORIZATION)) {
+        return null;                        // the header in the settings of one operation wins
+    }
+    try {
+        Token token = tokenProvider.getToken();
+        req.setHeader(HttpHeaders.AUTHORIZATION, CredentialsManager.AUTH_HEADER_BEARER_PREFIX + token.getValue());
+        return token;
+    } catch (TokenRequestException e) {
+        throw e;
+    } catch (RuntimeException e) {
+        throw new TokenRequestException("TokenProvider failed: " + e.getClass().getSimpleName(), e, false);
+    }
+}
+
+private void reportRejectedToken(Token token, Exception e) {
+    if (token != null && e instanceof ServerException && ((ServerException) e).isAuthenticationError()) {
+        tokenProvider.onTokenRejected(token);       // log a RuntimeException from here, do not throw it
+    }
+}
+```
+
+- `shouldRetry()`: return `false` for a `TokenRequestException`, before the other rules. Its cause can be
+  a `ConnectException`, and the client would then retry and mark the ClickHouse endpoint as failed.
+- `addHeaders()`: if `tokenProvider != null`, skip the block that adds the user, password or Basic header.
+- `readError()`: replace the token in the server message.
+  `Pattern.compile("(?i)(bearer\\s+)[^\\s\"',]+")`, replaced by `$1***`.
+- Redirects need no code, only a test. For another scheme, host or port, HttpClient 5.6.4 refuses to
+  follow 307 and 308 when the request has `Authorization`. It follows 301, 302 and 303 with a new `GET`
+  that does not have the header. In both cases the other host does not get the token. (Such a `GET` can
+  make a redirected insert look successful. The client does this today with any authentication, so it is
+  not part of this work.)
+
+### 4.4 `ServerException`
+
+```java
+/** The server, or a proxy before it, refused the credentials of the request. */
+public boolean isAuthenticationError() {
+    switch (code) {
+        case 192: // UNKNOWN_USER
+        case 193: // WRONG_PASSWORD
+        case 194: // REQUIRED_PASSWORD
+        case 516: // AUTHENTICATION_FAILED
+        case 720: // USER_EXPIRED
+            return true;
+        case CODE_UNKNOWN: // the response has no ClickHouse error code
+            return transportProtocolCode == 401 || transportProtocolCode == 403;
+        default:
+            return false;
+    }
+}
+```
+
+These errors are not retryable today, and this does not change. **The client never sends an operation
+again after a rejected token**, read or insert. The operation fails with the error of the server, and the
+next one gets a new token.
+
+## 5. Changes in jdbc-v2
+
+### 5.1 `DriverProperties` and `JdbcConfiguration`
+
+Add the `oauth_*` keys and `token_provider` to `DriverProperties`. Then they do not go to
+`Client.Builder`, and `getPropertyInfo()` shows them. Their default value must be null, with the real
+default in the description: `buildFinalProperties()` copies each default, so every connection would look
+as if it had OAuth properties.
+
+```java
+@ConfigDescription("Gets the token for the connection: token_exchange or client_credentials.")
+OAUTH_FLOW(OAuthProperties.FLOW, null, Arrays.asList("token_exchange", "client_credentials")),
+```
+
+`buildFinalProperties()` accepts a `TokenProvider` object for `token_provider`, next to the `SSLContext`
+case, and then calls:
+
+```java
+private void resolveOAuth(Map<String, String> urlProperties) throws SQLException {
+    // 1. SQLException if urlProperties has a secret: oauth_access_token, oauth_client_secret, or a password
+    //    that is the client secret. Tools show and log URLs.
+    // 2. SQLException if token_provider is a string
+    // 3. copy the oauth_* entries of driverProperties to oauthProperties
+    // 4. SQLException if there is more than one of: oauth_*, token_provider, bearer_token, access_token
+    if (no token of any kind) {
+        return;
+    }
+    // Many tools always send user and password. The client refuses a password together with a token.
+    // It accepts "user", which is then only the result of DatabaseMetaData.getUserName().
+    String user = clientProperties.get("user");
+    String password = clientProperties.remove("password");
+    if (flow is client_credentials && neither oauth_client_id nor oauth_client_secret is set) {
+        // use user and password as the client ID and secret
+    } else if (password != null) {
+        LOG.info("A token authenticates the connection: 'password' is not used");
+    }
+    if (!oauthProperties.isEmpty()) {
+        // 5. copy the TRANSPORT_KEYS entries of clientProperties to oauthProperties
+    }
+}
+
+/** Returns the token provider of one connection, or null. The connection must close it. */
+public TokenProvider acquireTokenProvider() {
+    if (tokenProvider != null) {
+        return SharedTokenProviders.notOwned(tokenProvider);
+    }
+    return oauthProperties.isEmpty() ? null
+            : SharedTokenProviders.acquire(URI.create(connectionUrl).getHost(), oauthProperties);
+}
+```
+
+This also fixes `bearer_token` for tools that always send `user` and `password`.
+
+### 5.2 `SharedTokenProviders`
+
+jdbc-v2 makes one `Client` for each connection. Without sharing, a pool of 50 connections sends 50 token
+requests every 5 minutes.
+
+```java
+/** One provider for all open connections with the same host and the same OAuth settings. */
+final class SharedTokenProviders {
+    // The key is the settings themselves: no hash of a secret, and no false match.
+    private static final Map<Map.Entry<String, Map<String, String>>, Shared> SHARED = new HashMap<>();
+
+    /** Returns a handle for one connection. The last close() closes the provider. */
+    static TokenProvider acquire(String host, Map<String, String> properties) {
+        Map.Entry<String, Map<String, String>> key = new SimpleImmutableEntry<>(host, new HashMap<>(properties));
+        synchronized (SHARED) {
+            Shared shared = SHARED.computeIfAbsent(key,
+                    k -> new Shared(TokenProviders.fromProperties(properties, host)));  // sends no request
+            shared.connections++;
+            return new Handle(shared.provider, () -> {
+                synchronized (SHARED) {
+                    if (--shared.connections == 0) {
+                        SHARED.remove(key);
+                        shared.provider.close();
+                    }
+                }
+            });
+        }
+    }
+
+    /** A handle for a provider that the application made and closes. */
+    static TokenProvider notOwned(TokenProvider provider) {
+        return new Handle(provider, () -> { });
+    }
+}
+```
+
+`Handle` calls the provider for `getToken()` and `onTokenRejected()`. Its `close()` runs the action one
+time, also if it is called again.
+
+### 5.3 `ConnectionImpl`
+
+```java
+acquired = config.acquireTokenProvider();       // local variable, also assigned to the field
+if (acquired != null) {
+    clientBuilder.setTokenProvider(acquired);
+    acquired.getToken();                        // wrong credentials fail here, with the reason
+}
+```
+
+- By default the constructor sends no request, so a wrong secret would only show in the first statement.
+  `isValid()` returns `false` and hides the reason. With a shared provider, this call costs one token
+  request for the whole pool.
+- If the constructor fails after `acquireTokenProvider()`, close the client and `acquired`.
+- `close()`: close the client, then the handle.
+- `DataSourceImpl.setTokenProvider()` keeps the provider in a field, and `getProperties()` adds it to the
+  copy. `getConnection()` must use this copy too: today it gives the `Properties` of the application to
+  the driver.
+
+### 5.4 `ExceptionUtils.toSqlState()`
+
+| Exception | SQLState |
 |---|---|
-| The response has `X-ClickHouse-Query-Id` | Keep the token. Throw the error. |
-| No query ID, safe to resend, body can be sent again, first auth retry | Call `onAuthError()`. Resend one time with the new token to the same endpoint. |
-| No query ID, a write or an unknown operation | Call `onAuthError()`. Throw the error. |
-| HTTP 401 or 403 with no exception code | Call `onAuthError()`. Throw the error (as ODBC). |
-| A second rejection | Throw the error. |
+| `TokenRequestException`, `isCredentialsRejected()` is `true` | `28000` |
+| `TokenRequestException`, `isCredentialsRejected()` is `false` | `08000` |
+| `ServerException`, `isAuthenticationError()` is `true` | `28000` (today `22000`) |
 
-- This applies to all three retry loops of `Client` (both `insert` methods and `queryInternal()`).
-  The auth retry has its own budget, not `client_retry_on_failures`.
-- Never send an insert again after a rejection (C2). An I/O error on a streamed insert goes to the
-  general retry with the same token. The client masks the value after `Bearer ` in error text.
-- Safe to resend (D8): a per-operation flag, for example `QuerySettings.setIdempotent(boolean)`,
-  default `false`. Internal reads (`ping()`, `getTableSchema()`) set it. client-v2 does not parse
-  SQL (#3455).
-- The documentation warns: a read with side effects can run two times if a proxy removes
-  `X-ClickHouse-Query-Id`.
+- Put the `TokenRequestException` branch before the `ClientException` branch, its parent.
+- The `catch` block of the `ConnectionImpl` constructor gives `08000` for every exception. It must call
+  `toSqlState()` for a `TokenRequestException`.
+- The last row also changes the SQLState for users with a password. It needs a release note.
 
-### 4.5 JSON reader and JWT expiry
+An application that wants to run a statement again does it one time after `28000`.
 
-An internal reader with no dependency, based on `OAuthJsonReader` in PR #3845. It returns the
-top-level scalar members of one RFC 8259 object, skips nested values without recursion (depth
-limit 64), refuses bad input, and never puts the input in a message. Two changes:
+## 6. Tests
 
-- Refuse a duplicate top-level name. Today the last one wins.
-- Accept `expires_in` as a string of digits (some IdPs send one; not verified).
+Use WireMock for the token endpoint and for ClickHouse: the open-source server does not accept
+`Bearer` over HTTP.
 
-### 4.6 Configuration
-
-| Property | ODBC name | Meaning |
-|---|---|---|
-| `bearer_token` (secret) | `AccessToken` | Exists. Static token. No change. |
-| `oauth_access_token` (secret) | `OAuthAccessToken` | Cloud OAuth access token for request A. |
-| `oauth_token_exchange_url` | `OAuthTokenExchangeUrl` | URL of request A. Default: from the host. |
-| `oauth_token_exchange` | - | Send a provider or request B token to request A. Default `false`. |
-| `oauth_flow` | - | `client_credentials` (later `refresh_token`, `device_code`). |
-| `oauth_client_id` | `OAuthClientId` (planned) | Client ID. JDBC fallback: `user`. |
-| `oauth_client_secret` (secret) | `OAuthClientSecret` (planned) | Client secret. JDBC fallback: `password`. |
-| `oauth_token_url` | `OAuthTokenUrl` (planned) | IdP token URL of request B. |
-| `oauth_scope`, `oauth_audience` | - | For request B (section 3.2). |
-| `oauth_client_auth` | - | `basic` (default) or `post`. |
-| `oauth_request_timeout` | (`Timeout`) | Requests A and B, in ms. Default 30000. |
-| `oauth_refresh_margin` | - | Renewal margin, in ms. Default 30000. |
-| `token_provider` | - | `TokenProvider` object (builder or JDBC `Properties`). |
-
-- Builder: `setTokenProvider(TokenProvider)`, `setOAuthAccessToken(String)`,
-  `useOAuthTokenExchange(boolean)`, `setOAuthTokenExchangeUrl(String)`,
-  `useOAuthClientCredentials(clientId, clientSecret, tokenUrl)`. Runtime:
-  `Client.updateOAuthAccessToken(String)` (section 4.3).
-- One token mode for each client. Two modes, or part of the client credentials, throw
-  `ClientMisconfigurationException`. Secrets go into `ClientConfigProperties.SENSITIVE`.
-- Compatibility: additions only. If section 3.3 also applies to `bearer_token`, recorders no longer
-  see `Authorization` in the request settings.
-
-## 5. jdbc-v2
-
-jdbc-v2 is a consumer of client-v2 and does not implement token flows. It has one `Client` for
-each connection.
-
-| Property | Meaning |
+| Class | Cases |
 |---|---|
-| The properties of section 4.6 | Given to `Client.Builder`. |
-| `jdbc_token_provider_class` | Class name of a `TokenProvider`. |
-| `jdbc_token_provider.<name>` | Provider configuration. No secrets, because the URL can contain it. |
+| `CachingTokenProvider` | 20 threads and one request; 20 threads get one failure; failed renewal with a valid and with an expired token; no wait while another thread renews a valid token; token already inside the margin; no known expiry; rejection of the current and of an older token; rejection during a renewal |
+| `CloudExchangeTokenProvider` | Body and headers; URL for each suffix; `evil.example/.clickhouse.cloud` refused; 401 with `fixedToken` (one request) and with a source that has a new token (two requests, both rejections reported); 200 with no `token` |
+| `ClientCredentialsTokenProvider` | Basic encoding of `:`, `%` and `+`; `post`; `scope` and `audience` only if set; `expires_in` as a string; 429, then 200; 400 is a rejection |
+| `TokenHttpClient` | Redirect; more than 1 MiB; timeout; proxy with a password; private CA; public CA with a configured private CA; wrong certificate with `ssl_mode=trust` fails; no token or secret in logs at `TRACE` and in messages |
+| `Client` | Query and both inserts after 516: one request each, and the next one has a new token; 401 with no code; 503 and retry with a new token; `getToken()` fails with a `ConnectException`: one call, no request to ClickHouse; cancel during a renewal; `Authorization` header of one operation; 302 and 307 to another port; provider with a password refused |
+| jdbc-v2 | Two connections and one token request; map is empty after the last `close()` and after a failed open; a different secret gives a different provider; each row of 5.4; `user` and `password` as client ID and secret; `bearer_token` with `user` and `password`, and with `sslrootcert`; `getUserName()`; secret in the URL refused |
 
-- String properties go to `Client.Builder`, which takes a default provider from the registry.
-  Connections with the same configuration share it.
-- The URL cannot contain `oauth_access_token` or `oauth_client_secret`. The `SQLException` names the
-  property, not the value.
-- `user` and `password` (R3): with a token mode, jdbc-v2 removes them and logs one INFO line without
-  values.
-- Exception (D4, decided): for `oauth_flow=client_credentials`, if `oauth_client_id` or
-  `oauth_client_secret` is not set, jdbc-v2 uses `user` and `password`, as Databricks JDBC does.
-  A BI tool keeps the secret in its stored user ID and password.
-- Provider object (R4): `DataSourceImpl.setTokenProvider(TokenProvider)`, or a `token_provider`
-  object in `Properties` (as for `ssl_context`). It goes to the client as it is, and it stays in
-  the caller's `Properties`.
-- Provider class (C6): loaded with `ConnectionImpl.instantiateUserClass` (no initialization, type
-  check first; GHSA-v7wg-cpwc-24m4). It gets the `jdbc_token_provider.` properties in a
-  `Map<String, String>` constructor, else no arguments. One shared instance for each class, class
-  loader and set of properties.
-- Read classification (D8): the flag of section 4.4 is set only for one parsed `SELECT` (also
-  `WITH`), `SHOW`, `DESCRIBE`, `EXISTS` or `EXPLAIN` statement, without `INTO OUTFILE`.
-- SQLState `28000` (today `22000`) for an auth rejection with an exception code, and for a failure
-  of request A or B.
-- Release note: a token mode with `user` and `password` now works, and auth errors give `28000`.
+## 7. Order of work
 
-## 6. Decisions
+1. `TokenProvider`, `Token`, `fixedToken()`, `TokenRequestException`, and section 4. This alone lets an
+   application use its own provider.
+2. `OAuthJsonReader`, `JwtUtils`, `OAuthSettings`, `TokenHttpClient`, `includeJvmTrust()`.
+3. `CachingTokenProvider`, `CloudExchangeTokenProvider`, `fromProperties()`.
+4. jdbc-v2 (section 5) for `token_exchange`.
+5. `ClientCredentialsTokenProvider`, with its JDBC properties and the `user` and `password` fallback.
+6. Tests with ClickHouse Cloud, and the user documentation.
 
-### 6.1 Approach
+Each PR updates `docs/features.md` and adds a `history/latest` record.
 
-client-v2 has the token flows, and jdbc-v2 and connectors use them: tools need only properties,
-and one place has the security rules (R1 to R6). Rejected:
+## 8. Decisions
 
-- A callback only (as in clickhouse-go): tools without code cannot use it (R1, R2, R5).
-- An OAuth library (section 6.2).
-- A separate module: the administrator of a tool must add a jar (R1, R2).
-
-### 6.2 No new dependency (decided 2026-12-24)
-
-The token code uses its own JSON reader (section 4.5) and an HTTP client that client-v2 has
-(section 3.4).
-
-No Nimbus (`oauth2-oidc-sdk`, `nimbus-jose-jwt`), mainly because of version conflicts with Spring
-Security:
-
-- Spring Security 6.5.11 pins `oauth2-oidc-sdk` 9.43.6 and `nimbus-jose-jwt` 9.37.4, and 7.2.1 pins
-  11.38.2 and 10.9.1. Spring Boot 3.5.16 and 4.2.1 do not manage them, so the build selects one
-  version for the application and the driver.
-- The 9.x and 11.x APIs differ. Thus the driver or Spring Security runs on a version that it was
-  not built for, also with no token mode.
-- Relocation grows the thin client-v2 jar from about 355 KB to about 2.3 MB. An optional
-  dependency makes the user add a library.
-
-Also, the SDK adds 7 jars and json-smart (several DoS CVEs since 2021), and request A is not
-standard OAuth.
-
-No Gson: Jackson and Gson have `provided` scope, and a relocated Gson brings back #3571.
-
-## 7. Open decisions
-
-| ID | Question | Recommendation |
+| Decision | Alternative | Reason |
 |---|---|---|
-| D1 | Order: provider API and exchange first (meeting), or client credentials first (project proposal)? | Provider API and exchange first, if the date for R1 permits. |
-| D2 | Property names. | ODBC names where they exist, plus `oauth_flow`. |
-| D3 | BI tool: a token from the customer's IdP, or a ClickHouse token endpoint? | The customer's IdP first. |
-| D4 | `user` and `password` as client credentials. | Decided 2026-12-24: yes, as a fallback. |
-| D5 | HTTPS also for the static `bearer_token`? | No. Warn for HTTP to a host that is not loopback. |
-| D6 | Which mode does Kafka Sink need? | Confirm before PR 6. |
-| D7 | Cloud OAuth access token lifetime: 1 hour or 24 hours? | Ask the Cloud team. With 1 hour, R7 is more important. |
-| D8 | Safe resend: (a) a per-operation flag, (b) a fail-closed SQL classifier, or (c) both? | (a) now, (b) later with no break. |
-| D9 | Does client-v2 also ignore `user` and `password` with a token mode? | Only an empty password. |
-| D10 | The Apache header logger writes `Authorization` at DEBUG. | Stop or mask it before the token modes. |
-| D11 | Real Cloud tests need secrets and a workflow change. | Ask for approval now. WireMock until then. |
-| D12 | Trust store for requests A and B. | JVM default for A. For B, also the client's `trust_store` and `sslrootcert`. |
-| D13 | New dependencies. | Decided 2026-12-24: none (section 6.2). |
-| D14 | Background refresh: the requirements want it every 5 minutes by default, and an opt-in exchange refresh (default 1 hour). What does 1 hour mean for a 5-minute JWT? | Renew on demand at the margin. Background refresh opt-in until clear. |
-| D15 | Use PR #3845 as the base, split into the PRs of section 8? | Yes (appendix B). |
+| A factory makes the provider. `Client.Builder` takes only the object. | The builder reads `oauth_*` strings | The configuration belongs to the provider. The client has no settings that it does not use. |
+| Never send an operation again after a rejection | Send reads again | If only some operations recover, users make wrong assumptions. An insert cannot run twice, and no SQL check is necessary. |
+| jdbc-v2 shares providers | One for each connection | One token request for a pool (5.2) |
+| No timer | Renew in the background | No thread to manage. An application can call `getToken()` from its own timer. |
+| A failed renewal is not remembered | Block a rejected OAuth token | One temporary 403 would break a shared provider until all its connections are closed. |
+| No OAuth library (Nimbus) | Add it | The exchange is not standard OAuth, and the other flow is one form request. Spring Security needs a specific Nimbus version: 6.5 and 7.2 use different major versions with different APIs. |
+| Own JSON reader | Gson or Jackson | Both have `provided` scope, so they can be missing at run time. |
+| No property with the class name of a provider | Add one | It lets a JDBC URL load a class, which is a known attack. |
 
-## 8. Delivery plan
+## 9. Open questions
 
-Each PR ships its documentation, its `docs/features.md` change and `history/latest/<issue>.md`.
-
-| PR | Content | Component |
-|---|---|---|
-| 1 | JSON reader and JWT `exp` helper. | 6 |
-| 2 | `TokenProvider` SPI and `Token`. | 1 |
-| 3 | Wiring: `setTokenProvider`, mode rules, token added at send time. | 7 |
-| 4 | Rejection handling, the D8 flag, masking. | 7 |
-| 5 | Token HTTP client. | 5 |
-| 6 | Cloud exchange provider, `updateOAuthAccessToken` (R5, R6). | 2 |
-| 7 | Registry (C3). | 4 |
-| 8 | JDBC properties, URL refusal, `user` and `password` (R2, R3). | 8 |
-| 9 | JDBC read classification. | 10 |
-| 10 | JDBC provider object and class (R4). | 9 |
-| 11 | Client credentials provider (R1). | 3 |
-| 12 | SQLState `28000`. | 10 |
-| 13 | Cloud CI tests (D11), public documentation. | - |
-
-- PRs 1 to 5 first, then the order of D1. PR 7 comes after the first default provider and before
-  PR 8.
-- PR #3845 has most of PRs 1 to 6, part of PR 10, PR 12 and R7, in about 3,700 lines. AGENTS.md
-  asks to split at 800 lines (D15).
-- PRs 2, 3, 4, 6, 8, 10 and 11 change public API and need an approved issue first (C10).
-- Later: refresh token (R7), device code login (R8), a pool example (R9). Signed JWTs
-  (`private_key_jwt`) need a new decision, because `nimbus-jose-jwt` has the same Spring conflict.
-
-## 9. Tests
-
-- Unit, client-v2: JWT `exp` edge cases; the JSON reader (duplicates, trailing data, depth, no
-  input in messages, `expires_in` forms); request bodies and Basic encoding (`:`, `%`, `+`); host
-  parsing (`attacker.example/.clickhouse.cloud` fails); the rules of sections 4.2 and 4.3; no secret
-  in `toString()`, messages or logs (extend `HttpAPIClientHelperTest`).
-- WireMock, client-v2: the success and error rules of requests A and B, each row of the table in
-  section 4.4, a streamed body, renewal with a short `exp`.
-- jdbc-v2: each rule of section 5, with negative cases for read classification
-  (`INSERT ... SELECT`, two statements, `INTO OUTFILE`).
-- Cloud: needs a Cloud service, CI secrets and a workflow change (D11). The open-source server does
-  not accept `Bearer` over HTTP.
-
-## 10. Summary
-
-- client-v2: a `TokenProvider` SPI, default providers for requests A and B that renew their token
-  30 s before it expires, and a registry that shares them.
-- A rejected token causes one resend only for a read that did not start, never for a write.
-- jdbc-v2 maps properties to a default provider, or gives the application's provider to the client.
-- No new dependency.
-
-## Appendix A. Requirements and constraints
-
-| ID | Outcome | Phase |
-|---|---|---|
-| R1 | A BI tool that stores only properties, a user ID and a password connects with a client ID and secret (client credentials), and stays connected after the token expires. | First |
-| R2 | All configuration with JDBC properties. | First |
-| R3 | With token authentication, `user` and `password` are ignored. | First |
-| R4 | An application gives a provider one time, instead of `updateBearerToken()`. | First |
-| R5 | A Cloud connection works after the 5-minute JWT expires, with no failed query. | Next |
-| R6 | Connectors (Kafka Sink) get the same renewal. | Next |
-| R7 | IdP refresh token. | Later |
-| R8 | Interactive login (#3512). | Later |
-| R9 | A Spring example and pool integration. | Later |
-
-Renewal rules from the project: renew 30 s before expiry (configurable), read the expiry from the
-token (C7), refresh in the background every 5 minutes by default, and an opt-in exchange refresh
-(D14).
-
-| ID | Constraint |
-|---|---|
-| C1 | Use the Cloud exchange endpoint as it is. |
-| C2 | Never send a write two times. |
-| C3 | Connections in one process share one refresh. |
-| C4 | Property names match ODBC and Python where possible. |
-| C5 | Tokens only over HTTPS, never in logs or errors. |
-| C6 | A class named in a JDBC property cannot load arbitrary code. |
-| C7 | The client does not validate the JWT. |
-| C8 | Each item ships with documentation and tests. |
-| C9 | Java 8. No `java.net.http`. |
-| C10 | AGENTS.md: one change for each PR, split at 800 lines, approval for public API and workflow changes. |
-
-Non-goals: R7 to R9, JWT validation, the legacy modules, `client_retry_on_failures`.
-
-Anti-goals: a write sent two times; a token or secret in a log, a message or a URL; a working
-configuration that breaks without a release note; an unverified certificate for a token endpoint;
-one token for different credentials; a JSON or OAuth library that the application must add.
-
-## Appendix B. Draft PR #3845 and this design
-
-PR #3845 (commit `cbe79fe08`) has most of components 1, 2, 5, 6 and 7, and part of 9 and 10. This
-design keeps its `OAuthJsonReader`, `JwtUtils`, `OAuthHttpClient`, `Token`, `CloudOAuthEndpoints`,
-`TokenProvider` and `TokenProviderFactory`, the cache in the provider, the 30 s margin, the use of a
-still valid token when a refresh fails, and SQLState `28000`. Differences:
-
-| Item | PR #3845 | This design |
-|---|---|---|
-| Grants | Refresh token, Cloud exchange | Client credentials first (R1), refresh token later |
-| JDBC configuration | `token_provider` object only | Also string properties (R2) |
-| `user` and `password` with a provider | Error if any password is set | Ignored in JDBC (R3), D9 for client-v2 |
-| Resend after a rejection | All loops, also inserts, no query ID check | Reads only, with no query ID (C2) |
-| Retry budget | Counts toward `retry` | Separate |
-| Rejection codes | 516, HTTP 401, 403 | Also 192, 193, 194, 720. No resend for 401 or 403 without a code. |
-| Token location | Request settings map | Added at send time |
-| Sharing | One provider object | Also a registry (C3) |
-| Exchange host | One `serviceHostname` | One provider for each endpoint host |
-| Token requests | No proxy, ClickHouse connection factory (D10) | The client's proxy, no header logs |
-| JSON reader | Duplicates: the last wins. `expires_in`: number only. | Refuse duplicates. Also a string of digits. |
-| Background refresh | Optional, off by default | D14 |
-
-## Appendix C. References
-
-- This repository: #3145, #3512, #3455, #3571, draft PR #3845, `docs/authentication.md`,
-  `docs/features.md`.
-- clickhouse-odbc PR #756. clickhouse-connect PR #775, issue #1239, PR #1240, PR #1451.
-- ClickHouse: `src/Client/JWTProvider.cpp`, `src/Client/CloudJWTProvider.cpp`,
-  `src/Server/HTTPHandler.cpp`.
-- snowflake-jdbc `oauth_client_credentials`, databricks-jdbc issue #1132, mssql-jdbc
-  `accessTokenCallback`, pgjdbc GHSA-v7wg-cpwc-24m4.
-- IdP documentation for the client credentials grant: Microsoft identity platform, Okta, Auth0.
-- Maven Central POMs: Spring Security 6.5.11 and 7.2.1, `spring-boot-dependencies` 3.5.16 and 4.2.1.
+1. #3145 says that a read is sent again one time after a rejected token. This design does not do that.
+   The maintainers must agree before step 1.
+2. What does ClickHouse Cloud answer to an expired JWT? Capture one real response before step 1, and
+   check `isAuthenticationError()` against it.
+3. Does the exchange accept the host name of a private endpoint, or only the public one of the service? If
+   only the public one, JDBC needs one more property for it. Check before step 4.
+4. How long is a Cloud OAuth access token valid: 1 hour or 24 hours? Only the user documentation needs it.
+5. Tests with ClickHouse Cloud need secrets in CI.
