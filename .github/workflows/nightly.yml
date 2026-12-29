@@ -5,10 +5,9 @@ on:
     # Build and publish nightly snapshot at 3:55pm every day
     - cron: "55 15 * * *"
   workflow_dispatch:
-    inputs:
-      pr:
-        description: "Pull request#"
-        required: false
+
+permissions:
+  contents: read
 
 env:
   CHC_BRANCH: "main"
@@ -29,11 +28,6 @@ jobs:
         with:
           ref: ${{ env.CHC_BRANCH }}
           fetch-depth: 0 # tags are needed to compute the snapshot version
-      - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
-        if: github.event.inputs.pr != ''
       - name: Install JDK and Maven
         uses: actions/setup-java@v6
         with:
