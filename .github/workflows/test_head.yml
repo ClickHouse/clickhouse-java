@@ -1,17 +1,11 @@
 name: Test with CH HEAD
 
 on:
+  # Daily and on demand only, not on push: HEAD is a moving target, and its failures should not
+  # mark pushes to main.
   schedule:
     - cron: "55 10 * * *"
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "**.md"
-      - "**/docs/**"
-      - "**/LICENSE"
-      - "**/NOTICE"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.number || github.sha }}

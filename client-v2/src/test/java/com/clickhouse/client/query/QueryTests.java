@@ -286,7 +286,8 @@ public class QueryTests extends BaseIntegrationTest {
     @Test(description = "Verifies correct handling when no column information expected", groups = {"integration"})
     public void testQueryRecordsWithEmptyResult() throws Exception {
         // This test uses a query that returns no data and no column information
-        try (Records records = client.queryRecords("CREATE DATABASE IF NOT EXISTS test_db").get(3, TimeUnit.SECONDS)) {
+        String sql = "CREATE DATABASE IF NOT EXISTS `" + ClickHouseServerForTest.getDatabase() + "`";
+        try (Records records = client.queryRecords(sql).get(3, TimeUnit.SECONDS)) {
             Assert.assertTrue(records.isEmpty());
             for (GenericRecord record : records) {
                Assert.fail("unexpected record: " + record);

@@ -170,9 +170,10 @@ jobs:
     needs: [compile, build-artifacts]
     strategy:
       matrix:
-        # most recent LTS releases as well as latest stable builds
+        # most recent LTS releases. Not `latest`: the client does not support every feature of the
+        # newest server yet. test_head.yml tests against the server HEAD every day.
         # https://github.com/ClickHouse/ClickHouse/pulls?q=is%3Aopen+is%3Apr+label%3Arelease
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         project: ["clickhouse-http-client", "client-v2"]
       fail-fast: false
     timeout-minutes: 15
@@ -239,7 +240,7 @@ jobs:
     needs: [compile, build-artifacts]
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         project: ["client-v2", "jdbc-v2"]
       fail-fast: false
     timeout-minutes: 40
@@ -307,7 +308,7 @@ jobs:
     needs: build-artifacts
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         # here http, http_client and apache_http_client represent different value of http_connection_provider
 #        protocol: ["http", "http_client", "apache_http_client"]
         protocol: ["apache_http_client"]
@@ -376,7 +377,7 @@ jobs:
     needs: build-artifacts
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         # grpc is not fully supported, and http_client and apache_http_client do not work in CI environment(due to limited threads?)
         protocol: ["http"]
         r2dbc: ["1.0.0.RELEASE"]
