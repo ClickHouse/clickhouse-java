@@ -594,6 +594,27 @@ public class ClickHouseColumnTest {
         };
     }
 
+    @Test(groups = { "unit" }, dataProvider = "testJSONQuotedPaths_dp")
+    public void testJSONQuotedPaths(String jsonDef, List<String> expectedPaths) {
+        ClickHouseColumn column = ClickHouseColumn.of("v", jsonDef);
+        Assert.assertEquals(column.getJsonPredefinedPaths().keySet(), new HashSet<>(expectedPaths));
+        column.getNestedColumns().forEach(c -> Assert.assertEquals(c.getDataType(), ClickHouseDataType.Int64));
+    }
+
+    @DataProvider
+    public Object[][] testJSONQuotedPaths_dp() {
+        return new Object[][] {
+                {"JSON(`a.b` Int64)", Arrays.asList("a.b")},
+                {"JSON(`a`.`b` Int64)", Arrays.asList("a.b")},
+                {"JSON(\"a\".\"b\" Int64)", Arrays.asList("a.b")},
+                {"JSON(`a`.b Int64)", Arrays.asList("a.b")},
+                {"JSON(a.`b` Int64)", Arrays.asList("a.b")},
+                {"JSON(`a`.b.`c d`.`e` Int64)", Arrays.asList("a.b.c d.e")},
+                {"JSON(`a`.`b,c)` Int64, d Int64)", Arrays.asList("a.b,c)", "d")},
+                {"JSON(max_dynamic_paths=4, `a`.`b` Int64, SKIP `x`.`y`, c Int64)", Arrays.asList("a.b", "c")},
+        };
+    }
+
     @Test(groups = { "unit" }, dataProvider = "jsonElementProvider")
     public void testJSONElementInContainer(String typeName, String[] expectedElementTypes) {
         ClickHouseColumn column = ClickHouseColumn.of("v", typeName);
