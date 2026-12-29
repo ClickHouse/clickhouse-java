@@ -44,7 +44,7 @@ The following table illustrates the serialization format for some popular date t
 
 When retrieving values via the ResultSet's getter methods, the JDBC driver will try to accomodate for some obvious options. If the underlying data field is of type Date or DateTime, the driver knows the implied time zone. This helps during the interpretation of the values retrieved from the server. Users may configure the driver to use a different time zone when reporting results back to the client (via `tz_date` or`tz_datetime`,  see above).
 
-The methods which take a [Calendar]((https://docs.oracle.com/javase/8/docs/api/java.base/java/util/Calendar.html) argument behave the same as the corresponding methods without such an argument. The API documentation says something like
+The methods which take a [Calendar](https://docs.oracle.com/javase/8/docs/api/java/util/Calendar.html) argument behave the same as the corresponding methods without such an argument. The API documentation says something like
 
 > This method uses the given calendar to construct an appropriate millisecond value for the _x_ if the underlying database does not store timezone information.
 
