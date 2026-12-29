@@ -735,4 +735,28 @@ public class ClickHouseColumnTest {
         Assert.assertEquals(column.getArrayBaseColumn().getDataType(), ClickHouseDataType.Int16);
         Assert.assertEquals(column.getPrecision(), 4);
     }
+
+    @DataProvider(name = "enumDoubleEqualsProvider")
+    private static Object[][] getEnumDoubleEquals() {
+        return new Object[][] {
+                { "Enum8('a' = 1, 'b' == 3)" },
+                { "Enum16('a'=1,'b'==3)" },
+                { "Nullable(Enum('a' = 1, 'b' == 3))" },
+        };
+    }
+
+    @Test(groups = { "unit" }, dataProvider = "enumDoubleEqualsProvider")
+    public void testEnumDoubleEquals(String typeName) {
+        ClickHouseEnum constants = ClickHouseColumn.of("e", typeName).getEnumConstants();
+        Assert.assertEquals(constants.name(3), "b");
+        Assert.assertEquals(constants.value("b"), 3);
+        Assert.assertEquals(constants.name(1), "a");
+    }
+
+    @Test(groups = { "unit" })
+    public void testEnumLabelEndingWithEquals() {
+        ClickHouseEnum constants = ClickHouseColumn.of("e", "Enum8('a=' = 1, 'b==' == -2)").getEnumConstants();
+        Assert.assertEquals(constants.name(1), "a=");
+        Assert.assertEquals(constants.name(-2), "b==");
+    }
 }
