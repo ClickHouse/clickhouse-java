@@ -1535,7 +1535,7 @@ public class BinaryStreamReader {
      * inner back-quotes and backslashes escaped, the same way the server renders such names. A name that
      * needs no quoting is appended as is.
      */
-    private static StringBuilder appendIdentifier(StringBuilder builder, String identifier) {
+    public static StringBuilder appendIdentifier(StringBuilder builder, String identifier) {
         if (identifierRequiresQuoting(identifier)) {
             return builder.append('`').append(ClickHouseUtils.escape(identifier, '`')).append('`');
         }
@@ -1716,7 +1716,7 @@ public class BinaryStreamReader {
                 for (int i = 0; i < size; i++) {
                     // Nested is encoded as a named tuple: every element name is followed by the
                     // type encoding of that element, which has to be consumed here as well.
-                    nested.append(readString(input)).append(' ');
+                    appendIdentifier(nested, readString(input)).append(' ');
                     nested.append(readDynamicData().getOriginalTypeName()).append(',');
                 }
                 nested.setLength(nested.length() - 1);

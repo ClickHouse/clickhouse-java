@@ -1932,6 +1932,34 @@ public class DataTypeTests extends BaseIntegrationTest {
         Assert.assertEquals(records.get(0).getInteger("num"), 10);
     }
 
+    @Test(groups = {"integration"}, dataProvider = "testDynamicWithNestedQuotedNames_dp")
+    public void testDynamicWithNestedQuotedNames(String name) throws Exception {
+        if (isVersionMatch("(,24.8]")) {
+            return;
+        }
+
+        List<GenericRecord> records = client.queryAll("SELECT [(1, 'x'), (2, 'y')]" +
+                "::Nested(" + name + " Int8, c String)::Dynamic AS v, 42::Int32 AS num");
+        Assert.assertEquals(records.size(), 1);
+        Object[] items = records.get(0).getObjectArray("v");
+        Assert.assertEquals(items.length, 2);
+        Assert.assertEquals((Object[]) items[0], new Object[]{(byte) 1, "x"});
+        Assert.assertEquals((Object[]) items[1], new Object[]{(byte) 2, "y"});
+        Assert.assertEquals(records.get(0).getInteger("num"), 42);
+    }
+
+    @DataProvider
+    public Object[][] testDynamicWithNestedQuotedNames_dp() {
+        return new Object[][] {
+                {"`a b`"},
+                {"`x Int8, y`"},
+                {"`a)b`"},
+                {"`a\\`b`"},
+                {"`a\\\\b`"},
+                {"`a'b`"},
+        };
+    }
+
     @Test(groups = {"integration"})
     public void testDynamicWithFixedString() throws Exception {
         if (isVersionMatch("(,24.8]")) {
