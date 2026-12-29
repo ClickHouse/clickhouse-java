@@ -29,6 +29,7 @@ import java.net.Inet6Address;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Array;
+import java.net.ServerSocket;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.Date;
@@ -92,6 +93,33 @@ public class ConnectionTest extends JdbcIntegrationTest {
         } catch (SQLException e) {
            Assert.assertTrue(e.getMessage().contains("closed"));
 
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testNextHostIsUsedWhenFirstHostIsDown() throws Exception {
+        if (isCloud()) {
+            throw new SkipException("The test uses a list of hosts with a plain HTTP port");
+        }
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        String server = ClickHouseServerForTest.getClickHouseAddress(ClickHouseProtocol.HTTP, false);
+        String url = "jdbc:ch:http://localhost:" + closedPort + "," + server + "/" + getDatabase();
+        Properties info = new Properties();
+        info.setProperty("user", "default");
+        info.setProperty("password", ClickHouseServerForTest.getPassword());
+
+        try (Connection conn = new Driver().connect(url, info);
+             PreparedStatement stmt = conn.prepareStatement("SELECT ?, currentDatabase()")) {
+            stmt.setInt(1, 42);
+            try (ResultSet rs = stmt.executeQuery()) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), 42);
+                Assert.assertEquals(rs.getString(2), getDatabase());
+            }
+            Assert.assertEquals(conn.getMetaData().getURL(), url);
         }
     }
 
