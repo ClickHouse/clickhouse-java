@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.Date;
@@ -352,7 +353,7 @@ public class ArrayResultSetTest {
 
     @Test
     void testStringValues() throws SQLException {
-        String[] array = new String[] {"a", null, "c"};
+        String[] array = new String[] {"a", null, "\u00e9"};
         ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Nullable(String))").get(0));
 
         final String valueColumn = rs.getMetaData().getColumnLabel(2);
@@ -366,7 +367,7 @@ public class ArrayResultSetTest {
             if (value == null) {
                 assertTrue(rs.wasNull());
             } else {
-                assertEquals(rs.getBytes(valueColumn), value.getBytes());
+                assertEquals(rs.getBytes(valueColumn), value.getBytes(StandardCharsets.UTF_8));
             }
         }
     }

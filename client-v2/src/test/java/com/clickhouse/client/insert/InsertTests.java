@@ -871,6 +871,40 @@ public class InsertTests extends BaseIntegrationTest {
     }
 
 
+    @Test(groups = { "integration" })
+    public void testInsertPOJOWithNonAsciiTableAndColumnNames() throws Exception {
+        String tableName = "`pojo_caf\u00e9_\u6771`";
+        initTable(tableName, "CREATE TABLE " + tableName
+                + " (id Int32, `pr\u00e9nom` String, tail Int32) ENGINE = MergeTree ORDER BY id");
+
+        TableSchema schema = client.getTableSchema(tableName);
+        assertEquals(schema.getColumns().get(1).getColumnName(), "pr\u00e9nom");
+
+        client.register(NonAsciiColumnPOJO.class, schema);
+        client.insert(tableName, Collections.singletonList(new NonAsciiColumnPOJO()), settings)
+                .get(EXECUTE_CMD_TIMEOUT, TimeUnit.SECONDS).close();
+
+        List<GenericRecord> records = client.queryAll("SELECT * FROM " + tableName);
+        assertEquals(records.size(), 1);
+        assertEquals(records.get(0).getInteger("id"), 1);
+        assertEquals(records.get(0).getString("pr\u00e9nom"), "Zo\u00eb");
+        assertEquals(records.get(0).getInteger("tail"), 42);
+    }
+
+    public static class NonAsciiColumnPOJO {
+        public int getId() {
+            return 1;
+        }
+
+        public String getPr\u00e9nom() {
+            return "Zo\u00eb";
+        }
+
+        public int getTail() {
+            return 42;
+        }
+    }
+
     protected void initTable(String tableName, String createTableSQL) throws Exception {
         initTable(tableName, createTableSQL, new CommandSettings());
     }

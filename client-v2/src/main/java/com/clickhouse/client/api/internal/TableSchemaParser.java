@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -17,7 +18,7 @@ public class TableSchemaParser {
 
     public static TableSchema readTSKV(InputStream content, String table, String sqlQuery, String database) {
         Properties p = new Properties();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(content))) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(content, StandardCharsets.UTF_8))) {
             String line;
             List<ClickHouseColumn> columns = new ArrayList<>();
             while ((line = r.readLine()) != null) {
