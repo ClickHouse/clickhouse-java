@@ -70,14 +70,19 @@ jobs:
 
       - name: Fetch the base branch and the pull request head
         if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags origin "${{ github.event.pull_request.base.ref }}"
-          git fetch --no-tags origin "pull/${{ github.event.pull_request.number }}/head"
-          git cat-file -e "${{ github.event.pull_request.base.sha }}^{commit}"
-          git cat-file -e "${{ github.event.pull_request.head.sha }}^{commit}"
+          git fetch --no-tags origin "$BASE_REF"
+          git fetch --no-tags origin "pull/${PR}/head"
+          git cat-file -e "${PR_BASE_SHA}^{commit}"
+          git cat-file -e "${PR_HEAD_SHA}^{commit}"
           {
-            echo "BASE_SHA=${{ github.event.pull_request.base.sha }}"
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}"
+            echo "BASE_SHA=${PR_BASE_SHA}"
+            echo "HEAD_SHA=${PR_HEAD_SHA}"
           } >> "$GITHUB_ENV"
 
       - name: Fetch the selected pull request
@@ -225,6 +230,7 @@ jobs:
           REPO: ${{ github.repository }}
           NUM: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           READY: ${{ needs.analyze.result == 'success' }}
+          PLANNED: ${{ needs.analyze.outputs.planned_work }}
         run: |
           set -eu
           case "$NUM" in
@@ -243,10 +249,9 @@ jobs:
           remove_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$remove")
           gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${remove_enc}" || true
           gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=${add}"
-          planned="${{ needs.analyze.outputs.planned_work }}"
           planned_enc=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "planned work")
-          if [ "$planned" = "true" ]; then
+          if [ "$PLANNED" = "true" ]; then
             gh api --silent --method POST "repos/${REPO}/issues/${NUM}/labels" -f "labels[]=planned work"
-          elif [ "$planned" = "false" ]; then
+          elif [ "$PLANNED" = "false" ]; then
             gh api --silent --method DELETE "repos/${REPO}/issues/${NUM}/labels/${planned_enc}" || true
           fi
