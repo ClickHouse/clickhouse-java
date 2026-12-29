@@ -916,11 +916,12 @@ The user documentation must have this table. In all rows the client does not ret
 | The token endpoint does not answer, or answers 429 or 5xx | `TokenRequestException`, `TOKEN_ENDPOINT_UNAVAILABLE` | Used the current token until it expired | Run the operation again later. If the failure stays, check the URL, the proxy and the certificate: `getCause()` has the reason. |
 | The token endpoint sent another answer | `TokenRequestException`, `INVALID_TOKEN_RESPONSE` | The same | Check the configuration, for example `oauth_scope` |
 | An own provider or `source` threw another exception | `TokenRequestException`, `PROVIDER_FAILED` | The same | See `getCause()` |
-| ClickHouse refused the token or the password | `ServerException`, `REJECTED_BY_SERVER` | With a provider: dropped the token and started a renewal | With a provider: run the operation again one time. If it fails again, the token is not valid for this service or user. With a password: supply the correct one. |
+| ClickHouse refused the token or the password | `ServerException`, `REJECTED_BY_SERVER` | With a provider: dropped the token and started a renewal | With a provider: run a read again one time. An insert can be stored already, so check the data first (see below). If it fails again, the token is not valid for this service or user. With a password: supply the correct one. |
 
-With a `TokenRequestException`, this attempt did not reach ClickHouse. With `REJECTED_BY_SERVER`,
-ClickHouse did not run this attempt. But if the client retried the operation after a connection failure, an
-earlier attempt can have run. Check this before you run an insert again.
+With a `TokenRequestException`, this attempt did not reach ClickHouse. With `REJECTED_BY_SERVER`, an insert
+can have stored its rows: error 516 can also come from a later step, for example from a materialized view. In
+both cases, an earlier attempt can have run if the client retried the operation after a connection failure.
+So check the data before you run an insert again.
 
 **An expired OAuth token** does not fail the operations at once. While the current JWT is valid, up to
 about 5 minutes, they succeed. Inside the refresh margin, the client writes a warning with the reason. When
