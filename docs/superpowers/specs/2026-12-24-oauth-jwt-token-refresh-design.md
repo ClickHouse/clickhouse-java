@@ -294,10 +294,11 @@ abstract class CachingTokenProvider implements TokenProvider {
     private static final long PAUSE_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     private final Duration refreshMargin;
-    private volatile Token cached;              // written only under "this"
+    private final ReentrantLock lock = new ReentrantLock();
+    private volatile Token cached;              // written only with the lock
     private volatile boolean closed;
-    private CompletableFuture<Token> renewal;   // guarded by "this"; not null while a request runs
-    private long nextRequest = System.nanoTime();   // guarded by "this"
+    private CompletableFuture<Token> renewal;   // guarded by lock; not null while a request runs
+    private long nextRequest = System.nanoTime();   // guarded by lock
 
     CachingTokenProvider(Duration refreshMargin) {
         this.refreshMargin = refreshMargin;
@@ -313,7 +314,8 @@ abstract class CachingTokenProvider implements TokenProvider {
             return token;
         }
         CompletableFuture<Token> result;
-        synchronized (this) {
+        lock.lock();
+        try {
             if (isFresh(cached)) {
                 return cached;
             }
@@ -325,6 +327,8 @@ abstract class CachingTokenProvider implements TokenProvider {
                 return cached;                  // the renewal runs in the background
             }
             result = renewal;
+        } finally {
+            lock.unlock();
         }
         try {
             return result.join();
@@ -334,12 +338,17 @@ abstract class CachingTokenProvider implements TokenProvider {
     }
 
     @Override
-    public final synchronized void onTokenRejected(Token rejected) {
-        if (cached != null && cached.getValue().equals(rejected.getValue())) {
-            cached = null;                      // a late rejection of an older token changes nothing
-            if (renewal == null) {
-                startRenewal();                 // the next operation waits less, or not at all
+    public final void onTokenRejected(Token rejected) {
+        lock.lock();
+        try {
+            if (cached != null && cached.getValue().equals(rejected.getValue())) {
+                cached = null;                      // a late rejection of an older token changes nothing
+                if (renewal == null) {
+                    startRenewal();                 // the next operation waits less, or not at all
+                }
             }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -367,13 +376,16 @@ abstract class CachingTokenProvider implements TokenProvider {
             failure = e;
         }
         boolean valid;
-        synchronized (this) {
+        lock.lock();
+        try {
             if (fresh != null) {
                 cached = fresh;
             }
             valid = isValid(cached);
             nextRequest = System.nanoTime() + PAUSE_NANOS;
             renewal = null;
+        } finally {
+            lock.unlock();
         }
         if (failure == null) {
             result.complete(fresh);
@@ -398,6 +410,9 @@ abstract class CachingTokenProvider implements TokenProvider {
 
 - **Thread**: a new daemon thread for each renewal, which ends with the token request. There is no timer
   and no thread pool, so an idle client sends nothing, and `close()` has no thread to stop.
+- **Virtual threads**: `ReentrantLock`, not `synchronized`. In Java 21 to 23, a virtual thread that waits
+  for a monitor, or blocks while it holds one, also blocks its carrier thread. No code sends a request, or
+  waits for one, while it holds the lock.
 - **Pause**: while the current token is valid, a new renewal starts at the earliest 1 s after the last
   one ended. Without the pause, each operation inside the margin would send a request, also when the
   endpoint answers 429. With no valid token there is no pause.
@@ -817,25 +832,35 @@ The host and the OAuth settings identify a provider, so `TokenProvider` needs no
 ```java
 /** One provider for all open connections with the same host and the same OAuth settings. */
 final class SharedTokenProviders {
+    private static final ReentrantLock LOCK = new ReentrantLock();      // guards SHARED and Shared.connections
     // The key is the settings themselves: no hash of a secret, and no false match.
     private static final Map<Map.Entry<String, Map<String, String>>, Shared> SHARED = new HashMap<>();
 
     /** Returns a handle for one connection. The last close() closes the provider. */
     static TokenProvider acquire(String host, Map<String, String> properties) {
         Map.Entry<String, Map<String, String>> key = new SimpleImmutableEntry<>(host, new HashMap<>(properties));
-        synchronized (SHARED) {
+        LOCK.lock();
+        try {
             Shared shared = SHARED.computeIfAbsent(key,
                     k -> new Shared(TokenProviders.fromProperties(properties, host)));  // sends no request
             shared.connections++;
-            return new Handle(shared.provider, () -> {
-                synchronized (SHARED) {
-                    if (--shared.connections == 0) {
-                        SHARED.remove(key);
-                        shared.provider.close();
-                    }
-                }
-            });
+            return new Handle(shared.provider, () -> release(key, shared));
+        } finally {
+            LOCK.unlock();
         }
+    }
+
+    private static void release(Map.Entry<String, Map<String, String>> key, Shared shared) {
+        LOCK.lock();
+        try {
+            if (--shared.connections > 0) {
+                return;
+            }
+            SHARED.remove(key);
+        } finally {
+            LOCK.unlock();
+        }
+        shared.provider.close();                // can block, so not with the lock
     }
 
     /** A handle for a provider that the application made and closes. */
@@ -935,7 +960,7 @@ Use WireMock for the token endpoint and for ClickHouse: the open-source server d
 | Class | Cases |
 |---|---|
 | `Token` | Null, blank and control characters refused; `equals()` and `hashCode()`; no value in `toString()` |
-| `CachingTokenProvider` | 20 threads with no token: one request, and one failure for all; inside the margin: no operation waits, and a later one gets the new token; failed renewal with a valid and with an expired token; while the token is valid, at most one request each second, also with a margin longer than the lifetime; no pause with no valid token; no known expiry; rejection starts a renewal; rejection of an older token, and during a renewal; `close()` during a renewal; no thread left after a renewal; each cause reaches each waiting thread |
+| `CachingTokenProvider` | 20 threads with no token: one request, and one failure for all; inside the margin: no operation waits, and a later one gets the new token; failed renewal with a valid and with an expired token; while the token is valid, at most one request each second, also with a margin longer than the lifetime; no pause with no valid token; no known expiry; rejection starts a renewal; rejection of an older token, and during a renewal; `close()` during a renewal; no thread left after a renewal; on Java 21, a virtual thread that waits for the lock does not stop other virtual threads; each cause reaches each waiting thread |
 | `CloudExchangeTokenProvider` | Body and headers; URL for each suffix; `evil.example/.clickhouse.cloud` refused; 401 with `fixedToken` (one request) and with a source that has a new token (two requests, both rejections reported); 403 (one request, no rejection reported); 200 with no `token` |
 | `ClientCredentialsTokenProvider` | Basic encoding of `:`, `%` and `+`; `post`; `scope` and `audience` only if set; `expires_in` as a string; one request for each failure |
 | `OAuthSettings` | Each rule of 4.4; HTTP to `localhost` accepted; no property value in a message |
@@ -967,6 +992,7 @@ Each PR updates `docs/features.md` and adds a `history/latest` record.
 | Never send an operation again after an authentication failure | Send reads again | If only some operations recover, users make wrong assumptions. An insert cannot run twice, and no SQL check is necessary. |
 | A new enum `AuthFailureCause` in the exception | A new value of `ClientFaultCause`, or a boolean | `ClientFaultCause` lists what the client can retry. A boolean does not tell the application what to do. |
 | Renew in the background, in a thread that an operation starts | A timer, or a renewal in the thread of the operation | No operation waits while the token is valid. No thread to manage, and no requests from an idle client. The cost: after an idle time longer than the token lifetime, one operation waits. |
+| `ReentrantLock` in all new classes | `synchronized` | In Java 21 to 23, `synchronized` pins virtual threads to their carrier threads (4.1). |
 | jdbc-v2 shares providers | One for each connection | One token request for a pool (6.2) |
 | A pause of 1 s after each renewal | Block a rejected OAuth token | One temporary 401 would break a shared provider until all its connections are closed. |
 | Never repeat a failed token request (4.2 sends a second one only with another token) | Send it again one time, or use the retries of the client | With a valid token, a failed renewal does not fail the operation. Without one, the operation fails, and applications need their own retry anyway. The retries of the client do not fit: they have no wait, and they mark the ClickHouse endpoint as failed. The cost: with no valid token, for example after an idle time, one short failure of the token endpoint fails an operation or a new connection. A retry can come later with no API change. |
