@@ -236,7 +236,7 @@ dataSource.setTokenProvider(provider);      // the same for DataSourceImpl
 | `oauth_scope` | `client_credentials` | not sent | Defined by the identity provider. Entra ID and Okta need it. |
 | `oauth_audience` | `client_credentials` | not sent | Defined by the identity provider. Auth0 needs it. |
 | `oauth_client_auth` | `client_credentials` | `basic` | `basic`: HTTP Basic. `post`: ID and secret in the form body. |
-| `oauth_refresh_margin` | both | `30000` | Milliseconds. Renew the token this long before it expires. |
+| `oauth_refresh_margin` | both | `30000` | Milliseconds. Renew the token this long before it expires. With 10000 or less, there is no background renewal (4.1). |
 | `oauth_request_timeout` | both | `10000` | Milliseconds. Connect timeout, and also response timeout, of each token request (4.1). |
 
 `oauth_scope` and `oauth_audience` are not a part of the Cloud exchange. They name the application that a
@@ -279,12 +279,13 @@ Package `com.clickhouse.client.api.internal.oauth`:
 ### 4.1 `CachingTokenProvider`
 
 The first operation inside the refresh margin starts a renewal in a background thread, and continues with
-the current token. An operation waits only if there is no valid token:
+the current token. A token is valid until 10 s before it expires, so that it does not expire on the way to
+the server. An operation waits only if there is no valid token:
 
 - the first operation of the provider;
 - the first operation after an idle time in which the token expired;
 - after ClickHouse rejected the token, until the renewal ends;
-- when the token expires before a renewal succeeds.
+- when the token is no longer valid before a renewal succeeds.
 
 There is one renewal at a time. All threads that wait get its result, also a failure. A plain lock is not
 enough: after a failure, each waiting thread would send its own request, one after the other.
@@ -292,6 +293,7 @@ enough: after a failure, each waiting thread would send its own request, one aft
 ```java
 abstract class CachingTokenProvider implements TokenProvider {
     private static final long PAUSE_NANOS = TimeUnit.SECONDS.toNanos(1);
+    private static final Duration MIN_TIME_LEFT = Duration.ofSeconds(10);
 
     private final Duration refreshMargin;
     private final ReentrantLock lock = new ReentrantLock();
@@ -392,18 +394,18 @@ abstract class CachingTokenProvider implements TokenProvider {
             return;
         }
         if (valid && !closed) {
-            LOG.warn("Token renewal failed ({}), using the current token until it expires",
+            LOG.warn("Token renewal failed ({}), using the current token while it is valid",
                     forCaller(failure).getMessage());   // the message of another exception can have a secret
         }
         result.completeExceptionally(failure);
     }
 
     private static boolean isValid(Token token) {
-        return token != null && !token.isExpired(Instant.now());
+        return token != null && !token.isExpiringWithin(MIN_TIME_LEFT, Instant.now());
     }
 
     private boolean isFresh(Token token) {
-        return token != null && !token.isExpiringWithin(refreshMargin, Instant.now());
+        return isValid(token) && !token.isExpiringWithin(refreshMargin, Instant.now());
     }
 }
 ```
@@ -425,13 +427,15 @@ abstract class CachingTokenProvider implements TokenProvider {
   timeout). `client_credentials` sends one. `token_exchange` sends a second one only if `source` has
   another token after a rejection (4.2), so its longest renewal takes about 40 s, plus the time of
   `source`. This wait is not a part of the timeout of the operation.
-- **Margin**: the default of 30 s is longer than one token request that times out. So, if the renewal
-  starts at the start of the margin, a second one can start before the token expires. If the
-  margin is longer than the lifetime of the token, the provider sends about one request each second while
-  there are operations.
+- **Margin**: with the default of 30 s, the renewal has 20 s before operations must wait for it. That is about
+  the time of one token request that times out. If the margin is longer than the lifetime of the token, the
+  provider sends about one request each second while there are operations.
+- **Last 10 s**: `MIN_TIME_LEFT` is a constant, not a property. The cost: if all renewals fail,
+  operations start to fail 10 s before the token expires. A token with a lifetime of 10 s or less is used
+  only by the operations that waited for it.
 - **Clock**: `Instant.now()` is the local clock. If it is slow by more than the margin, some requests
-  fail at each expiry. If it is fast by more than the lifetime of the token, each operation waits for a new
-  token. The user documentation must describe the margin and the clock.
+  fail at each expiry. If it is fast by about the lifetime of the token or more, each operation waits for
+  a new token. The user documentation must describe the margin and the clock.
 
 ### 4.2 `CloudExchangeTokenProvider`
 
@@ -715,6 +719,9 @@ Without it, a `TokenRequestException` with a `ConnectException` as its cause wou
 connection to ClickHouse. The client would retry, and mark the ClickHouse endpoint as failed.
 
 - `addHeaders()`: if `tokenProvider != null`, skip the block that adds the user, password or Basic header.
+- `readError()`: give `ServerException` the new argument `queryStarted` (5.4), which is
+  `httpResponse.containsHeader("X-ClickHouse-Query-Id")`. Do not use `getQueryId()` for this: without the
+  header, it returns the query ID that the client sent.
 - `readError()`: replace the token in the server message.
   `Pattern.compile("(?i)(bearer\\s+)[^\\s\"',]+")`, replaced by `$1***`.
 - Redirects need no code, only a test. For another scheme, host or port, HttpClient 5.6.4 refuses to
@@ -734,8 +741,14 @@ public class ClickHouseException extends RuntimeException {
 }
 
 public class ServerException extends ClickHouseException {
+    // The constructor that exists stays, with queryStarted = false
+    public ServerException(int code, String message, int transportProtocolCode, String queryId, boolean queryStarted);
+
     @Override
     public AuthFailureCause getAuthFailureCause() {
+        if (queryStarted) {
+            return null;    // the server accepted the credentials, and a later step failed
+        }
         switch (code) {
             case 192: // UNKNOWN_USER
             case 193: // WRONG_PASSWORD
@@ -752,6 +765,13 @@ public class ServerException extends ClickHouseException {
     }
 }
 ```
+
+**Error 516 does not always mean that ClickHouse refused the token.** A query gets it also when another server
+refuses a login that the query uses: `remote()`, a `Distributed` table, a dictionary, or a materialized view
+that reads one of them. The header `X-ClickHouse-Query-Id` shows the difference. ClickHouse sends it only for
+a query that it started, so after it accepted the token (checked with 26.11). With the header, the error is a
+usual server error: the provider keeps the token, and `getAuthFailureCause()` is null. If a proxy removes the
+header, the client cannot see the difference, and handles the error as a refused token.
 
 `AuthFailureCause` is not a part of `ClientFaultCause`. That enum lists the failures that
 `client_retry_on_failures` can select for a retry, and an authentication failure must not be one of them.
@@ -899,11 +919,12 @@ if (acquired != null) {
 | `TokenRequestException` | `REJECTED_BY_TOKEN_ENDPOINT` or `ACCESS_DENIED` | `28000` | 0 |
 | `TokenRequestException` | any other cause | `08000` | 0 |
 | `ServerException` | `REJECTED_BY_SERVER` | `28000` (today `22000`) | code of the server, for example 516 |
+| `ServerException`, also 516 from another server (5.4) | null | no change (`22000` for 516) | code of the server |
 
 - Put the `TokenRequestException` branch before the `ClientException` branch, its parent.
 - The `catch` block of the `ConnectionImpl` constructor gives `08000` for every exception. It must call
   `toSqlState()` for a `TokenRequestException`.
-- The last row also changes the SQLState for users with a password. It needs a release note.
+- The `REJECTED_BY_SERVER` row also changes the SQLState for users with a password. It needs a release note.
 
 ## 7. Errors: what the application sees and does
 
@@ -913,19 +934,20 @@ The user documentation must have this table. In all rows the client does not ret
 |---|---|---|---|
 | The OAuth token expired or was revoked, or the client secret is wrong | `TokenRequestException`, `REJECTED_BY_TOKEN_ENDPOINT` | Asked `source` for another token. There was none, or it was refused too. | **Must act**: supply a new OAuth token or secret (see below). If the current one has not expired, run the operation again later first: a 401 can also be a temporary failure. |
 | The user of the OAuth token has no access to the service, or the host name is wrong | `TokenRequestException`, `ACCESS_DENIED` | Did not ask `source` for another token | **Must act**: check the host name of the service and the permissions of the user. A new login of the same user does not help. |
-| The token endpoint does not answer, or answers 429 or 5xx | `TokenRequestException`, `TOKEN_ENDPOINT_UNAVAILABLE` | Used the current token until it expired | Run the operation again later. If the failure stays, check the URL, the proxy and the certificate: `getCause()` has the reason. |
+| The token endpoint does not answer, or answers 429 or 5xx | `TokenRequestException`, `TOKEN_ENDPOINT_UNAVAILABLE` | Used the current token while it was valid | Run the operation again later. If the failure stays, check the URL, the proxy and the certificate: `getCause()` has the reason. |
 | The token endpoint sent another answer | `TokenRequestException`, `INVALID_TOKEN_RESPONSE` | The same | Check the configuration, for example `oauth_scope` |
 | An own provider or `source` threw another exception | `TokenRequestException`, `PROVIDER_FAILED` | The same | See `getCause()` |
-| ClickHouse refused the token or the password | `ServerException`, `REJECTED_BY_SERVER` | With a provider: dropped the token and started a renewal | With a provider: run a read again one time. An insert can be stored already, so check the data first (see below). If it fails again, the token is not valid for this service or user. With a password: supply the correct one. |
+| ClickHouse refused the token or the password | `ServerException`, `REJECTED_BY_SERVER` | With a provider: dropped the token and started a renewal | With a provider: run the operation again one time, but for an insert, check the data first (see below). If it fails again, the token is not valid for this service or user. With a password: supply the correct one. |
+| Another server refused a login that the query uses (5.4) | `ServerException` with code 516, cause null | Nothing. The token stays. | Correct the login in the query, table or dictionary. An insert can have stored its rows: check the data before you run it again. |
 
-With a `TokenRequestException`, this attempt did not reach ClickHouse. With `REJECTED_BY_SERVER`, an insert
-can have stored its rows: error 516 can also come from a later step, for example from a materialized view. In
-both cases, an earlier attempt can have run if the client retried the operation after a connection failure.
-So check the data before you run an insert again.
+With a `TokenRequestException`, this attempt did not reach ClickHouse. With `REJECTED_BY_SERVER`, ClickHouse
+did not start it, unless a proxy removed the header (5.4). In both cases, an earlier attempt can have run if
+the client retried the operation after a connection failure. So check the data before you run an insert again.
 
 **An expired OAuth token** does not fail the operations at once. While the current JWT is valid, up to
 about 5 minutes, they succeed. Inside the refresh margin, the client writes a warning with the reason. When
-the JWT expires, each operation fails with `REJECTED_BY_TOKEN_ENDPOINT` until there is a new OAuth token:
+the JWT is no longer valid (4.1), each operation fails with `REJECTED_BY_TOKEN_ENDPOINT` until there is a new
+OAuth token:
 
 - Java, and JDBC with `token_provider`: `source` returns the new token at its next call. The client and
   its connections stay open.
@@ -961,13 +983,13 @@ Use WireMock for the token endpoint and for ClickHouse: the open-source server d
 | Class | Cases |
 |---|---|
 | `Token` | Null, blank and control characters refused; `equals()` and `hashCode()`; no value in `toString()` |
-| `CachingTokenProvider` | 20 threads with no token: one request, and one failure for all; inside the margin: no operation waits, and a later one gets the new token; failed renewal with a valid and with an expired token; while the token is valid, at most one request each second, also with a margin longer than the lifetime; no pause with no valid token; no known expiry; rejection starts a renewal; rejection of an older token, and during a renewal; `close()` during a renewal; no thread left after a renewal; on Java 21, a virtual thread that waits for the lock does not stop other virtual threads; each cause reaches each waiting thread |
+| `CachingTokenProvider` | 20 threads with no token: one request, and one failure for all; inside the margin: no operation waits, and a later one gets the new token; failed renewal with a valid and with an expired token; a token with less than 10 s left: not used, also with a margin of 5 s; lifetime of 5 s: no error; while the token is valid, at most one request each second, also with a margin longer than the lifetime; no pause with no valid token; no known expiry; rejection starts a renewal; rejection of an older token, and during a renewal; `close()` during a renewal; no thread left after a renewal; on Java 21, a virtual thread that waits for the lock does not stop other virtual threads; each cause reaches each waiting thread |
 | `CloudExchangeTokenProvider` | Body and headers; URL for each suffix; `evil.example/.clickhouse.cloud` refused; 401 with `fixedToken` (one request) and with a source that has a new token (two requests, both rejections reported); 403 (one request, no rejection reported); 200 with no `token` |
 | `ClientCredentialsTokenProvider` | Basic encoding of `:`, `%` and `+`; `post`; `scope` and `audience` only if set; `expires_in` as a string; one request for each failure |
 | `OAuthSettings` | Each rule of 4.4; HTTP to `localhost` accepted; no property value in a message |
 | `OAuthJsonReader`, `JwtUtils` | Each rule of 4.6 |
 | `TokenHttpClient` | Each row of the error table in 4.5; 400 with `invalid_client` and with an unknown `error`; redirect; more than 1 MiB; timeout; proxy with a password; private CA as `sslrootcert` and as `trust_store`; public CA with a configured private CA; wrong certificate with `ssl_mode=trust` fails; no token or secret in logs at `TRACE` and in messages |
-| `Client` | Query and both inserts after 516: one request each, and the next one has a new token; 401 with no code; no retry of an authentication failure for any `client_retry_on_failures`, also if an own provider gives no cause; 503 and retry with a new token; `getToken()` fails with a `ConnectException`: one call, no request to ClickHouse; cancel during a wait for a token; `Authorization` header of one operation; 302 and 307 to another port; each combination of 5.2 refused, `user` alone accepted; `updateBearerToken()` and `updateUserAndPassword()` throw; HTTP endpoint refused; `oauth_*` option refused; no user, password or Basic header in the request; token masked in a server message |
+| `Client` | Query and both inserts after 516: one request each, and the next one has a new token; the same 516 with `X-ClickHouse-Query-Id`: one request, null cause, the token stays; 516 with a query ID from the client and no header: a rejection; `remote()` with a wrong password, and a rejected login, on each server version in CI: only the first has the header; 401 with no code; no retry of an authentication failure for any `client_retry_on_failures`, also if an own provider gives no cause; 503 and retry with a new token; `getToken()` fails with a `ConnectException`: one call, no request to ClickHouse; cancel during a wait for a token; `Authorization` header of one operation; 302 and 307 to another port; each combination of 5.2 refused, `user` alone accepted; `updateBearerToken()` and `updateUserAndPassword()` throw; HTTP endpoint refused; `oauth_*` option refused; no user, password or Basic header in the request; token masked in a server message |
 | jdbc-v2 | Two connections and one token request; map is empty after the last `close()` and after a failed open; a different secret gives a different provider; each row of 6.4 for an open and for a statement, and the cause of the `SQLException`; `user` and `password` as client ID and secret; `bearer_token` with `user` and `password`, and with `sslrootcert`; `getUserName()`; secret in the URL refused; string as `token_provider` refused; two token sources refused; `DataSourceImpl.setTokenProvider()`; provider of the application stays open |
 
 ## 9. Order of work
@@ -1007,8 +1029,9 @@ Each PR updates `docs/features.md` and adds a `history/latest` record.
 
 1. #3145 says that a read is sent again one time after a rejected token. This design does not do that.
    The maintainers must agree before step 1.
-2. What does a ClickHouse Cloud service answer to an expired JWT? RFC 6750 says 401 with `invalid_token`.
-   Capture one real response before step 1, and check `ServerException.getAuthFailureCause()` against it.
+2. What does a ClickHouse Cloud service answer to an expired JWT? The Cloud test of the C# client
+   ([clickhouse-cs#756](https://github.com/ClickHouse/clickhouse-cs/pull/756)) gets error 516 with no
+   `X-ClickHouse-Query-Id`, which 5.4 handles. Check it with this client before step 1.
 3. How long is a Cloud OAuth access token valid: 1 hour or 24 hours? The behavior after that time is in
    section 7. The question is only if `oauth_access_token` is enough for a tool that has a connection pool
    and no code. Decide before step 4.
