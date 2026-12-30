@@ -19,7 +19,7 @@ jobs:
     if: ${{ startsWith(github.repository, 'ClickHouse/') }}
     name: "Build and Publish Nightly Snapshot"
     runs-on: "ubuntu-latest"
-    timeout-minutes: 20
+    timeout-minutes: 40
     outputs:
       jdbc_version: ${{ steps.publish-version.outputs.jdbc_version }}
     steps:
