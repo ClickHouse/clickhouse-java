@@ -130,7 +130,9 @@ jobs:
       # The checkout also generates the error code table of the shim, so that
       # the jar knows the error names of the tests of this version.
       - name: Get the upstream tests of ClickHouse ${{ steps.version.outputs.version }}
-        run: tests/clickhouse-client/scripts/fetch-upstream.sh "${{ steps.version.outputs.version }}"
+        env:
+          CLICKHOUSE_VERSION: ${{ steps.version.outputs.version }}
+        run: tests/clickhouse-client/scripts/fetch-upstream.sh "$CLICKHOUSE_VERSION"
 
       # For the pinned version, the generated table must be the committed one.
       - name: Check the committed error code table
@@ -209,7 +211,9 @@ jobs:
 
       - name: Get the upstream tests of ClickHouse ${{ needs.build.outputs.version }}
         id: upstream
-        run: tests/clickhouse-client/scripts/fetch-upstream.sh "${{ needs.build.outputs.version }}"
+        env:
+          CLICKHOUSE_VERSION: ${{ needs.build.outputs.version }}
+        run: tests/clickhouse-client/scripts/fetch-upstream.sh "$CLICKHOUSE_VERSION"
 
       - name: Download the shim
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

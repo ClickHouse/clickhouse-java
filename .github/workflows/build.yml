@@ -58,9 +58,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install JDK 8 and Maven
         uses: actions/setup-java@v4
@@ -89,9 +89,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install JDK 17 and Maven
         uses: actions/setup-java@v4
@@ -139,9 +139,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Setup GraalVM
         uses: graalvm/setup-graalvm@v1
@@ -182,9 +182,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install JDK 17 and Maven
         uses: actions/setup-java@v4
@@ -252,9 +252,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install JDK 17 and Maven
         uses: actions/setup-java@v4
@@ -319,9 +319,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install JDK 17 and Maven
         uses: actions/setup-java@v4
@@ -388,9 +388,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install JDK 17 and Maven
         uses: actions/setup-java@v4

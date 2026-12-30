@@ -1,0 +1,21 @@
+name: Check out a pull request
+description: Check out the merge commit of a pull request in a manual run. The job must check out the repository first.
+
+inputs:
+  pr:
+    description: Number of the pull request.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PR: ${{ inputs.pr }}
+      run: |
+        if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+          echo "::error::Pull request number must be digits."
+          exit 1
+        fi
+        git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
+          origin "pull/$PR/merge:merged-pr" && git checkout merged-pr

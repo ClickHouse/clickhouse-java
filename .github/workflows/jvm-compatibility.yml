@@ -32,9 +32,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install build toolchains
         uses: actions/setup-java@a42a52cfb590b0682db41c911da5dc7798ba620e # main
@@ -102,9 +102,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check out PR
-        run: |
-          git fetch --no-tags --prune --progress --no-recurse-submodules --depth=1 \
-            origin pull/${{ github.event.inputs.pr }}/merge:merged-pr && git checkout merged-pr
+        uses: ./.github/actions/checkout-pr
+        with:
+          pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Activate test JVM
         uses: actions/setup-java@a42a52cfb590b0682db41c911da5dc7798ba620e # main
