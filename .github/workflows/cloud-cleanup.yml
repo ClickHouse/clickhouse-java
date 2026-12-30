@@ -40,8 +40,9 @@ jobs:
     steps:
       - name: Drop test databases older than the TTL
         run: |
+          # Sends the password only over a post-quantum key exchange: the handshake fails without X25519MLKEM768
           query() {
-            curl --fail-with-body -sS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" \
+            curl --tlsv1.3 --curves X25519MLKEM768 --fail-with-body -sS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" \
               "https://$CLICKHOUSE_HOST:8443/" --data-binary "$1"
           }
 
