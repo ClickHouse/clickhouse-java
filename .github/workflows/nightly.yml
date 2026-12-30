@@ -35,6 +35,7 @@ jobs:
           java-version: |
             8
             17
+            25
           cache: 'maven'
           server-id: central
           server-username-env-var: MAVEN_USERNAME
@@ -58,11 +59,18 @@ jobs:
                 <version>17</version>
               </provides>
               <configuration>
-                <jdkHome>${{ env.JAVA_HOME }}</jdkHome>
+                <jdkHome>${{ env.JAVA_HOME_17_X64 }}</jdkHome>
               </configuration>
             </toolchain>
           </toolchains>
           EOF
+      - name: Check that the JDK gets a post-quantum key exchange with Maven Central
+        # Maven sends the Sonatype credentials from this JDK. keytool offers only the hybrid group here, so the
+        # handshake fails when the JDK or the server does not support it.
+        run: |
+          "$JAVA_HOME/bin/keytool" -J-Djdk.tls.client.protocols=TLSv1.3 -J-Djdk.tls.namedGroups=X25519MLKEM768 \
+            -printcert -sslserver central.sonatype.com:443 > /dev/null \
+            || { echo "::error::No TLS 1.3 handshake with X25519MLKEM768 between this JDK and central.sonatype.com"; exit 1; }
       - name: Update Configuration
         run: |
           # find . -type f -name "pom.xml" -exec sed -i -e 's|${revision}|${{ env.CHC_VERSION }}-SNAPSHOT|g' \
