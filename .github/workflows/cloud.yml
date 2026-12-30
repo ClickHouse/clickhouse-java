@@ -45,7 +45,7 @@ jobs:
           java-version: |
             8
             17
-            21
+            25
           cache: "maven"
       - name: Setup Toolchain
         shell: bash
@@ -60,11 +60,19 @@ jobs:
                 <version>17</version>
               </provides>
               <configuration>
-                <jdkHome>${{ env.JAVA_HOME }}</jdkHome>
+                <jdkHome>${{ env.JAVA_HOME_17_X64 }}</jdkHome>
               </configuration>
             </toolchain>
           </toolchains>
           EOF
+      - name: Check that the JDK gets a post-quantum key exchange with Cloud
+        # The tests send the password from the JDK of JAVA_HOME. keytool offers only the hybrid group here, so the
+        # handshake fails when the JDK or the service does not support it. The output has the host name: do not
+        # print it.
+        run: |
+          "$JAVA_HOME/bin/keytool" -J-Djdk.tls.client.protocols=TLSv1.3 -J-Djdk.tls.namedGroups=X25519MLKEM768 \
+            -printcert -sslserver "$TEST_CLICKHOUSE_HOST:8443" > /dev/null 2>&1 \
+            || { echo "::error::No TLS 1.3 handshake with X25519MLKEM768 between this JDK and the Cloud service"; exit 1; }
       - name: Install Java client
         run: mvn --also-make --batch-mode --no-transfer-progress -DskipTests=true -Dmaven.javadoc.skip=true install
       - name: Generate Database Name
@@ -76,13 +84,18 @@ jobs:
           echo "Generated database name: $RANDOM_DB"
       - name: Create Temporary Database
         run: |
+          # Sends the password only over a post-quantum key exchange: the handshake fails without X25519MLKEM768
+          cloud_curl() {
+            curl --tlsv1.3 --curves X25519MLKEM768 -sS -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" "$@"
+          }
+
           echo "Creating database: \`$TEST_DB_NAME\`"
-          curl --fail-with-body -s -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" \
+          cloud_curl --fail-with-body \
             "https://$TEST_CLICKHOUSE_HOST:8443/?wait_end_of_query=1" \
             --data-binary "CREATE DATABASE IF NOT EXISTS \`$TEST_DB_NAME\`"
 
           echo "Waiting for database \`$TEST_DB_NAME\` to replicate to all nodes..."
-          TOTAL_REPLICAS=$(curl -s -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" \
+          TOTAL_REPLICAS=$(cloud_curl \
             "https://$TEST_CLICKHOUSE_HOST:8443" \
             --data-binary "SELECT count() FROM system.clusters WHERE cluster = 'default'" | tr -d '[:space:]')
           if [ -z "$TOTAL_REPLICAS" ] || ! [[ "$TOTAL_REPLICAS" =~ ^[0-9]+$ ]] || [ "$TOTAL_REPLICAS" -le 0 ]; then
@@ -91,7 +104,7 @@ jobs:
           echo "Total replicas in cluster: $TOTAL_REPLICAS"
 
           for i in {1..30}; do
-            READY_REPLICAS=$(curl -s -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" \
+            READY_REPLICAS=$(cloud_curl \
               "https://$TEST_CLICKHOUSE_HOST:8443" \
               --data-binary "SELECT count() FROM clusterAllReplicas('default', system.databases) WHERE name = '$TEST_DB_NAME'" | tr -d '[:space:]')
             echo "Replicas ready: $READY_REPLICAS / $TOTAL_REPLICAS (attempt $i)"
@@ -103,15 +116,16 @@ jobs:
           done
 
           echo "Verifying database accessibility..."
-          curl --fail-with-body -s -u "$TEST_CLICKHOUSE_USER:$TEST_CLICKHOUSE_PASSWORD" \
+          cloud_curl --fail-with-body \
             "https://$TEST_CLICKHOUSE_HOST:8443/?database=$TEST_DB_NAME&wait_end_of_query=1" \
             --data-binary "SELECT 1"
       - name: Test ${{ matrix.project }}
         # TestNG verbosity 5 prints each test as it starts and finishes, and the test output goes to the
         # console instead of target/*-reports, so a slow or hanging run shows where it is.
+        # jvm: JDK 17 (the toolchain) compiles, and the tests run on the JDK of JAVA_HOME.
         run: |
           mvn --batch-mode --no-transfer-progress --projects ${{ matrix.project }} -Dprotocol=http -Dmaven.javadoc.skip=true \
-            -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false \
+            -Dtestng.verbose=5 -Dmaven.test.redirectTestOutputToFile=false -Djvm="$JAVA_HOME/bin/java" \
             verify
       - name: Publish test report
         if: ${{ !cancelled() }}
