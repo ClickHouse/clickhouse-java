@@ -1,0 +1,33 @@
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+version: 2
+updates:
+  # The actions are pinned to a commit SHA with the exact version as a comment.
+  # Dependabot updates the SHA and the comment together. It sends no security
+  # alerts for actions that are pinned to a SHA, so only these updates show that
+  # an action is out of date.
+  - package-ecosystem: "github-actions"
+    directories:
+      # The workflows in .github/workflows/.
+      - "/"
+      # The local actions: "/" does not include them.
+      - "/.github/actions/*"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    # Propose a release only 7 days after it is published.
+    cooldown:
+      default-days: 7
+    # The default label "dependencies" would list these updates in the release
+    # notes together with the updates of the library dependencies.
+    labels: ["ci"]
+    commit-message:
+      prefix: "ci"
+    # Each major update has its own PR. A higher limit (default 5) lets the
+    # weekly group open while major updates wait.
+    open-pull-requests-limit: 10
+    groups:
+      # One weekly PR for the minor and patch updates. A major update gets its
+      # own PR, because it can change behavior.
+      github-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
