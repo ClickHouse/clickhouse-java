@@ -28,6 +28,7 @@ import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
+import org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.classic.RequestFailedException;
@@ -417,6 +418,11 @@ public class HttpAPIClientHelper {
         if (keepAliveTimeout != null && keepAliveTimeout > 0) {
             clientBuilder.setKeepAliveStrategy((response, context) -> TimeValue.ofMilliseconds(keepAliveTimeout));
         }
+
+        // By default, the library repeats a request after HTTP 429 or 503, and an insert stream that is read already
+        // then gives an empty body. After an error, only the retry loop of the client repeats a request.
+        // Not disableAutomaticRetries(): it also removes the code that reports a cancelled request.
+        clientBuilder.setRetryStrategy(new DefaultHttpRequestRetryStrategy(0, TimeValue.ZERO_MILLISECONDS));
 
         clientBuilder.disableContentCompression(); // will handle ourselves
 
