@@ -30,14 +30,14 @@ jobs:
       project_version: ${{ steps.build.outputs.project_version }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check out PR
         uses: ./.github/actions/checkout-pr
         with:
           pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Install build toolchains
-        uses: actions/setup-java@a42a52cfb590b0682db41c911da5dc7798ba620e # main
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
           java-version: |
@@ -71,7 +71,7 @@ jobs:
           TARGET_DIRS=(**/target)
           tar -czf "$RUNNER_TEMP/compiled-tests.tar.gz" "${TARGET_DIRS[@]}"
       - name: Upload Maven artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: clickhouse-maven-repository
           path: |
@@ -100,20 +100,20 @@ jobs:
             vendor: "openjdk"
     steps:
       - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check out PR
         uses: ./.github/actions/checkout-pr
         with:
           pr: ${{ github.event.inputs.pr }}
         if: github.event.inputs.pr != ''
       - name: Activate test JVM
-        uses: actions/setup-java@a42a52cfb590b0682db41c911da5dc7798ba620e # main
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: ${{ (matrix.java == '8' || matrix.java == '11') && 'temurin' || matrix.vendor == 'openjdk' && 'oracle-openjdk' || matrix.vendor == 'amazon' && 'corretto' || 'temurin' }}
           java-version: ${{ (matrix.java == '8' || matrix.java == '11') && '17' || matrix.java }}
           cache: "maven"
       - name: Download Maven artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: clickhouse-maven-repository
           path: ${{ runner.temp }}/clickhouse-maven-repository
@@ -136,7 +136,7 @@ jobs:
             org.apache.maven.plugins:maven-failsafe-plugin:3.1.2:verify
       - name: Activate legacy example JVM
         if: matrix.java == '8' || matrix.java == '11'
-        uses: actions/setup-java@a42a52cfb590b0682db41c911da5dc7798ba620e # main
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: ${{ matrix.vendor == 'openjdk' && 'oracle-openjdk' || matrix.vendor == 'amazon' && 'corretto' || 'temurin' }}
           java-version: ${{ matrix.java }}
