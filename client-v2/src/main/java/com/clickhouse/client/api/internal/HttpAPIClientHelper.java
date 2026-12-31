@@ -131,6 +131,8 @@ public class HttpAPIClientHelper {
 
     private static final Logger LOG = LoggerFactory.getLogger(HttpAPIClientHelper.class);
 
+    private static final String TLS_ERROR_ATTRIBUTE = HttpAPIClientHelper.class.getName() + ".tlsError";
+
     private static final int ERROR_BODY_BUFFER_SIZE = 1024; // Error messages are usually small
 
     private final String DEFAULT_HTTP_COMPRESSION_ALGO = "lz4";
@@ -248,10 +250,26 @@ public class HttpAPIClientHelper {
         return connConfig.build();
     }
 
+    /**
+     * Keeps the last TLS error of a connect in the request context. When a host name has more than one address, the
+     * HTTP client tries the next address after a TLS error and throws only the error of the last address.
+     */
+    private static TlsSocketStrategy tlsSocketStrategy(LayeredConnectionSocketFactory sslConnectionSocketFactory) {
+        return (socket, target, port, attachment, context) -> {
+            try {
+                SSLSocket sslSocket = (SSLSocket) sslConnectionSocketFactory.createLayeredSocket(socket, target, port, context);
+                context.removeAttribute(TLS_ERROR_ATTRIBUTE);
+                return sslSocket;
+            } catch (SSLException e) {
+                context.setAttribute(TLS_ERROR_ATTRIBUTE, e);
+                throw e;
+            }
+        };
+    }
+
     private HttpClientConnectionManager basicConnectionManager(LayeredConnectionSocketFactory sslConnectionSocketFactory, SocketConfig socketConfig, Map<String, Object> configuration) {
         Lookup<TlsSocketStrategy> tlsSocketStrategyLookup = RegistryBuilder.<TlsSocketStrategy>create()
-                .register(URIScheme.HTTPS.id, (socket, target, port, attachment, context) ->
-                        (SSLSocket) sslConnectionSocketFactory.createLayeredSocket(socket, target, port, context))
+                .register(URIScheme.HTTPS.id, tlsSocketStrategy(sslConnectionSocketFactory))
                 .build();
 
         BasicHttpClientConnectionManager connManager = BasicHttpClientConnectionManager.create(
@@ -292,7 +310,7 @@ public class HttpAPIClientHelper {
                 DefaultHttpResponseParserFactory.INSTANCE);
 
         connMgrBuilder.setConnectionFactory(connectionFactory);
-        connMgrBuilder.setSSLSocketFactory(sslConnectionSocketFactory);
+        connMgrBuilder.setTlsSocketStrategy(tlsSocketStrategy(sslConnectionSocketFactory));
         connMgrBuilder.setDefaultSocketConfig(socketConfig);
         PoolingHttpClientConnectionManager phccm = connMgrBuilder.build();
         poolControl = phccm;
@@ -912,8 +930,14 @@ public class HttpAPIClientHelper {
         } catch (UnknownHostException e) {
             LOG.debug("Host '{}' unknown", req.getAuthority());
             throw e;
-        } catch (ConnectException | NoRouteToHostException e) {
+        } catch (ConnectException | NoRouteToHostException | ConnectTimeoutException e) {
             LOG.debug("Failed to connect to '{}': {}", req.getAuthority(), e.getMessage());
+            SSLException tlsError = (SSLException) context.getAttribute(TLS_ERROR_ATTRIBUTE);
+            if (tlsError != null) {
+                // The host accepted a connection on another address, so the TLS error is the cause to report
+                tlsError.addSuppressed(e);
+                throw tlsError;
+            }
             throw e;
         } catch (Exception e) {
             LOG.debug("Failed to execute request to '" + req.getAuthority() + "': " + e.getMessage(), e);

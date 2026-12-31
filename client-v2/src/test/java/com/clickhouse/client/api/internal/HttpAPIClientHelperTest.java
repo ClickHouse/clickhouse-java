@@ -7,6 +7,7 @@ import com.clickhouse.client.api.ClientFaultCause;
 import com.clickhouse.client.api.CompressionMethod;
 import com.clickhouse.client.api.DataTransferException;
 import com.clickhouse.client.api.ServerException;
+import com.clickhouse.client.api.TransportException;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
@@ -21,6 +22,7 @@ import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.matching.RequestPatternBuilder;
 import net.jpountz.lz4.LZ4Factory;
+import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.io.BasicHttpClientConnectionManager;
@@ -47,6 +49,7 @@ import org.testng.annotations.Test;
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import java.io.ByteArrayInputStream;
@@ -58,6 +61,8 @@ import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +75,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -617,6 +623,75 @@ public class HttpAPIClientHelperTest {
             assertFalse(captureStdErr(() -> userAgentHeader(helper, overLimit)).contains(warning));
             assertTrue(captureStdErr(() -> client.updateClientName(overLimit)).contains(warning));
         }
+    }
+
+    /**
+     * A host name with two addresses: the first one accepts the connection but does not speak TLS, and the second one
+     * refuses the connection. The client reports the TLS error and does not retry it.
+     */
+    @Test(dataProvider = "connectionPoolModes")
+    public void testTlsErrorOfFirstAddressReported(boolean connectionPool) throws Exception {
+        InetAddress[] addresses = {InetAddress.getByName("127.0.0.1"), InetAddress.getByName("::1")};
+        AtomicInteger connections = new AtomicInteger();
+        try (ServerSocket server = new ServerSocket(0, 50, addresses[0])) {
+            Thread acceptor = new Thread(() -> {
+                while (!server.isClosed()) {
+                    try (Socket socket = server.accept()) {
+                        connections.incrementAndGet();
+                        socket.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        // Read the ClientHello until the client closes the connection
+                        while (socket.getInputStream().read() >= 0) { }
+                    } catch (IOException ignored) {
+                        // the client or the test closed the socket
+                    }
+                }
+            });
+            acceptor.setDaemon(true);
+            acceptor.start();
+
+            try (Client client = new Client.Builder()
+                    .addEndpoint("https://two-addresses.test:" + server.getLocalPort())
+                    .setUsername("default")
+                    .setPassword("")
+                    .enableConnectionPool(connectionPool)
+                    .build()) {
+                Object connectionManager = fieldValue(fieldValue(helperOf(client), "httpClient"), "connManager");
+                Object operator = fieldValue(connectionManager, "connectionOperator");
+                Field dnsResolver = operator.getClass().getDeclaredField("dnsResolver");
+                dnsResolver.setAccessible(true);
+                dnsResolver.set(operator, new DnsResolver() {
+                    @Override
+                    public InetAddress[] resolve(String host) {
+                        return addresses;
+                    }
+
+                    @Override
+                    public String resolveCanonicalHostname(String host) {
+                        return host;
+                    }
+                });
+
+                Throwable error = Assert.expectThrows(Exception.class, () -> client.queryAll("SELECT 1"));
+                while (error != null && !(error instanceof TransportException)) {
+                    error = error.getCause();
+                }
+                assertNotNull(error, "the TLS error is not in the cause chain");
+                assertTrue(error.getCause() instanceof SSLException, "unexpected cause: " + error.getCause());
+                assertTrue(error.getCause().getSuppressed()[0] instanceof ConnectException);
+                assertEquals(connections.get(), 1);
+            }
+        }
+    }
+
+    @DataProvider(name = "connectionPoolModes")
+    private static Object[][] connectionPoolModes() {
+        return new Object[][] {{true}, {false}};
+    }
+
+    private static Object fieldValue(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
     }
 
     private static Client newClient(String clientName) {
