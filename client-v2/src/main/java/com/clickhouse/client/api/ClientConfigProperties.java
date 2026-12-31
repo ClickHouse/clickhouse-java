@@ -594,6 +594,127 @@ public enum ClientConfigProperties {
         }
     }
 
+    /**
+     * Returns the property with the given key, or {@code null} when the key is not a known client property
+     * (for example a server setting).
+     */
+    static ClientConfigProperties byKey(String key) {
+        for (ClientConfigProperties property : values()) {
+            if (property.key.equals(key)) {
+                return property;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Converts a value set in the operation settings ({@code QuerySettings}, {@code InsertSettings} or
+     * {@code CommandSettings}) to the type of this property, so that it can replace the parsed client
+     * configuration value. A string is parsed as in the client configuration ({@link #parseValue(String)}),
+     * a number is converted to {@code Integer} or {@code Long}, and the elements of a
+     * {@link #CLIENT_RETRY_ON_FAILURE} collection may be {@link ClientFaultCause} constants or their names.
+     * A value that is already of the property type is returned as is. Any other value, and a string that
+     * cannot be parsed, is rejected with a {@link ClientException} before the request is sent, instead of
+     * failing later with a {@link ClassCastException} that hides the error of the request.
+     *
+     * @param value the value from the operation settings, may be {@code null}
+     * @return the converted value, or {@code null} when {@code value} is {@code null}
+     */
+    Object convertOperationSettingValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (this == CLIENT_RETRY_ON_FAILURE) {
+            return convertRetryCauses(value);
+        }
+        if (valueType.isInstance(value)) {
+            return value;
+        }
+        if (value instanceof String) {
+            return parseOperationSettingValue((String) value);
+        }
+        if (value instanceof Number && (valueType.equals(Integer.class) || valueType.equals(Long.class))) {
+            return convertNumber((Number) value);
+        }
+        if (valueType.equals(String.class) || valueType.equals(List.class) || valueType.equals(Map.class)) {
+            // Left as is: consumers of these properties accept the value as given.
+            return value;
+        }
+        throw invalidOperationSettingValue(value, null);
+    }
+
+    private Object parseOperationSettingValue(String value) {
+        String trimmed = value.trim();
+        try {
+            if (valueType.equals(Boolean.class)) {
+                if (trimmed.equalsIgnoreCase("true") || trimmed.equals("1")) {
+                    return Boolean.TRUE;
+                }
+                if (trimmed.equalsIgnoreCase("false") || trimmed.equals("0")) {
+                    return Boolean.FALSE;
+                }
+                throw new IllegalArgumentException("not a boolean value");
+            }
+            Object parsed = parseValue(valueType.equals(List.class) || valueType.equals(Map.class)
+                    ? value : trimmed);
+            if (parsed == null) {
+                throw new IllegalArgumentException("a string cannot be converted to " + valueType.getSimpleName());
+            }
+            return parsed;
+        } catch (RuntimeException e) {
+            throw invalidOperationSettingValue(value, e);
+        }
+    }
+
+    private Object convertNumber(Number value) {
+        long longValue = value.longValue();
+        if (value.doubleValue() != longValue
+                || (valueType.equals(Integer.class)
+                        && (longValue < Integer.MIN_VALUE || longValue > Integer.MAX_VALUE))) {
+            throw invalidOperationSettingValue(value, null);
+        }
+        return valueType.equals(Integer.class) ? (Object) (int) longValue : (Object) longValue;
+    }
+
+    private List<ClientFaultCause> convertRetryCauses(Object value) {
+        List<ClientFaultCause> causes = new ArrayList<>();
+        try {
+            if (value instanceof String) {
+                for (String name : ((String) value).split(",")) {
+                    if (!name.trim().isEmpty()) {
+                        causes.add(ClientFaultCause.valueOf(name.trim()));
+                    }
+                }
+            } else if (value instanceof ClientFaultCause) {
+                causes.add((ClientFaultCause) value);
+            } else if (value instanceof Collection) {
+                for (Object element : (Collection<?>) value) {
+                    if (element instanceof ClientFaultCause) {
+                        causes.add((ClientFaultCause) element);
+                    } else if (element instanceof String) {
+                        causes.add(ClientFaultCause.valueOf(((String) element).trim()));
+                    } else {
+                        throw invalidOperationSettingValue(value, null);
+                    }
+                }
+            } else {
+                throw invalidOperationSettingValue(value, null);
+            }
+        } catch (IllegalArgumentException e) {
+            throw invalidOperationSettingValue(value, e);
+        }
+        return causes;
+    }
+
+    private ClientException invalidOperationSettingValue(Object value, Throwable cause) {
+        String expected = this == CLIENT_RETRY_ON_FAILURE
+                ? "a List<ClientFaultCause> or a comma-separated list of ClientFaultCause names"
+                : valueType.getSimpleName();
+        String message = "Invalid value for operation setting '" + key + "': '" + value + "' ("
+                + value.getClass().getSimpleName() + "), expected " + expected;
+        return cause == null ? new ClientException(message) : new ClientException(message, cause);
+    }
+
     public static Map<String, Object> parseConfigMap(Map<String, String> configMap) {
         return parseConfigMap(configMap, null);
     }
