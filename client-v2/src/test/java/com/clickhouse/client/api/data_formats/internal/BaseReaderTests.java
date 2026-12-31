@@ -585,11 +585,13 @@ public class BaseReaderTests extends BaseIntegrationTest {
 
     private Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isCloud())
                 .setUsername(ClickHouseServerForTest.getUsername())
                 .setPassword(ClickHouseServerForTest.getPassword())
                 .setDefaultDatabase(ClickHouseServerForTest.getDatabase());
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 
     @Test(groups = {"integration"})
