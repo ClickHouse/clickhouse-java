@@ -141,6 +141,29 @@ public final class ClickHouseColumn implements Serializable {
     private DefaultValue defaultValue;
     private String defaultExpression;
 
+    private static boolean isNumber(String value) {
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        char first = trimmed.charAt(0);
+        return first >= '0' && first <= '9';
+    }
+
+    /**
+     * Keeps the rest of the column in step with a data type that {@code update} has just promoted to its 64-bit form,
+     * so {@code getValueDataType()} and {@code isFixedLength()} describe the promoted type rather than the type name the
+     * column was read from.
+     *
+     * @param column column whose data type has been promoted
+     */
+    private static void promoteType(ClickHouseColumn column) {
+        column.valueDataType = column.dataType;
+        if (!column.nullable && !column.lowCardinality) {
+            column.fixedByteLength = true;
+        }
+    }
+
     private static ClickHouseColumn update(ClickHouseColumn column) {
         column.enumConstants = ClickHouseEnum.EMPTY;
         int size = column.parameters.size();
@@ -233,14 +256,27 @@ public final class ClickHouseColumn implements Serializable {
                 column.template = ClickHouseDateValue.ofNull();
                 break;
             case DateTime:
-                if (size >= 2) { // same as DateTime64
-                    if (!column.nullable) {
-                        column.estimatedByteLength += ClickHouseDataType.DateTime64.getByteLength();
+                // DateTime(P[, 'tz']) is DateTime64(P[, 'tz']) and DateTime('tz') alone is DateTime32. A
+                // precision of 0 stays the 32-bit type, as on the server. Reading the first argument as a
+                // time zone whatever it was made the column 4 bytes wide where the server reads 8.
+                if (size > 0 && isNumber(column.parameters.get(0))) {
+                    column.scale = Integer.parseInt(column.parameters.get(0).trim());
+                    if (column.scale > 0) {
+                        column.dataType = ClickHouseDataType.DateTime64;
+                        promoteType(column);
                     }
-                    column.template = ClickHouseOffsetDateTimeValue.ofNull(
-                            column.scale = Integer.parseInt(column.parameters.get(0)),
-                            column.timeZone = TimeZone.getTimeZone(column.parameters.get(1).replace("'", "")));
-                } else if (size == 1) { // same as DateTime32
+                    if (!column.nullable) {
+                        column.estimatedByteLength += column.scale > 0
+                                ? ClickHouseDataType.DateTime64.getByteLength()
+                                : ClickHouseDataType.DateTime32.getByteLength();
+                    }
+                    if (size > 1) {
+                        column.template = ClickHouseOffsetDateTimeValue.ofNull(
+                                column.scale,
+                                // unfortunately this will fall back to GMT if the time zone cannot be resolved
+                                column.timeZone = TimeZone.getTimeZone(column.parameters.get(1).replace("'", "")));
+                    }
+                } else if (size > 0) { // DateTime32
                     if (!column.nullable) {
                         column.estimatedByteLength += ClickHouseDataType.DateTime32.getByteLength();
                     }
@@ -251,12 +287,27 @@ public final class ClickHouseColumn implements Serializable {
                 }
                 break;
             case DateTime32:
-            case Time:
                 if (size > 0) {
                     column.template = ClickHouseOffsetDateTimeValue.ofNull(
                             column.scale,
                             // unfortunately this will fall back to GMT if the time zone cannot be resolved
                             column.timeZone = TimeZone.getTimeZone(column.parameters.get(0).replace("'", "")));
+                }
+                break;
+            case Time:
+                // Time(P) with a precision above 0 is Time64(P). Time itself takes no time zone, so the
+                // argument used to be read as one and left the column 4 bytes wide where the server reads 8.
+                if (size > 0 && isNumber(column.parameters.get(0))) {
+                    column.scale = Integer.parseInt(column.parameters.get(0).trim());
+                    if (column.scale > 0) {
+                        column.dataType = ClickHouseDataType.Time64;
+                        promoteType(column);
+                        column.template = ClickHouseOffsetDateTimeValue.ofNull(column.scale, null);
+                        if (!column.nullable) {
+                            column.estimatedByteLength += ClickHouseDataType.Time64.getByteLength()
+                                    - ClickHouseDataType.Time.getByteLength();
+                        }
+                    }
                 }
                 break;
             case DateTime64:
