@@ -78,6 +78,7 @@ The JDBC driver is a thin adaptation layer that uses the Java Client underneath 
 
 - Java Client: [clickhouse.com/docs/integrations/language-clients/java/client](https://clickhouse.com/docs/integrations/language-clients/java/client)
 - JDBC Driver: [clickhouse.com/docs/integrations/language-clients/java/jdbc](https://clickhouse.com/docs/integrations/language-clients/java/jdbc)
+- JVM Memory & GC Strategies: [Java Client — JVM Memory and Garbage Collection Strategies](https://clickhouse.com/docs/integrations/language-clients/java/client#gc-strategies)
 - Repository README: [README.md](../README.md)
 - Feature contract (for reviewers and advanced users): [features.md](features.md)
 

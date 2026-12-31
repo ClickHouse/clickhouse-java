@@ -146,6 +146,14 @@ public void processBatchAsync(Client client, String table, List<?> data, Context
 - **Server Exception:** Indicated by non-null `db.response.status_code` tag (e.g. `60` for missing table, `159` for timeout). Represents ClickHouse server rejecting the query.
 - **Transport / Connection Failure:** `db.response.status_code` is absent, and `error.type` indicates `ConnectionInitiationException`, `DataTransferException`, or `NoHttpResponseException`. Indicates network, proxy, or server availability issues.
 
+### 6. GC Pauses, Heap Pressure, or High RSS
+
+**Symptom:** Periodic latency spikes, `Read timed out` / `DataTransferException` during large `SELECT` or `INSERT` streams, or high OS resident memory (RSS) when `-Xmx` is unset.
+
+**Diagnosis & Remediation:**
+- Inspect GC pause durations, allocation rates, and post-GC live heap using JFR, GC logs (`-Xlog:gc*`), or Micrometer JVM metrics rather than relying on OS RSS alone.
+- Set explicit `-Xmx` / `-XX:MaxRAMPercentage` limits and pick a collector suited to your workload (for example, Generational ZGC or Shenandoah for latency-sensitive streaming, or Parallel GC for batch ETL). See [Java Client — JVM Memory and Garbage Collection Strategies](https://clickhouse.com/docs/integrations/language-clients/java/client#gc-strategies) for collector trade-offs, container sizing, and client-side allocation tuning.
+
 ---
 
 ## References & Demos

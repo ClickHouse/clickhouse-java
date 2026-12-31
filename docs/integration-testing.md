@@ -123,4 +123,6 @@ Load tests are targeted on understanding whole application throughput. It is imp
 
 As one might see load tests in these examples targeted to exhaust resources. This kind of tests are important to verify that solution fits your system and design. 
 Loading big datasets need memory what is not compressable resource what means that memory can hold only certain amout of data. With Java this problem also complicated by
-GC runs because when big chunk of heep with millions of objects should be GC'ed then it will require more CPU time, longer GC pause and pilling up other requests. 
+GC runs because when big chunk of heep with millions of objects should be GC'ed then it will require more CPU time, longer GC pause and pilling up other requests.
+
+During load testing, compare collectors (such as `G1GC`, `Generational ZGC`, and `Parallel GC`), size `-Xmx` explicitly, and measure post-GC live heap and pause times alongside OS RSS. See [JVM Memory and Garbage Collection Strategies](https://clickhouse.com/docs/integrations/language-clients/java/client#gc-strategies) for detailed collector trade-offs and client-side allocation tuning. 
