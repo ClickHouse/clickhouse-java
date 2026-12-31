@@ -256,7 +256,7 @@ public class ClickHouseBigIntegerValue extends ClickHouseObjectValue<BigInteger>
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(new BigInteger(value));
         }

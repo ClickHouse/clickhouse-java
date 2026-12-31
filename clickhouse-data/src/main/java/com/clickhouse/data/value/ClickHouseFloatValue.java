@@ -278,7 +278,7 @@ public class ClickHouseFloatValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(false, Float.parseFloat(value));
         }

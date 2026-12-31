@@ -367,7 +367,7 @@ public class ClickHouseDateTimeValue extends ClickHouseObjectValue<LocalDateTime
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(LocalDateTime.parse(value, ClickHouseValues.DATETIME_FORMATTER));
         }

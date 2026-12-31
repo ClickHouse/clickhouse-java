@@ -258,7 +258,7 @@ public class ClickHouseDoubleValue implements ClickHouseValue {
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else if (value.equals("nan")) {
             set(false, Double.NaN);
         } else if (value.equals("+inf") || value.equals("inf")) {

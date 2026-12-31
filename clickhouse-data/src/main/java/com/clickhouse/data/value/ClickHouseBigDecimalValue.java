@@ -281,7 +281,7 @@ public class ClickHouseBigDecimalValue extends ClickHouseObjectValue<BigDecimal>
         if (value == null) {
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
-            resetToDefault();
+            resetToNullOrEmpty();
         } else {
             set(new BigDecimal(value));
         }

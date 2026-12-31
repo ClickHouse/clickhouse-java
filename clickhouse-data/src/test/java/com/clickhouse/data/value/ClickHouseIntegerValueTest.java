@@ -11,6 +11,7 @@ import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.UUID;
+import org.testng.Assert;
 import org.testng.annotations.Test;
 import com.clickhouse.data.BaseClickHouseValueTest;
 import com.clickhouse.data.ClickHouseDataType;
@@ -290,5 +291,19 @@ public class ClickHouseIntegerValueTest extends BaseClickHouseValueTest {
                 buildMap(new Object[] { 1 }, new UnsignedInteger[] { UnsignedInteger.MAX_VALUE }), // typed Map
                 Arrays.asList(UnsignedInteger.MAX_VALUE) // Tuple
         );
+    }
+
+    @Test(groups = { "unit" })
+    public void testEmptyStringUpdate() {
+        // an empty string is not a number: like the server CAST('' AS Nullable(Int32)),
+        // it must become null instead of the default value 0 (see #3777)
+        ClickHouseIntegerValue v = ClickHouseIntegerValue.of(1).update("");
+        Assert.assertTrue(v.isNullOrEmpty());
+        Assert.assertNull(v.asString());
+        Assert.assertEquals(v.toSqlExpression(), "NULL");
+
+        ClickHouseIntegerValue u = ClickHouseIntegerValue.ofUnsigned(1).update("");
+        Assert.assertTrue(u.isNullOrEmpty());
+        Assert.assertNull(u.asString());
     }
 }
