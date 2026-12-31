@@ -45,7 +45,9 @@ public class ClickHouseEnum implements Serializable {
         for (String p : params) {
             int index = p.lastIndexOf('=');
             if (index > 0) {
-                names[i] = ClickHouseUtils.unescape(p.substring(0, index));
+                // the server reads "==" as "="
+                int nameEnd = index > 1 && p.charAt(index - 1) == '=' ? index - 1 : index;
+                names[i] = ClickHouseUtils.unescape(p.substring(0, nameEnd));
                 values[i] = Integer.parseInt(p.substring(index + 1));
             } else {
                 throw new IllegalArgumentException("Invalid enum entry: " + p);
