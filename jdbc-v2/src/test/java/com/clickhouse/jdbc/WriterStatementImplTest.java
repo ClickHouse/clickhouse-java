@@ -1374,18 +1374,23 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "insertTargetNames")
     Object[][] insertTargetNames() {
-        // {INSERT target, databases, tables (the first one gets the row), the insert succeeds}
+        // {INSERT target, databases, tables (the first one gets the row; the others have an Int64 column),
+        // the errors of the prepare {before 26.12, from 26.12} (null: no error on any server)}
         Object[][] targets = {
-                {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, true},
-                {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
-                {"\"wq-%s\".\"t\"", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, true},
-                {"`wq_%s.t`", new String[]{"wq_%s"}, new String[]{"`wq_%s.t`", "wq_%s.t"}, true},
-                {"wq_%s.t", new String[]{"wq_%s"}, new String[]{"wq_%s.t", "`wq_%s.t`"}, true},
-                {"`wq``\\\\%s`", new String[0], new String[]{"`wq``\\\\%s`"}, true},
-                {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, true},
-                {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, true},
-                {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, true},
-                {"wq.d%s.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, false},
+                {"`wq t?%s`", new String[0], new String[]{"`wq t?%s`"}, null},
+                {"`wq-%s`.t", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, null},
+                {"\"wq-%s\".\"t\"", new String[]{"`wq-%s`"}, new String[]{"`wq-%s`.t"}, null},
+                {"`wq_%s.t`", new String[]{"wq_%s"}, new String[]{"`wq_%s.t`", "wq_%s.t"}, null},
+                {"wq_%s.t", new String[]{"wq_%s"}, new String[]{"wq_%s.t", "`wq_%s.t`"}, null},
+                {"`wq``\\\\%s`", new String[0], new String[]{"`wq``\\\\%s`"}, null},
+                {"`wq-\\x41%s`", new String[0], new String[]{"`wq-\\x41%s`", "`wq-x41%s`"}, null},
+                {"`wq_т_%s`", new String[0], new String[]{"`wq_т_%s`"}, null},
+                {"`wq.d%s`.t", new String[]{"`wq.d%s`"}, new String[]{"`wq.d%s`.t"}, null},
+                {"wq_%s.`d.t`", new String[]{"wq_%s", "`wq_%s.d`"}, new String[]{"wq_%s.`d.t`", "`wq_%s.d`.t"}, null},
+                {"wq_%s.d.t", new String[]{"`wq_%s.d`"}, new String[]{"`wq_%s.d`.t"},
+                        new String[]{"SYNTAX_ERROR", "UNKNOWN_DATABASE"}},
+                {"wq_%s.d.t", new String[]{"wq_%s", "`wq_%s.d`"}, new String[]{"wq_%s.`d.t`", "`wq_%s.d`.t"},
+                        new String[]{"SYNTAX_ERROR", null}},
         };
         List<Object[]> rows = new ArrayList<>();
         for (SqlParserFacade.SQLParser parser : SqlParserFacade.SQLParser.values()) {
@@ -1398,7 +1403,8 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
 
     @Test(groups = {"integration"}, dataProvider = "insertTargetNames")
     public void testInsertIntoTableNamedByStatement(String parser, String target, String[] databases,
-                                                    String[] tables, boolean expectInsert) throws SQLException {
+                                                    String[] tables, String[] errors) throws SQLException {
+        String error = errors == null ? null : errors[isVersionMatch("[26.12,)") ? 1 : 0];
         String suffix = UUID.randomUUID().toString().replace('-', '_');
         UnaryOperator<String> name = template -> String.format(template, suffix).replace("wq", getDatabase() + "_wq");
         String sql = "INSERT INTO " + name.apply(target) + " VALUES (?)";
@@ -1412,10 +1418,11 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                     stmt.execute("CREATE DATABASE " + name.apply(database) + onCluster());
                 }
                 int tablesInTestDatabase = 0;
-                for (String table : tables) {
+                for (int i = 0; i < tables.length; i++) {
+                    String table = tables[i];
                     boolean inOtherDatabase = Arrays.stream(databases).anyMatch(d -> table.startsWith(d + "."));
                     stmt.execute("CREATE TABLE " + name.apply(table) + (inOtherDatabase ? onCluster() : "")
-                            + " (id Int32) ORDER BY ()");
+                            + (i == 0 ? " (id Int32)" : " (id Int64)") + " ORDER BY ()");
                     if (!inOtherDatabase) {
                         tablesInTestDatabase++;
                     }
@@ -1425,27 +1432,22 @@ public class WriterStatementImplTest extends JdbcIntegrationTest {
                             + "') > 0 AND is_readonly = 0", tablesInTestDatabase);
                 }
 
-                if (expectInsert) {
+                if (error == null) {
                     try (PreparedStatement ps = connection.prepareStatement(sql)) {
                         Assert.assertTrue(ps instanceof WriterStatementImpl, sql);
                         ps.setInt(1, 7);
                         Assert.assertEquals(ps.executeUpdate(), 1, sql);
                     }
                 } else {
-                    Exception e = Assert.expectThrows(Exception.class, () -> {
-                        try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                            ps.setInt(1, 7);
-                            ps.executeUpdate();
-                        }
-                    });
-                    Assert.assertTrue(e.getMessage().contains("SYNTAX_ERROR"), e.getMessage());
+                    Exception e = Assert.expectThrows(Exception.class, () -> connection.prepareStatement(sql).close());
+                    Assert.assertTrue(e.getMessage().contains(error), e.getMessage());
                 }
 
                 for (int i = 0; i < tables.length; i++) {
                     String table = name.apply(tables[i]);
                     try (ResultSet rs = stmt.executeQuery("SELECT count() FROM " + table)) {
                         Assert.assertTrue(rs.next());
-                        Assert.assertEquals(rs.getLong(1), expectInsert && i == 0 ? 1L : 0L, sql + " -> " + table);
+                        Assert.assertEquals(rs.getLong(1), error == null && i == 0 ? 1L : 0L, sql + " -> " + table);
                     }
                 }
             } finally {
