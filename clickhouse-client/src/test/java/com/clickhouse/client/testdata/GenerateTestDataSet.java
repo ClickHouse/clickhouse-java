@@ -57,11 +57,11 @@ public final class GenerateTestDataSet {
     private static final List<String> STORABLE_TYPES = Collections.unmodifiableList(Arrays.asList(
             // Integers and floating point
             "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64",
-            "Int128", "UInt128", "Int256", "UInt256",
+            "Int128", "UInt128", "Int256", "UInt256", "Int512", "UInt512",
             "Float32", "Float64",
             // Decimals
-            "Decimal(9, 2)", "Decimal(18, 6)", "Decimal(38, 0)", "Decimal(76, 38)",
-            "Decimal32(4)", "Decimal64(8)", "Decimal128(18)", "Decimal256(38)",
+            "Decimal(9, 2)", "Decimal(18, 6)", "Decimal(38, 0)", "Decimal(76, 38)", "Decimal(100, 50)",
+            "Decimal32(4)", "Decimal64(8)", "Decimal128(18)", "Decimal256(38)", "Decimal512(76)",
             // Bool and strings
             "Bool", "String", "BinaryString", "FixedString(1)", "FixedString(16)",
             // Dates and time
@@ -148,8 +148,8 @@ public final class GenerateTestDataSet {
             "  -h, --help               print this help",
             "",
             "Types:",
-            "  Int8..Int256, UInt8..UInt256, Float32, Float64, BFloat16, Bool,",
-            "  Decimal(P[, S]), Decimal32(S), Decimal64(S), Decimal128(S), Decimal256(S),",
+            "  Int8..Int512, UInt8..UInt512, Float32, Float64, BFloat16, Bool,",
+            "  Decimal(P[, S]), Decimal32(S), Decimal64(S), Decimal128(S), Decimal256(S), Decimal512(S),",
             "  String, BinaryString (String with arbitrary bytes), FixedString(N),",
             "  Date, Date32, Time, Time64(P), DateTime[('tz')], DateTime64(P[, 'tz']) (default tz: UTC),",
             "  IPv4, IPv6, UUID, Enum8, Enum8All, Enum8Single, Enum8Unsorted, Enum16, Enum16Many,",
@@ -365,6 +365,35 @@ public final class GenerateTestDataSet {
     }
 
     /**
+     * Returns the oldest ClickHouse version that stores all columns of a type: 26.12 for a 512-bit type
+     * ({@code Int512}, {@code UInt512}, {@code Decimal512} or a {@code Decimal} with a precision above 76), else the
+     * version of {@link #getQBitMinServerVersion(String)}.
+     *
+     * @param type generator type expression, for example {@code Array(Int512)}
+     * @return the version, or {@code null} when every supported version stores the type
+     */
+    public static String getMinServerVersion(String type) {
+        Deque<ClickHouseColumn> columns = new ArrayDeque<>();
+        columns.push(ClickHouseColumn.of("value", parseType(type).getType()));
+        while (!columns.isEmpty()) {
+            ClickHouseColumn column = columns.pop();
+            ClickHouseDataType dataType = column.getDataType();
+            if (dataType == ClickHouseDataType.Int512 || dataType == ClickHouseDataType.UInt512
+                    || dataType == ClickHouseDataType.Decimal512
+                    || (dataType == ClickHouseDataType.Decimal
+                            && column.getPrecision() > ClickHouseDataType.Decimal256.getMaxPrecision())) {
+                return "26.12";
+            }
+            for (ClickHouseColumn nested : column.getNestedColumns()) {
+                if (nested != column) {
+                    columns.push(nested);
+                }
+            }
+        }
+        return getQBitMinServerVersion(type);
+    }
+
+    /**
      * Returns the oldest ClickHouse version that stores the {@code QBit} columns of a type: 25.10 for a {@code QBit},
      * 26.7 for a {@code QBit} with an {@code Int8} element or a stride.
      *
@@ -521,6 +550,10 @@ public final class GenerateTestDataSet {
                 return noArgs(args, type, DataTypeGenerators.int256());
             case "UInt256":
                 return noArgs(args, type, DataTypeGenerators.uint256());
+            case "Int512":
+                return noArgs(args, type, DataTypeGenerators.int512());
+            case "UInt512":
+                return noArgs(args, type, DataTypeGenerators.uint512());
             case "Float32":
                 return noArgs(args, type, DataTypeGenerators.float32());
             case "Float64":
@@ -542,6 +575,9 @@ public final class GenerateTestDataSet {
             case "Decimal256":
                 checkArgCount(args, 1, 1, type);
                 return DataTypeGenerators.decimal256(intArg(args, 0));
+            case "Decimal512":
+                checkArgCount(args, 1, 1, type);
+                return DataTypeGenerators.decimal512(intArg(args, 0));
             case "Bool":
                 return noArgs(args, type, DataTypeGenerators.bool());
             case "String":

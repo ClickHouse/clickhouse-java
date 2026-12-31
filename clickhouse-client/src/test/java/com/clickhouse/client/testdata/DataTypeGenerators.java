@@ -47,6 +47,8 @@ import java.util.function.LongFunction;
 public final class DataTypeGenerators {
 
     static final int RANDOM_COUNT = 50;
+    /** random values of the 512-bit types: they have fewer boundary values than their range needs */
+    static final int WIDE_RANDOM_COUNT = 100;
     static final int BLOCK_SIZE = 60;
     static final int NULL_FREQUENCY = 5;
     private static final int LONG_STRING_LENGTH = 10_000;
@@ -57,7 +59,8 @@ public final class DataTypeGenerators {
     private static final byte[] CLICKHOUSE_LOGO = loadClickHouseLogo();
 
     private static final int[] CHUNK_SIZES = {1, 2, 3, 5, 8, 13};
-    private static final int[] POWER_OF_TWO_BOUNDARIES = {7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255};
+    private static final int[] POWER_OF_TWO_BOUNDARIES = {7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 383, 384,
+            511};
     private static final long MAX_TIME_SECONDS = 999L * 3600 + 59 * 60 + 59;
     private static final long MAX_DATETIME_SECONDS = 0xFFFFFFFFL;
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
@@ -118,6 +121,14 @@ public final class DataTypeGenerators {
         return bounded("UInt256", BigInteger.ZERO, unsignedMax(256), v -> v);
     }
 
+    public static DataTypeGenerator int512() {
+        return bounded("Int512", signedMin(512), signedMax(512), v -> v, WIDE_RANDOM_COUNT);
+    }
+
+    public static DataTypeGenerator uint512() {
+        return bounded("UInt512", BigInteger.ZERO, unsignedMax(512), v -> v, WIDE_RANDOM_COUNT);
+    }
+
     // Floats and decimals
 
     public static DataTypeGenerator float32() {
@@ -175,7 +186,8 @@ public final class DataTypeGenerators {
     }
 
     public static DataTypeGenerator decimal(int precision, int scale) {
-        return decimal("Decimal(" + precision + ", " + scale + ")", precision, scale);
+        return decimal("Decimal(" + precision + ", " + scale + ")", precision, scale,
+                precision > 76 ? WIDE_RANDOM_COUNT : RANDOM_COUNT);
     }
 
     public static DataTypeGenerator decimal32(int scale) {
@@ -192,6 +204,10 @@ public final class DataTypeGenerators {
 
     public static DataTypeGenerator decimal256(int scale) {
         return decimal("Decimal256(" + scale + ")", 76, scale);
+    }
+
+    public static DataTypeGenerator decimal512(int scale) {
+        return decimal("Decimal512(" + scale + ")", 153, scale, WIDE_RANDOM_COUNT);
     }
 
     // Bool and strings
@@ -914,6 +930,11 @@ public final class DataTypeGenerators {
 
     private static DataTypeGenerator bounded(String type, BigInteger min, BigInteger max,
             Function<BigInteger, Object> toJava) {
+        return bounded(type, min, max, toJava, RANDOM_COUNT);
+    }
+
+    private static DataTypeGenerator bounded(String type, BigInteger min, BigInteger max,
+            Function<BigInteger, Object> toJava, int randomCount) {
         return simple(type, random -> {
             Set<BigInteger> values = new LinkedHashSet<>(Arrays.asList(min, min.add(BigInteger.ONE),
                     max.subtract(BigInteger.ONE), max, BigInteger.ZERO, BigInteger.ONE));
@@ -929,7 +950,7 @@ public final class DataTypeGenerators {
                     }
                 }
             }
-            for (int i = 0; i < RANDOM_COUNT; i++) {
+            for (int i = 0; i < randomCount; i++) {
                 values.add(randomBetween(random, min, max));
             }
             List<Object> result = new ArrayList<>(values.size());
@@ -941,7 +962,11 @@ public final class DataTypeGenerators {
     }
 
     private static DataTypeGenerator decimal(String type, int precision, int scale) {
-        if (precision < 1 || precision > 76 || scale < 0 || scale > precision) {
+        return decimal(type, precision, scale, RANDOM_COUNT);
+    }
+
+    private static DataTypeGenerator decimal(String type, int precision, int scale, int randomCount) {
+        if (precision < 1 || precision > 153 || scale < 0 || scale > precision) {
             throw new IllegalArgumentException("Invalid decimal precision " + precision + " and scale " + scale);
         }
         return simple(type, random -> {
@@ -953,7 +978,7 @@ public final class DataTypeGenerators {
                 values.add(BigDecimal.ONE.setScale(scale));
                 values.add(BigDecimal.ONE.negate().setScale(scale));
             }
-            for (int i = 0; i < RANDOM_COUNT; i++) {
+            for (int i = 0; i < randomCount; i++) {
                 BigInteger digits = BigInteger.TEN.pow(1 + random.nextInt(precision)).subtract(BigInteger.ONE);
                 BigInteger unscaled = randomBetween(random, BigInteger.ZERO, digits);
                 values.add(new BigDecimal(random.nextBoolean() ? unscaled : unscaled.negate(), scale));

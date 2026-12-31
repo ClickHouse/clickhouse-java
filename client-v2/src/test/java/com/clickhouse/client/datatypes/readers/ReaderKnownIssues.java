@@ -24,7 +24,7 @@ import static com.clickhouse.data.ClickHouseFormat.RowBinaryWithNamesAndTypes;
  */
 final class ReaderKnownIssues {
 
-    private static final String INTEGERS = "U?Int(8|16|32|64|128|256)|Nullable\\(Int32\\)";
+    private static final String INTEGERS = "U?Int(8|16|32|64|128|256|512)|Nullable\\(Int32\\)";
     private static final String FLOATS = "Float(32|64)";
     private static final String DECIMALS = "(Nullable\\()?Decimal.*";
     private static final String NUMBERS = INTEGERS + "|" + FLOATS + "|" + DECIMALS;
@@ -35,7 +35,7 @@ final class ReaderKnownIssues {
     private static final String GEO = "Point|Ring|LineString|Polygon|MultiLineString|MultiPolygon";
     private static final String VARIANT = "(Ambiguous)?Variant\\(.*";
     /** numbers wider than one byte */
-    private static final String WIDE_NUMBERS = "U?Int(16|32|64|128|256)|" + FLOATS + "|Decimal.*";
+    private static final String WIDE_NUMBERS = "U?Int(16|32|64|128|256|512)|" + FLOATS + "|Decimal.*";
     /** decimals with a non-zero scale */
     private static final String FRACTION_DECIMALS = "Decimal(\\(\\d+, [1-9]\\d*\\)|(32|64|128|256)\\([1-9]\\d*\\))";
     private static final ClickHouseFormat[] ROW_BINARY_FORMATS = {RowBinary, RowBinaryWithNames,
@@ -129,7 +129,8 @@ final class ReaderKnownIssues {
             KnownIssue.of(MISSING_EXCEPTION, "getBoolean returns true for any number other than 0 and false for "
                     + "any string other than 'true'").accessors(BOOLEAN),
             KnownIssue.of(MISSING_EXCEPTION, "getFloat returns infinity for values out of the float range")
-                    .accessors(FLOAT).types("Float64|Int256|UInt128|UInt256"),
+                    .accessors(FLOAT).types("Float64|Int256|UInt128|UInt256|U?Int512"
+                            + "|Decimal\\(100, 50\\)|Decimal512\\(76\\)"),
             KnownIssue.of(MISSING_EXCEPTION, "getEnum8 truncates Enum16 values").accessors(ENUM8).types("Enum.*16.*"),
             KnownIssue.of(MISSING_EXCEPTION, "getTuple returns geo values as arrays").accessors(TUPLE).types(GEO),
             KnownIssue.of(MISSING_EXCEPTION, "getLocalTime wraps Time values that are negative or 24 hours and more")

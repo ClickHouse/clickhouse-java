@@ -242,6 +242,8 @@ final class ReaderExpectations {
             case UInt128:
             case Int256:
             case UInt256:
+            case Int512:
+            case UInt512:
                 return Category.INTEGER;
             case Float32:
             case Float64:
@@ -251,6 +253,7 @@ final class ReaderExpectations {
             case Decimal64:
             case Decimal128:
             case Decimal256:
+            case Decimal512:
                 return Category.DECIMAL;
             case Bool:
                 return Category.BOOL;

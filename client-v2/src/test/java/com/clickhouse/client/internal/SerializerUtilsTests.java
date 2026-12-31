@@ -7,6 +7,7 @@ import com.clickhouse.client.api.data_formats.internal.SerializerUtils;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.format.BinaryStreamUtils;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import org.testng.Assert;
@@ -72,6 +73,94 @@ public class SerializerUtilsTests {
         for (String name : names) {
             Assert.assertTrue(reader.getBigDecimal(name).compareTo(BigDecimal.valueOf(120)) == 0);
         }
+    }
+
+    @Test
+    public void testSerialize512BitValuesRoundTrip() throws IOException {
+        BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        BigDecimal decimal100 = new BigDecimal(BigInteger.TEN.pow(100).subtract(BigInteger.ONE).negate(), 2);
+        BigDecimal decimal512 = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE), 4);
+        RowBinaryWithNamesAndTypesFormatReader reader = serializeRow(
+                new String[]{"i", "u", "d100", "d512", "n", "tail"},
+                new String[]{"Int512", "UInt512", "Decimal(100, 2)", "Decimal512(4)", "Nullable(Int512)", "Int32"},
+                new Object[]{int512Min, uint512Max, decimal100, decimal512, null, 42});
+        reader.next();
+
+        Assert.assertEquals(reader.getBigInteger("i"), int512Min);
+        Assert.assertEquals(reader.getBigInteger("u"), uint512Max);
+        Assert.assertEquals(reader.getBigDecimal("d100"), decimal100);
+        Assert.assertEquals(reader.getBigDecimal("d512"), decimal512);
+        Assert.assertNull(reader.readValue("n"));
+        Assert.assertEquals(reader.getInteger("tail"), 42);
+    }
+
+    @DataProvider
+    public Object[][] outOfRange512BitValues() {
+        BigInteger int512Max = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        return new Object[][]{
+                {"Int512", int512Max.add(BigInteger.ONE)},
+                {"Int512", int512Max.negate().subtract(BigInteger.valueOf(2))},
+                {"UInt512", uint512Max.add(BigInteger.ONE)},
+                {"UInt512", BigInteger.valueOf(-1)},
+                {"Decimal512(2)", new BigDecimal(BigInteger.TEN.pow(152))},
+                {"Decimal(100, 2)", new BigDecimal(BigInteger.TEN.pow(152)).negate()},
+        };
+    }
+
+    @Test(dataProvider = "outOfRange512BitValues")
+    public void testSerializeOutOfRange512BitValue(String type, Object value) {
+        ClickHouseColumn column = ClickHouseColumn.of("v", type);
+        Assert.expectThrows(IllegalArgumentException.class,
+                () -> SerializerUtils.serializeData(new ByteArrayOutputStream(), value, column));
+    }
+
+    @Test
+    public void testRowBinaryFormatSerializer512BitMethods() throws IOException {
+        BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        BigDecimal decimal512 = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE).negate(), 4);
+        String[] names = new String[]{"i", "u", "d", "d2", "tail"};
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(out, names.length);
+        for (String name : names) {
+            BinaryStreamUtils.writeString(out, name);
+        }
+        for (String type : new String[]{"Int512", "UInt512", "Decimal512(4)", "Decimal512(4)", "Int32"}) {
+            BinaryStreamUtils.writeString(out, type);
+        }
+        RowBinaryFormatSerializer serializer = new RowBinaryFormatSerializer(out);
+        serializer.writeInt512(int512Min);
+        serializer.writeUInt512(uint512Max);
+        serializer.writeDecimal512(decimal512, 4);
+        serializer.writeDecimal512(new BigDecimal("1.5"), 4);
+        serializer.writeInt32(42);
+
+        RowBinaryWithNamesAndTypesFormatReader reader = new RowBinaryWithNamesAndTypesFormatReader(
+                new ByteArrayInputStream(out.toByteArray()),
+                new QuerySettings().setUseTimeZone(TimeZone.getTimeZone("UTC").toZoneId().getId()),
+                new BinaryStreamReader.CachingByteBufferAllocator());
+        reader.next();
+        Assert.assertEquals(reader.getBigInteger("i"), int512Min);
+        Assert.assertEquals(reader.getBigInteger("u"), uint512Max);
+        Assert.assertEquals(reader.getBigDecimal("d"), decimal512);
+        Assert.assertEquals(reader.getBigDecimal("d2"), new BigDecimal("1.5000"));
+        Assert.assertEquals(reader.getInteger("tail"), 42);
+        Assert.assertFalse(reader.hasNext());
+    }
+
+    @Test
+    public void testRowBinaryFormatSerializer512BitMethodsRejectOutOfRange() {
+        RowBinaryFormatSerializer serializer = new RowBinaryFormatSerializer(new ByteArrayOutputStream());
+        Assert.expectThrows(IllegalArgumentException.class,
+                () -> serializer.writeInt512(BigInteger.ONE.shiftLeft(511)));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeUInt512(BigInteger.valueOf(-1)));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(BigDecimal.ZERO, 154));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(BigDecimal.ZERO, -1));
+        BigDecimal twoE153 = new BigDecimal(BigInteger.TEN.pow(153).shiftLeft(1));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(twoE153, 0));
+        Assert.expectThrows(IllegalArgumentException.class, () -> serializer.writeDecimal512(twoE153.negate(), 0));
     }
 
     @Test

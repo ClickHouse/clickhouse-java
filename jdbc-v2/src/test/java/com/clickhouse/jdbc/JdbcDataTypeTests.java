@@ -431,6 +431,125 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         log.info("BigInteger types mapping test completed successfully");
     }
 
+    // Int512, UInt512 and Decimal512 were introduced in ClickHouse 26.12.
+    private static final String WIDE_512_UNSUPPORTED_VERSIONS = "(,26.11]";
+
+    @DataProvider(name = "rowBinaryWriter")
+    public Object[][] rowBinaryWriter() {
+        return new Object[][]{{false}, {true}};
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "rowBinaryWriter")
+    public void test512BitTypes(boolean rowBinaryWriter) throws SQLException {
+        if (ClickHouseVersion.of(getServerVersion()).check(WIDE_512_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("Int512, UInt512 and Decimal512 were introduced in ClickHouse 26.12");
+        }
+
+        String table = "test_512_bit_types_" + (rowBinaryWriter ? "row_binary" : "sql");
+        runQuery("DROP TABLE IF EXISTS " + table);
+        runQuery("CREATE TABLE " + table + " (id Int32, i512 Int512, u512 UInt512, d512 Decimal512(20), "
+                + "i512_null Nullable(Int512), tail Int32) ORDER BY id");
+        waitForTableOnAllReplicas(table);
+
+        BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
+        BigInteger int512Max = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        BigDecimal decimal512Max = new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE), 20);
+        Object[][] rows = {
+                {int512Min, BigInteger.ZERO, decimal512Max.negate(), null},
+                {int512Max, uint512Max, decimal512Max, int512Min},
+                {BigInteger.valueOf(-1), BigInteger.ONE, new BigDecimal("-1.5"), BigInteger.TEN},
+        };
+
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.BETA_ROW_BINARY_WRITER.getKey(), String.valueOf(rowBinaryWriter));
+        try (Connection conn = getJdbcConnection(properties);
+                PreparedStatement ps = conn.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?, ?, ?)")) {
+            for (int i = 0; i < rows.length; i++) {
+                ps.setInt(1, i);
+                ps.setObject(2, rows[i][0]);
+                ps.setObject(3, rows[i][1]);
+                ps.setBigDecimal(4, (BigDecimal) rows[i][2]);
+                ps.setObject(5, rows[i][3]);
+                ps.setInt(6, 100 + i);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+
+        try (Connection conn = getJdbcConnection();
+                Statement stmt = conn.createStatement();
+                ResultSet rs = stmt.executeQuery("SELECT * FROM " + table + " ORDER BY id")) {
+            ResultSetMetaData meta = rs.getMetaData();
+            assertEquals(meta.getColumnType(2), Types.NUMERIC);
+            assertEquals(meta.getColumnTypeName(2), "Int512");
+            assertEquals(meta.getColumnClassName(2), BigInteger.class.getName());
+            assertTrue(meta.isSigned(2));
+            assertEquals(meta.getPrecision(2), 154);
+            assertEquals(meta.getColumnType(3), Types.NUMERIC);
+            assertEquals(meta.getColumnTypeName(3), "UInt512");
+            assertEquals(meta.getColumnClassName(3), BigInteger.class.getName());
+            assertFalse(meta.isSigned(3));
+            assertEquals(meta.getPrecision(3), 155);
+            assertEquals(meta.getColumnType(4), Types.DECIMAL);
+            assertEquals(meta.getColumnClassName(4), BigDecimal.class.getName());
+            assertEquals(meta.getPrecision(4), 153);
+            assertEquals(meta.getScale(4), 20);
+            for (int i = 0; i < rows.length; i++) {
+                assertTrue(rs.next());
+                assertEquals(rs.getObject(2), rows[i][0]);
+                assertEquals(rs.getObject(3, BigInteger.class), rows[i][1]);
+                assertEquals(rs.getBigDecimal(4), ((BigDecimal) rows[i][2]).setScale(20));
+                assertEquals(rs.getObject(5), rows[i][3]);
+                assertEquals(rs.getInt(6), 100 + i);
+            }
+            assertFalse(rs.next());
+        }
+    }
+
+    @DataProvider(name = "metadataUseShowStatements")
+    public Object[][] metadataUseShowStatements() {
+        return new Object[][]{{true}, {false}};
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "metadataUseShowStatements")
+    public void test512BitTypesColumnMetadata(boolean useShowStatements) throws SQLException {
+        if (ClickHouseVersion.of(getServerVersion()).check(WIDE_512_UNSUPPORTED_VERSIONS)) {
+            throw new SkipException("Int512, UInt512 and Decimal512 were introduced in ClickHouse 26.12");
+        }
+
+        String table = "test_512_bit_types_metadata";
+        runQuery("DROP TABLE IF EXISTS " + table);
+        runQuery("CREATE TABLE " + table + " (id Int32, i512 Int512, u512 UInt512, d512 Decimal512(20), "
+                + "d100 Decimal(100, 10)) ORDER BY id");
+        waitForTableOnAllReplicas(table);
+
+        // COLUMN_NAME, DATA_TYPE, TYPE_NAME, COLUMN_SIZE, DECIMAL_DIGITS, NUM_PREC_RADIX
+        Object[][] expected = {
+                {"i512", Types.NUMERIC, "Int512", 64, null, 2},
+                {"u512", Types.NUMERIC, "UInt512", 64, null, 2},
+                {"d512", Types.DECIMAL, "Decimal(153, 20)", 153, 20, 10},
+                {"d100", Types.DECIMAL, "Decimal(100, 10)", 100, 10, 10},
+        };
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.METADATA_USE_SHOW_STATEMENTS.getKey(), String.valueOf(useShowStatements));
+        try (Connection conn = getJdbcConnection(properties);
+                ResultSet rs = conn.getMetaData().getColumns(null, getDatabase(), table, "%")) {
+            assertTrue(rs.next());
+            assertEquals(rs.getString("COLUMN_NAME"), "id");
+            for (Object[] column : expected) {
+                assertTrue(rs.next(), "no metadata for " + column[0]);
+                assertEquals(rs.getString("COLUMN_NAME"), column[0]);
+                assertEquals(rs.getInt("DATA_TYPE"), column[1]);
+                assertEquals(rs.getString("TYPE_NAME"), column[2]);
+                assertEquals(rs.getObject("COLUMN_SIZE"), column[3]);
+                assertEquals(rs.getObject("DECIMAL_DIGITS"), column[4]);
+                assertEquals(rs.getObject("NUM_PREC_RADIX"), column[5]);
+            }
+            assertFalse(rs.next());
+        }
+    }
+
     @Test(groups = { "integration" })
     public void testUnsignedIntegerTypes() throws Exception {
         Random rand = new Random();

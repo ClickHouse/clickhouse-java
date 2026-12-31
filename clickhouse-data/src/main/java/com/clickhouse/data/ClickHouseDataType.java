@@ -132,16 +132,20 @@ public enum ClickHouseDataType implements SQLType {
     Time(LocalDateTime.class, true, false, false, 4, 9, 0, 0, 9, false, 0x32), // 0x33 for Time(Timezone)
     Time64(LocalDateTime.class, true, false, false, 8, 9, 0, 0, 0, false, 0x34), // 0x35 for Time64(P, Timezone)
     QBit(Double.class, true, true, false, 0, 0, 0, 0, 0, false, 0x36),
+    Int512(BigInteger.class, false, true, true, 64, 154, 0, 0, 0, false, 0x39),
+    UInt512(BigInteger.class, false, true, false, 64, 155, 0, 0, 0, false, 0x38),
+    Decimal512(BigDecimal.class, true, false, true, 64, 153, 0, 0, 153, false, 0x3A),
     ;
 
     public static final List<ClickHouseDataType> ORDERED_BY_RANGE_INT_TYPES =
             Collections.unmodifiableList(Arrays.asList(
-                    Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128, Int256, UInt256
+                    Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128, Int256, UInt256,
+                    Int512, UInt512
             ));
 
     public static final List<ClickHouseDataType> ORDERED_BY_RANGE_DECIMAL_TYPES =
             Collections.unmodifiableList(Arrays.asList(
-                    Float32, Float64, Decimal32, Decimal64, Decimal128, Decimal256, Decimal
+                    Float32, Float64, Decimal32, Decimal64, Decimal128, Decimal256, Decimal512, Decimal
             ));
 
     public static Map<Class<?>, Integer> buildVariantMapping(List<ClickHouseDataType> variantDataTypes) {
@@ -185,6 +189,8 @@ public enum ClickHouseDataType implements SQLType {
         // We allow to write short to UInt8 even it may not fit. It is done because we have to allow users to utilize UInt* data types.
         List<Class<?>> allNumberClassesOrderedBySize = Arrays.asList(byte.class, Byte.class, short.class, Short.class, int.class, Integer.class, long.class, Long.class, BigInteger.class);
         Set<Class<?>> setOfAllNumberClasses = Collections.unmodifiableSet(new HashSet<>(allNumberClassesOrderedBySize));
+        map.put(UInt512, setOfAllNumberClasses);
+        map.put(Int512, setOfAllNumberClasses);
         map.put(UInt256, setOfAllNumberClasses);
         map.put(Int256, setOfAllNumberClasses);
         map.put(UInt128, setOfAllNumberClasses);
@@ -205,6 +211,7 @@ public enum ClickHouseDataType implements SQLType {
         map.put(Float32, setOf(float.class, Float.class));
         map.put(BFloat16, setOf(float.class, Float.class));
         map.put(Decimal, setOf(float.class, Float.class, double.class, Double.class, BigDecimal.class));
+        map.put(Decimal512, setOf(float.class, Float.class, double.class, Double.class, BigDecimal.class));
         map.put(Decimal256, setOf(float.class, Float.class, double.class, Double.class, BigDecimal.class));
         map.put(Decimal128, setOf(float.class, Float.class, double.class, Double.class, BigDecimal.class));
         map.put(Decimal64, setOf(float.class, Float.class, double.class, Double.class));

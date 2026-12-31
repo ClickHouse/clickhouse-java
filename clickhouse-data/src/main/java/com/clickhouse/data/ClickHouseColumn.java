@@ -220,6 +220,8 @@ public final class ClickHouseColumn implements Serializable {
             case UInt128:
             case Int256:
             case UInt256:
+            case Int512:
+            case UInt512:
                 column.template = ClickHouseBigIntegerValue.ofNull();
                 break;
             case Float32:
@@ -276,7 +278,9 @@ public final class ClickHouseColumn implements Serializable {
                     column.scale = Integer.parseInt(column.parameters.get(1));
 
                     if (!column.nullable) {
-                        if (column.precision > ClickHouseDataType.Decimal128.getMaxScale()) {
+                        if (column.precision > ClickHouseDataType.Decimal256.getMaxScale()) {
+                            column.estimatedByteLength += ClickHouseDataType.Decimal512.getByteLength();
+                        } else if (column.precision > ClickHouseDataType.Decimal128.getMaxScale()) {
                             column.estimatedByteLength += ClickHouseDataType.Decimal256.getByteLength();
                         } else if (column.precision > ClickHouseDataType.Decimal64.getMaxScale()) {
                             column.estimatedByteLength += ClickHouseDataType.Decimal128.getByteLength();
@@ -293,6 +297,7 @@ public final class ClickHouseColumn implements Serializable {
             case Decimal64:
             case Decimal128:
             case Decimal256:
+            case Decimal512:
                 if (size > 0) {
                     column.scale = Integer.parseInt(column.parameters.get(0));
                 }

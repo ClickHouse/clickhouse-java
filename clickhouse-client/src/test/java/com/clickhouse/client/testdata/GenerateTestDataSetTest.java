@@ -110,6 +110,26 @@ public class GenerateTestDataSetTest {
         Assert.assertEquals(GenerateTestDataSet.getQBitMinServerVersion(type), expected);
     }
 
+    @DataProvider
+    public Object[][] minServerVersions() {
+        return new Object[][] {
+                {"Int256", null},
+                {"Decimal(76, 38)", null},
+                {"QBit(Int8, 5)", "26.7"},
+                {"Int512", "26.12"},
+                {"UInt512", "26.12"},
+                {"Decimal512(76)", "26.12"},
+                {"Decimal(77, 2)", "26.12"},
+                {"Array(Nullable(UInt512))", "26.12"},
+                {"Tuple(QBit(Int8, 5), Int512)", "26.12"},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "minServerVersions")
+    public void testGetMinServerVersion(String type, String expected) {
+        Assert.assertEquals(GenerateTestDataSet.getMinServerVersion(type), expected);
+    }
+
     @Test
     public void testWriteSql() {
         TestDataSet dataSet = TestDataSet.builder()

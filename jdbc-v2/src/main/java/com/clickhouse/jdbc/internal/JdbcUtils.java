@@ -59,12 +59,14 @@ public class JdbcUtils {
         map.put(ClickHouseDataType.Int64, JDBCType.BIGINT);
         map.put(ClickHouseDataType.Int128, JDBCType.NUMERIC);
         map.put(ClickHouseDataType.Int256, JDBCType.NUMERIC);
+        map.put(ClickHouseDataType.Int512, JDBCType.NUMERIC);
         map.put(ClickHouseDataType.UInt8, JDBCType.SMALLINT);
         map.put(ClickHouseDataType.UInt16, JDBCType.INTEGER);
         map.put(ClickHouseDataType.UInt32, JDBCType.BIGINT);
         map.put(ClickHouseDataType.UInt64, JDBCType.NUMERIC);
         map.put(ClickHouseDataType.UInt128, JDBCType.NUMERIC);
         map.put(ClickHouseDataType.UInt256, JDBCType.NUMERIC);
+        map.put(ClickHouseDataType.UInt512, JDBCType.NUMERIC);
         map.put(ClickHouseDataType.Float32, JDBCType.FLOAT);
         map.put(ClickHouseDataType.Float64, JDBCType.DOUBLE);
         map.put(ClickHouseDataType.BFloat16, JDBCType.FLOAT);
@@ -74,6 +76,7 @@ public class JdbcUtils {
         map.put(ClickHouseDataType.Decimal64, JDBCType.DECIMAL);
         map.put(ClickHouseDataType.Decimal128, JDBCType.DECIMAL);
         map.put(ClickHouseDataType.Decimal256, JDBCType.DECIMAL);
+        map.put(ClickHouseDataType.Decimal512, JDBCType.DECIMAL);
         map.put(ClickHouseDataType.String, JDBCType.VARCHAR);
         map.put(ClickHouseDataType.FixedString, JDBCType.VARCHAR);
         map.put(ClickHouseDataType.Enum, JDBCType.VARCHAR);

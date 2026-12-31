@@ -90,6 +90,16 @@ public class RowBinaryFormatSerializer {
         BinaryStreamUtils.writeUnsignedInt128(out, value);
     }
 
+    @SuppressWarnings("deprecation")
+    public void writeInt512(BigInteger value) throws IOException {
+        BinaryStreamUtils.writeInt512(out, value);
+    }
+
+    @SuppressWarnings("deprecation")
+    public void writeUInt512(BigInteger value) throws IOException {
+        BinaryStreamUtils.writeUnsignedInt512(out, value);
+    }
+
     public void writeBool(boolean value) throws IOException {
         BinaryStreamUtils.writeBoolean(out, value);
     }
@@ -120,6 +130,11 @@ public class RowBinaryFormatSerializer {
 
     public void writeDecimal256(BigDecimal value, int scale) throws IOException {
         BinaryStreamUtils.writeDecimal256(out, value, scale);
+    }
+
+    @SuppressWarnings("deprecation")
+    public void writeDecimal512(BigDecimal value, int scale) throws IOException {
+        BinaryStreamUtils.writeDecimal512(out, value, scale);
     }
 
     public void writeString(String value) throws IOException {

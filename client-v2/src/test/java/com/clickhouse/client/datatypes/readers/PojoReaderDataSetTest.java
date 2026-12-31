@@ -134,7 +134,7 @@ public class PojoReaderDataSetTest extends BaseIntegrationTest {
         if (TIME_TYPE.matcher(entry.getType()).find() && serverVersion.check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
         }
-        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
+        String qbitVersion = GenerateTestDataSet.getMinServerVersion(entry.getType());
         if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
             if (trackKnownIssues) {
                 unsupportedQBitTypes.add(entry.getType());

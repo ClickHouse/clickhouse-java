@@ -225,6 +225,8 @@ public class MetadataTests extends BaseIntegrationTest {
                 return "Decimal128(4)";
             case "Decimal256":
                 return "Decimal256(5)";
+            case "Decimal512":
+                return "Decimal512(6)";
             case "DateTime":
                 return "DateTime";
             case "DateTime32":

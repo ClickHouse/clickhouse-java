@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.TimeZone;
 import java.util.UUID;
 
@@ -1962,5 +1963,77 @@ public class BinaryStreamUtilsTest {
         BinaryStreamUtils.writeVarInt(out, 128);
         Assert.assertEquals(out.toByteArray(), new byte[] { (byte) -128, (byte) 1 });
         Assert.assertEquals(BinaryStreamUtils.readVarInt(generateInput(-128, 1)), 128);
+    }
+
+    @DataProvider(name = "wideDecimals")
+    private Object[][] wideDecimals() {
+        return new Object[][] {
+                {76, 2, new BigDecimal(BigInteger.TEN.pow(76).subtract(BigInteger.ONE), 2), 32},
+                {77, 0, new BigDecimal(BigInteger.TEN.pow(76)), 64},
+                {100, 10, new BigDecimal(BigInteger.TEN.pow(100).subtract(BigInteger.ONE), 10), 64},
+                {153, 76, new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE).negate(), 76), 64},
+                {153, 100, new BigDecimal(BigInteger.ONE.negate(), 100), 64},
+                {153, 153, new BigDecimal(BigInteger.TEN.pow(153).subtract(BigInteger.ONE), 153), 64},
+                {153, 2, new BigDecimal("-1.50"), 64},
+        };
+    }
+
+    @Test(dataProvider = "wideDecimals", groups = { "unit" })
+    public void testReadWriteWideDecimal(int precision, int scale, BigDecimal value, int byteLength)
+            throws IOException {
+        byte[] bytes = getWrittenBytes(o -> {
+            BinaryStreamUtils.writeInt32(o, -7);
+            BinaryStreamUtils.writeDecimal(o, value, precision, scale);
+            BinaryStreamUtils.writeInt32(o, 42);
+        });
+        Assert.assertEquals(bytes.length, 4 + byteLength + 4);
+        ClickHouseInputStream input = ClickHouseInputStream.of(new ByteArrayInputStream(bytes));
+        Assert.assertEquals(BinaryStreamUtils.readInt32(input), -7);
+        Assert.assertEquals(BinaryStreamUtils.readDecimal(input, precision, scale), value);
+        Assert.assertEquals(BinaryStreamUtils.readInt32(input), 42);
+    }
+
+    @Test(groups = { "unit" })
+    public void testDecimal512ScaleOutOfRange() {
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> BinaryStreamUtils.readDecimal512(generateInput(new byte[64]), 154));
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> getWrittenBytes(o -> BinaryStreamUtils.writeDecimal512(o, BigDecimal.ZERO, 154)));
+    }
+
+    @Test(groups = { "unit" })
+    public void testReadWriteInt512() throws IOException {
+        BigInteger int512Min = BigInteger.ONE.shiftLeft(511).negate();
+        BigInteger int512Max = BigInteger.ONE.shiftLeft(511).subtract(BigInteger.ONE);
+        BigInteger uint512Max = BigInteger.ONE.shiftLeft(512).subtract(BigInteger.ONE);
+        byte[] minBytes = new byte[64];
+        minBytes[63] = (byte) 0x80;
+        Assert.assertEquals(getWrittenBytes(o -> BinaryStreamUtils.writeInt512(o, int512Min)), minBytes);
+        byte[] minusOneBytes = new byte[64];
+        Arrays.fill(minusOneBytes, (byte) 0xFF);
+        Assert.assertEquals(getWrittenBytes(o -> BinaryStreamUtils.writeInt512(o, BigInteger.valueOf(-1))),
+                minusOneBytes);
+
+        byte[] bytes = getWrittenBytes(o -> {
+            BinaryStreamUtils.writeInt32(o, -7);
+            BinaryStreamUtils.writeInt512(o, int512Min);
+            BinaryStreamUtils.writeInt512(o, int512Max);
+            BinaryStreamUtils.writeInt512(o, BigInteger.valueOf(-1));
+            BinaryStreamUtils.writeUnsignedInt512(o, uint512Max);
+            BinaryStreamUtils.writeInt32(o, 42);
+        });
+        Assert.assertEquals(bytes.length, 4 + 4 * 64 + 4);
+        ClickHouseInputStream input = ClickHouseInputStream.of(new ByteArrayInputStream(bytes));
+        Assert.assertEquals(BinaryStreamUtils.readInt32(input), -7);
+        Assert.assertEquals(BinaryStreamUtils.readInt512(input), int512Min);
+        Assert.assertEquals(BinaryStreamUtils.readInt512(input), int512Max);
+        Assert.assertEquals(BinaryStreamUtils.readInt512(input), BigInteger.valueOf(-1));
+        Assert.assertEquals(BinaryStreamUtils.readUnsignedInt512(input), uint512Max);
+        Assert.assertEquals(BinaryStreamUtils.readInt32(input), 42);
+
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> getWrittenBytes(o -> BinaryStreamUtils.writeInt512(o, int512Max.add(BigInteger.ONE))));
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> getWrittenBytes(o -> BinaryStreamUtils.writeUnsignedInt512(o, BigInteger.valueOf(-1))));
     }
 }

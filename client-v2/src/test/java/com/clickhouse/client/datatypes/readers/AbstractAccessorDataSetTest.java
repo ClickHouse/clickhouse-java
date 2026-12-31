@@ -59,7 +59,7 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
     private static final Set<String> TABLES_TO_DROP = new HashSet<>();
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
-    /** QBit types that the server version does not have: they count as read for the known issue check */
+    /** types that the server version does not have, for example QBit: they count as read for the known issue check */
     private final Set<String> unsupportedQBitTypes = ConcurrentHashMap.newKeySet();
     private final Set<KnownIssue> matchedIssues = ConcurrentHashMap.newKeySet();
 
@@ -152,7 +152,7 @@ public abstract class AbstractAccessorDataSetTest extends BaseIntegrationTest {
         if (TIME_TYPE.matcher(type).find() && serverVersion.check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
         }
-        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(type);
+        String qbitVersion = GenerateTestDataSet.getMinServerVersion(type);
         if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
             unsupportedQBitTypes.add(type);
             throw new SkipException(type + " requires ClickHouse " + qbitVersion + "+");

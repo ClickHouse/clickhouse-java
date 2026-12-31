@@ -76,8 +76,9 @@ values: the column with most values wins and other columns repeat their values c
 
 Supported types:
 
-- `Int8`..`Int256`, `UInt8`..`UInt256`, `Float32`, `Float64`, `BFloat16`, `Bool`
-- `Decimal(P[, S])`, `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)`
+- `Int8`..`Int512`, `UInt8`..`UInt512`, `Float32`, `Float64`, `BFloat16`, `Bool`
+- `Decimal(P[, S])`, `Decimal32(S)`, `Decimal64(S)`, `Decimal128(S)`, `Decimal256(S)`, `Decimal512(S)` (the 512-bit types,
+  and a `Decimal` with a precision above 76, need ClickHouse 26.12+, see `GenerateTestDataSet.getMinServerVersion`)
 - `String`, `FixedString(N)`, `BinaryString` (not a ClickHouse type: a `String` column with arbitrary bytes)
 - `Date`, `Date32`, `Time`, `Time64(P)`, `DateTime[('tz')]`, `DateTime64(P[, 'tz'])` (timezone defaults to `UTC`)
 - `IPv4`, `IPv6`, `UUID`, `Enum8`, `Enum16` (with built-in constants), `Enum8All`, `Enum8Single`, `Enum8Unsorted`, `Enum16Many`, `EnumNearMax8`, `EnumNearMax16`, or `Enum('a' = 1, ...)` / `Enum8('a' = 1, ...)` / `Enum16('a' = 1, ...)`
@@ -116,9 +117,9 @@ has two files with the same rows:
   reads or writes the values.
 
 The TSV text follows the server defaults, for example `output_format_decimal_trailing_zeros = 0`, and was
-verified with ClickHouse 26.10. Older versions write some values differently, for example 25.8 and 26.3 write
-`DateTime64` values after 2299 in a non-UTC timezone with a wrong offset. In Java the same text is available
-from `TestDataSet.getTsv()`.
+verified with ClickHouse 26.10 (the data sets of the 512-bit types with ClickHouse 26.12). Older versions write
+some values differently, for example 25.8 and 26.3 write `DateTime64` values after 2299 in a non-UTC timezone
+with a wrong offset. In Java the same text is available from `TestDataSet.getTsv()`.
 
 In `.sql` files floats are written as their bits, for example `reinterpretAsFloat64(toUInt64(4607182418800017408))`
 for `1`, and maps with the `map()` function: older ClickHouse versions parse float literals inexactly, so this is

@@ -365,6 +365,7 @@ public class DataTypeGeneratorsTest {
         Assert.expectThrows(IllegalArgumentException.class,
                 () -> TestDataSet.builder().column(TestDataSet.ID_COLUMN, int8()));
         Assert.expectThrows(IllegalArgumentException.class, () -> decimal(10, 11));
+        Assert.expectThrows(IllegalArgumentException.class, () -> decimal(154, 2));
         Assert.expectThrows(IllegalArgumentException.class, () -> dateTime64(10, "UTC"));
         Assert.expectThrows(IllegalArgumentException.class, () -> interval("Century"));
         Assert.expectThrows(IllegalArgumentException.class, DataTypeGenerators::variant);
