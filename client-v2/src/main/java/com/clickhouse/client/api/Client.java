@@ -1234,10 +1234,19 @@ public class Client implements AutoCloseable {
          * Specifies whether to use Bearer Authentication and what token to use.
          * The token will be sent as is, so it should be encoded before passing to this method.
          *
-         * @param bearerToken - token to use (without {@code Bearer} prefix)
+         * @param bearerToken - token to use (without {@code Bearer} prefix); {@code null} removes the bearer token
+         *                    that was set before
          * @return same instance of the builder
          */
         public Builder useBearerTokenAuth(String bearerToken) {
+            if (bearerToken == null) {
+                String accessToken = this.configuration.get(ClientConfigProperties.ACCESS_TOKEN.getKey());
+                // An access token of another type is not a bearer token, so it is kept
+                if (accessToken != null && accessToken.startsWith(CredentialsManager.AUTH_HEADER_BEARER_PREFIX)) {
+                    this.configuration.remove(ClientConfigProperties.ACCESS_TOKEN.getKey());
+                }
+                return this;
+            }
             // Most JWT libraries (https://jwt.io/libraries?language=Java) compact tokens in proper way
             // Bearer token in subset of access token
             setAccessToken(CredentialsManager.AUTH_HEADER_BEARER_PREFIX + bearerToken);
@@ -1476,6 +1485,11 @@ public class Client implements AutoCloseable {
             // Check timezone settings
             String useTimeZoneValue = this.configuration.get(ClientConfigProperties.USE_TIMEZONE.getKey());
             String serverTimeZoneValue = this.configuration.get(ClientConfigProperties.SERVER_TIMEZONE.getKey());
+            // A null value in setOption() removes the key, also the default value set by the constructor
+            this.configuration.putIfAbsent(ClientConfigProperties.USE_SERVER_TIMEZONE.getKey(),
+                    ClientConfigProperties.USE_SERVER_TIMEZONE.getDefaultValue());
+            this.configuration.putIfAbsent(ClientConfigProperties.ASYNC_OPERATIONS.getKey(),
+                    ClientConfigProperties.ASYNC_OPERATIONS.getDefaultValue());
             boolean useServerTimeZone = MapUtils.getFlag(this.configuration, ClientConfigProperties.USE_SERVER_TIMEZONE.getKey());
             if (useTimeZoneValue != null) {
                 if (useServerTimeZone) {
