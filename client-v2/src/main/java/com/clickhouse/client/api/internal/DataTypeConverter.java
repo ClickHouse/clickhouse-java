@@ -26,6 +26,8 @@ import java.util.Date;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Class designed to convert different data types to Java objects.
@@ -335,8 +337,46 @@ public class DataTypeConverter {
             return DataTypeUtils.TIME_WITH_NANOS_FORMATTER.format((LocalTime) value);
         }
         // Other scalars have no escapable characters and are read verbatim by the server, so they
-        // are passed through unquoted (e.g. Date, numbers, Identifier).
+        // are passed through unquoted (e.g. Date, numbers).
         return String.valueOf(value);
+    }
+
+    /**
+     * Same as {@link #convertParameterToString(Object)}, but a {@code String} bound to an
+     * {@code {name:Identifier}} placeholder is returned unchanged: the server takes an identifier as is,
+     * so an escape sequence would become part of the name.
+     *
+     * @param name     parameter name
+     * @param value    parameter value, may be {@code null}
+     * @param sqlQuery query that contains the placeholders
+     * @return the formatted {@code param_<name>} value
+     */
+    public String convertParameterToString(String name, Object value, String sqlQuery) {
+        String formatted = convertParameterToString(value);
+        if (value instanceof CharSequence) {
+            String raw = value.toString();
+            if (!raw.equals(formatted) && isIdentifierParameter(name, sqlQuery)) {
+                return raw;
+            }
+        }
+        return formatted;
+    }
+
+    /**
+     * Checks that {@code name} is used in {@code sqlQuery} and only with the type {@code Identifier}. The query is
+     * not parsed, so a match can be inside a literal or a comment. A name that also has another type is therefore not
+     * an identifier, and its value keeps the escaping.
+     */
+    private static boolean isIdentifierParameter(String name, String sqlQuery) {
+        Matcher placeholder = Pattern.compile("\\{\\s*" + Pattern.quote(name) + "\\s*:([^}]*)}").matcher(sqlQuery);
+        boolean found = false;
+        while (placeholder.find()) {
+            if (!"Identifier".equals(placeholder.group(1).trim())) {
+                return false;
+            }
+            found = true;
+        }
+        return found;
     }
 
     /**
@@ -348,8 +388,8 @@ public class DataTypeConverter {
      * {@code BAD_QUERY_PARAMETER}). Every other byte - carriage return, NUL, the single quote, UTF-8
      * multi-byte sequences, etc. - is read verbatim by the server, so it is emitted unchanged.
      * Escaping only this minimal set leaves a value that needs no escaping completely untouched, so
-     * {@code Identifier} values (which the server backtick-escapes itself) and pre-formatted
-     * {@code Array}/{@code Map} literals passed as a {@code String} still round-trip.
+     * pre-formatted {@code Array}/{@code Map} literals passed as a {@code String} still round-trip.
+     * An {@code Identifier} is not escaped, see {@link #convertParameterToString(String, Object, String)}.
      */
     private String escapeStringParameter(CharSequence value) {
         final int len = value.length();

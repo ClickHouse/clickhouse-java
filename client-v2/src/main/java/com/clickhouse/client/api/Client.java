@@ -2075,7 +2075,7 @@ public class Client implements AutoCloseable {
             Map<String, String> formattedParams = new LinkedHashMap<>();
             for (Map.Entry<String, Object> param : queryParams.entrySet()) {
                 formattedParams.put(param.getKey(),
-                        DataTypeConverter.INSTANCE.convertParameterToString(param.getValue()));
+                        DataTypeConverter.INSTANCE.convertParameterToString(param.getKey(), param.getValue(), sqlQuery));
             }
             requestSettings.setOption(HttpAPIClientHelper.KEY_STATEMENT_PARAMS, formattedParams);
         }

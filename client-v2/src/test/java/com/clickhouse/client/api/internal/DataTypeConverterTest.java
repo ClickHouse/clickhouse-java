@@ -421,6 +421,34 @@ public class DataTypeConverterTest {
         assertEquals(new DataTypeConverter().convertParameterToString(value), expected);
     }
 
+    @DataProvider(name = "identifierParameters")
+    private Object[][] identifierParameters() {
+        String raw = "a\\b\tc\nd";
+        String escaped = "a\\\\b\\tc\\nd";
+        return new Object[][] {
+                {"SELECT 1 AS {p:Identifier}", raw, raw},
+                {"SELECT 1 AS { p : Identifier }", raw, raw},
+                {"SELECT {p:Identifier} FROM t ORDER BY {p:Identifier}", raw, raw},
+                {"SELECT {q:String} AS {p:Identifier}", raw, raw},
+                {"SELECT 1 AS {p:Identifier}", "plain", "plain"},
+
+                {"SELECT {p:String}", raw, escaped},
+                {"SELECT {p:String} AS {q:Identifier}", raw, escaped},
+                {"SELECT {pp:Identifier}, {p:String}", raw, escaped},
+                {"SELECT '{p:Identifier}', {p:String}", raw, escaped},
+                {"SELECT {p:LowCardinality(Nullable(String))}", raw, escaped},
+                {"SELECT 1", raw, escaped},
+
+                {"SELECT 1 AS {p:Identifier}", null, "\\N"},
+                {"SELECT {p:Array(String)}", Collections.singletonList("a\\b"), "['a\\\\b']"},
+        };
+    }
+
+    @Test(dataProvider = "identifierParameters")
+    public void testConvertIdentifierParameterToString(String sqlQuery, Object value, String expected) {
+        assertEquals(new DataTypeConverter().convertParameterToString("p", value, sqlQuery), expected);
+    }
+
     @Test
     public void testConvertDeeplyNestedParameterDoesNotOverflow() {
         // convertParameterContainer uses an explicit work stack (not recursion), so a deeply nested
