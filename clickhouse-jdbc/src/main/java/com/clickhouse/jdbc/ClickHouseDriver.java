@@ -12,8 +12,8 @@ import java.util.Properties;
 @Deprecated
 public class ClickHouseDriver implements java.sql.Driver {
     private static final Logger log = LoggerFactory.getLogger(ClickHouseDriver.class);
-    private java.sql.Driver driver;
-    private boolean urlFlagSent;
+    private volatile java.sql.Driver v1Driver;
+    private volatile java.sql.Driver v2Driver;
 
     static {
         load();
@@ -21,8 +21,6 @@ public class ClickHouseDriver implements java.sql.Driver {
 
     public ClickHouseDriver() {
         log.debug("ClickHouse JDBC driver version: {}", ClickHouseDriver.class.getPackage().getImplementationVersion());
-        urlFlagSent = false;
-        this.driver = getDriver(null);
     }
 
     public static void load() {
@@ -56,8 +54,6 @@ public class ClickHouseDriver implements java.sql.Driver {
         }
 
         if (url != null && url.contains("clickhouse.jdbc.v")) {
-            urlFlagSent = true;
-
             if (url.contains("clickhouse.jdbc.v1=true")) {
                 log.debug("V1 driver is requested through URL.");
                 return false;
@@ -74,19 +70,38 @@ public class ClickHouseDriver implements java.sql.Driver {
     }
 
 
-    private java.sql.Driver getDriver(String url) {
-        if (urlFlagSent && driver != null) {// if the URL flag was sent, we don't need to check the URL again
-            return driver;
-        }
+    // Selects the driver for each URL: the instance registered in DriverManager is shared by all connections.
+    java.sql.Driver getDriver(String url) {
+        return isV2(url) ? getV2Driver() : getV1Driver();
+    }
 
-        if (isV2(url)) {
-            log.debug("v2 driver");
-            driver = new com.clickhouse.jdbc.Driver();
-        } else {
-            log.debug("v1 driver");
-            driver = new DriverV1();
+    private java.sql.Driver getV2Driver() {
+        java.sql.Driver driver = v2Driver;
+        if (driver == null) {
+            synchronized (this) {
+                driver = v2Driver;
+                if (driver == null) {
+                    log.debug("v2 driver");
+                    driver = new com.clickhouse.jdbc.Driver();
+                    v2Driver = driver;
+                }
+            }
         }
+        return driver;
+    }
 
+    private java.sql.Driver getV1Driver() {
+        java.sql.Driver driver = v1Driver;
+        if (driver == null) {
+            synchronized (this) {
+                driver = v1Driver;
+                if (driver == null) {
+                    log.debug("v1 driver");
+                    driver = new DriverV1();
+                    v1Driver = driver;
+                }
+            }
+        }
         return driver;
     }
 
@@ -110,21 +125,21 @@ public class ClickHouseDriver implements java.sql.Driver {
 
     @Override
     public int getMajorVersion() {
-        return driver.getMajorVersion();
+        return getDriver(null).getMajorVersion();
     }
 
     @Override
     public int getMinorVersion() {
-        return driver.getMinorVersion();
+        return getDriver(null).getMinorVersion();
     }
 
     @Override
     public boolean jdbcCompliant() {
-        return driver.jdbcCompliant();
+        return getDriver(null).jdbcCompliant();
     }
 
     @Override
     public java.util.logging.Logger getParentLogger() throws SQLFeatureNotSupportedException {
-        return driver.getParentLogger();
+        return getDriver(null).getParentLogger();
     }
 }
