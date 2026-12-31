@@ -20,6 +20,7 @@ import java.sql.Ref;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.sql.Time;
 import java.sql.Timestamp;
@@ -188,7 +189,20 @@ public class DetachedResultSetTest extends JdbcIntegrationTest {
             };
 
             for (Assert.ThrowingRunnable op : rsUnsupportedMethods) {
-                op.run();
+                Assert.assertThrows(SQLFeatureNotSupportedException.class, op);
+            }
+
+            // With jdbc_ignore_unsupported_values the same calls are ignored instead of throwing,
+            // matching ResultSetImpl.
+            try (ResultSet srcRs2 = stmt.executeQuery("SELECT 1")) {
+                ResultSet lenientRs = DetachedResultSet.createFromResultSet(srcRs2, defaultCalendar,
+                        Collections.emptyList(), true);
+                Assert.assertFalse(lenientRs.first());
+                Assert.assertFalse(lenientRs.last());
+                lenientRs.beforeFirst();
+                lenientRs.updateString(1, "test");
+                lenientRs.insertRow();
+                Assert.assertEquals(lenientRs.getCursorName(), "");
             }
         }
     }

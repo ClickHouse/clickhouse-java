@@ -96,7 +96,7 @@ final class ShowStatementsMetaData {
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
         }
-        return DetachedResultSet.createFromRecords(records, GET_SCHEMAS_COLUMNS, connection.getDefaultCalendar());
+        return DetachedResultSet.createFromRecords(records, GET_SCHEMAS_COLUMNS, connection.getDefaultCalendar(), connection.getJdbcConfig().isIgnoreUnsupportedRequests());
     }
 
     /**
@@ -128,7 +128,7 @@ final class ShowStatementsMetaData {
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
         }
-        return DetachedResultSet.createFromRecords(records, GET_TABLES_COLUMNS, connection.getDefaultCalendar());
+        return DetachedResultSet.createFromRecords(records, GET_TABLES_COLUMNS, connection.getDefaultCalendar(), connection.getJdbcConfig().isIgnoreUnsupportedRequests());
     }
 
     /**
@@ -153,7 +153,7 @@ final class ShowStatementsMetaData {
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
         }
-        return DetachedResultSet.createFromRecords(records, GET_COLUMNS_COLUMNS, connection.getDefaultCalendar());
+        return DetachedResultSet.createFromRecords(records, GET_COLUMNS_COLUMNS, connection.getDefaultCalendar(), connection.getJdbcConfig().isIgnoreUnsupportedRequests());
     }
 
     /**

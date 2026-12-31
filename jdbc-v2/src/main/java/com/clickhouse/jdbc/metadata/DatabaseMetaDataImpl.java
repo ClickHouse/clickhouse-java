@@ -1068,7 +1068,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
             stmt.setString(1, (schemaPattern == null ? "%" : schemaPattern));
             stmt.setString(2, (tableNamePattern == null ? "%" : tableNamePattern));
             try (ResultSet rs = stmt.executeQuery()) {
-                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_TABLES_MUTATORS);
+                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_TABLES_MUTATORS,
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
             }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
@@ -1128,7 +1129,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
         try (PreparedStatement stmt = prepareStatement("SELECT arrayJoin(?) AS TABLE_TYPE ORDER BY TABLE_TYPE")) {
             stmt.setObject(1, TABLE_TYPES_SQL_ARRAY);
             try (ResultSet rs = stmt.executeQuery()) {
-                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList());
+                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList(),
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
             }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
@@ -1178,7 +1180,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
                 " AND name LIKE " + SQLUtils.enquoteLiteral(columnNamePattern == null ? "%" : columnNamePattern) +
                 " ORDER BY TABLE_SCHEM, TABLE_NAME, ORDINAL_POSITION";
         try (Statement statement = createStatement(); ResultSet rs = statement.executeQuery(sql)) {
-            return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_COLUMNS_RS_MUTATORS);
+            return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_COLUMNS_RS_MUTATORS,
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
         }
@@ -1311,7 +1314,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
                 stmt.setString(1, schema == null ? "%" : schema);
                 stmt.setString(2, table == null ? "%" : table);
                 try (ResultSet rs = stmt.executeQuery()) {
-                    return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList());
+                    return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList(),
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
                 }
             }
         } catch (Exception e) {
@@ -1398,7 +1402,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
     @SuppressWarnings({"squid:S2095"})
     public ResultSet getTypeInfo() throws SQLException {
         try (Statement stmt = createStatement(); ResultSet rs = stmt.executeQuery(DATA_TYPE_INFO_SQL)) {
-            return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_TYPE_INFO_MUTATORS);
+            return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), GET_TYPE_INFO_MUTATORS,
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
         }
@@ -1866,7 +1871,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
         try (PreparedStatement stmt = prepareStatement(sql)) {
             stmt.setString(1, schemaPattern == null ? "%" : schemaPattern);
             try (ResultSet rs = stmt.executeQuery()) {
-                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList());
+                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList(),
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
             }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
@@ -1922,7 +1928,8 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
         try (PreparedStatement stmt = prepareStatement(sql)) {
             stmt.setString(1, functionNamePattern == null ? "%" : functionNamePattern);
             try (ResultSet rs = stmt.executeQuery()) {
-                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList());
+                return DetachedResultSet.createFromResultSet(rs, connection.getDefaultCalendar(), Collections.emptyList(),
+                        connection.getJdbcConfig().isIgnoreUnsupportedRequests());
             }
         } catch (Exception e) {
             throw ExceptionUtils.toSqlState(e);
