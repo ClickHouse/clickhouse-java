@@ -497,6 +497,58 @@ public class StatementTest extends JdbcIntegrationTest {
         }
     }
 
+    @DataProvider(name = "asyncQueryTimeoutDP")
+    public static Object[][] asyncQueryTimeoutDP() {
+        return new Object[][] {{false}, {true}};
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "asyncQueryTimeoutDP")
+    public void testAsyncQueryTimeoutReleasesConnection(boolean executeUpdate) throws Exception {
+        final int maxOpenConnections = 2;
+        Properties config = new Properties();
+        config.setProperty(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), "true");
+        config.setProperty(ClientConfigProperties.HTTP_MAX_OPEN_CONNECTIONS.getKey(), String.valueOf(maxOpenConnections));
+        final String marker = "async_timeout_" + UUID.randomUUID().toString().replace('-', '_');
+        // Runs for about 2 seconds and sends its only row at the end, after the client timeout.
+        final String query = "SELECT count() FROM numbers(20) WHERE sleepEachRow(0.1) = 0"
+                + " SETTINGS max_block_size = 1, log_comment = '" + marker + "'";
+        try (Connection conn = getJdbcConnection(config); Statement stmt = conn.createStatement()) {
+            stmt.setQueryTimeout(1);
+            for (int i = 0; i <= maxOpenConnections; i++) {
+                expectThrows(SQLTimeoutException.class, () -> {
+                    if (executeUpdate) {
+                        stmt.executeUpdate(query);
+                    } else {
+                        stmt.executeQuery(query).close();
+                    }
+                });
+            }
+
+            try (Connection monitor = getJdbcConnection(); Statement monitorStmt = monitor.createStatement()) {
+                long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(30);
+                while (true) {
+                    try (ResultSet rs = monitorStmt.executeQuery("SELECT count() FROM system.processes"
+                            + " WHERE query LIKE '%" + marker + "%' AND query NOT LIKE '%system.processes%'")) {
+                        assertTrue(rs.next());
+                        if (rs.getInt(1) == 0) {
+                            break;
+                        }
+                    }
+                    assertTrue(System.currentTimeMillis() < deadline, "Timed out queries did not finish on the server");
+                    Thread.sleep(200);
+                }
+            }
+
+            stmt.setQueryTimeout(0);
+            for (int i = 0; i <= maxOpenConnections; i++) {
+                try (ResultSet rs = stmt.executeQuery("SELECT 1")) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getInt(1), 1);
+                }
+            }
+        }
+    }
+
     @Test(groups = {"integration"})
     public void testExecuteQueryTimeoutServerTimeout() throws Exception {
 
