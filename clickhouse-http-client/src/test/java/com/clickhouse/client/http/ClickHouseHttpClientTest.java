@@ -1,6 +1,7 @@
 package com.clickhouse.client.http;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -215,6 +216,40 @@ public class ClickHouseHttpClientTest extends ClientIntegrationTest {
                 Assert.assertEquals(resp.firstRecord().getValue(0).asInteger(), 1);
             }
         }
+    }
+
+    @Test(groups = "integration", dataProvider = "externalTableContentTypeHeaders")
+    public void testCustomContentTypeWithExternalTable(HttpConnectionProvider provider, String clientHeaders,
+            String requestHeaders) throws ClickHouseException {
+        Map<ClickHouseOption, Serializable> options = new HashMap<>(getClientOptions());
+        options.put(ClickHouseHttpOption.CONNECTION_PROVIDER, provider);
+        options.put(ClickHouseHttpOption.CUSTOM_HEADERS, clientHeaders);
+        ClickHouseExternalTable table = ClickHouseExternalTable.builder().name("ext").columns("x Int32")
+                .content(new ByteArrayInputStream("1\n2\n3\n".getBytes(StandardCharsets.US_ASCII)))
+                .format(ClickHouseFormat.TabSeparated).build();
+        try (ClickHouseClient client = ClickHouseClient.builder().options(options)
+                .nodeSelector(ClickHouseNodeSelector.of(ClickHouseProtocol.HTTP)).build()) {
+            ClickHouseRequest<?> request = client.read(getServer())
+                    .format(ClickHouseFormat.RowBinaryWithNamesAndTypes)
+                    .external(table)
+                    .query("select sum(x) from ext");
+            if (requestHeaders != null) {
+                request.option(ClickHouseHttpOption.CUSTOM_HEADERS, requestHeaders);
+            }
+            try (ClickHouseResponse response = request.executeAndWait()) {
+                Assert.assertEquals(response.firstRecord().getValue(0).asLong(), 6L);
+            }
+        }
+    }
+
+    @DataProvider(name = "externalTableContentTypeHeaders")
+    protected Object[][] getExternalTableContentTypeHeaders() {
+        List<Object[]> args = new ArrayList<>();
+        for (HttpConnectionProvider provider : HttpConnectionProvider.values()) {
+            args.add(new Object[] { provider, "Content-Type=text/plain", null });
+            args.add(new Object[] { provider, "Content-Type=text/plain", "content-type=text/plain; charset=utf-8" });
+        }
+        return args.toArray(new Object[0][]);
     }
 
     @Test(groups = "integration")
