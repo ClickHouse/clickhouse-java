@@ -1967,6 +1967,36 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" }, dataProvider = "testNestedTypeWithQuotedNames_dp")
+    public void testNestedTypeWithQuotedNames(String name) throws SQLException {
+        Tuple[] nested = new Tuple[] { new Tuple((byte) 1, "x"), new Tuple((byte) 2, null) };
+
+        try (Connection conn = getJdbcConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT [(1, 'x'), (2, NULL)]::Nested(" + name
+                     + " Int8, c Nullable(String)) AS n, 100::Int32 AS tail")) {
+            assertTrue(rs.next());
+            assertNestedEquals(rs.getArray("n"), nested);
+            try (ResultSet ars = rs.getArray("n").getResultSet()) {
+                assertEquals(ars.getMetaData().getColumnTypeName(2), "Tuple(" + name + " Int8, c Nullable(String))");
+            }
+            assertEquals(rs.getInt("tail"), 100);
+            assertFalse(rs.next());
+        }
+    }
+
+    @DataProvider
+    public Object[][] testNestedTypeWithQuotedNames_dp() {
+        return new Object[][] {
+                {"ab"},
+                {"`a b`"},
+                {"`x Int8, y`"},
+                {"`a)b`"},
+                {"`a\\`b`"},
+                {"`a\\\\b`"},
+        };
+    }
+
     private static void assertNestedEquals(Array nestedColumn, Tuple[] expected) throws SQLException {
         // getArray() yields one element per nested row, each an Object[] of the tuple field values.
         Object[] rows = (Object[]) nestedColumn.getArray();

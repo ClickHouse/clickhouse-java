@@ -1,5 +1,6 @@
 package com.clickhouse.jdbc.types;
 
+import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.data_formats.internal.ValueConverters;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
@@ -99,7 +100,7 @@ public class ArrayResultSet implements ResultSet {
                 if (i > 0) {
                     tupleType.append(", ");
                 }
-                tupleType.append(field.getColumnName()).append(' ').append(field.getOriginalTypeName());
+                BinaryStreamReader.appendIdentifier(tupleType, field.getColumnName()).append(' ').append(field.getOriginalTypeName());
             }
             tupleType.append(')');
             return ClickHouseColumn.of(VALUE_COLUMN, tupleType.toString());
