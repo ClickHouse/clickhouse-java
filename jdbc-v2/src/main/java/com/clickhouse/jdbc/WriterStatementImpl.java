@@ -495,13 +495,13 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, DataTypeUtils.toLocalDate(x, cal.getTimeZone()));
+        writer.setValue(parameterIndex, DataTypeUtils.toLocalDate(x, (cal == null ? defaultCalendar : cal).getTimeZone()));
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
-        LocalTime value = DataTypeUtils.toLocalTime(x, cal.getTimeZone());
+        LocalTime value = DataTypeUtils.toLocalTime(x, (cal == null ? defaultCalendar : cal).getTimeZone());
         ClickHouseColumn column = timeColumn(parameterIndex);
         writer.setValue(parameterIndex, column == null ? value : timeTicks(column, value));
     }
@@ -550,7 +550,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         ensureOpen();
-        writer.setDateTime(parameterIndex, DataTypeUtils.toLocalDateTime(x, cal.getTimeZone()));
+        writer.setDateTime(parameterIndex, DataTypeUtils.toLocalDateTime(x, (cal == null ? defaultCalendar : cal).getTimeZone()));
     }
 
     @Override
