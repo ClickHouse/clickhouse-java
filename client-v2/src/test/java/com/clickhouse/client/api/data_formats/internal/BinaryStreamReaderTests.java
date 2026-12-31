@@ -4,12 +4,18 @@ import com.clickhouse.client.api.ClientException;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.format.BinaryStreamUtils;
+import com.sun.management.ThreadMXBean;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -430,6 +436,116 @@ public class BinaryStreamReaderTests {
         Assert.assertEquals(reader.readValue(ClickHouseColumn.of("guard", "Int32")), Integer.valueOf(4242));
     }
 
+    @DataProvider(name = "truncatedHugeStringLengths")
+    public static Object[][] truncatedHugeStringLengths() {
+        return new Object[][] {
+                {Integer.MAX_VALUE},
+                {1 << 30},
+        };
+    }
+
+    @Test(dataProvider = "truncatedHugeStringLengths")
+    public void testTruncatedHugeStringReadThrowsEofWithoutLargeAllocation(int claimedLength) throws Exception {
+        ByteArrayOutputStream prefixedOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(prefixedOut, claimedLength);
+        prefixedOut.write(new byte[] {'a', 'b'});
+        byte[] prefixed = prefixedOut.toByteArray();
+        byte[] truncatedPayload = new byte[] {'a', 'b'};
+
+        assertBoundedAllocation(() -> Assert.expectThrows(EOFException.class,
+                () -> BinaryStreamReader.readNBytes(new ByteArrayInputStream(truncatedPayload), claimedLength)));
+        assertBoundedAllocation(() -> Assert.expectThrows(EOFException.class,
+                () -> BinaryStreamReader.readString(new ByteArrayInputStream(prefixed))));
+        assertBoundedAllocation(() -> Assert.expectThrows(EOFException.class,
+                () -> binaryReader(prefixed).readString()));
+        assertBoundedAllocation(() -> Assert.expectThrows(EOFException.class,
+                () -> binaryReader(prefixed).readStringValue()));
+
+        ClickHouseColumn fixedStringColumn = ClickHouseColumn.of("s", "FixedString(" + claimedLength + ")");
+        assertBoundedAllocation(() -> Assert.expectThrows(EOFException.class,
+                () -> binaryReader(truncatedPayload).readValue(fixedStringColumn)));
+        assertBoundedAllocation(() -> Assert.expectThrows(EOFException.class,
+                () -> binaryReader(truncatedPayload, true).readValue(fixedStringColumn)));
+    }
+
+    @DataProvider(name = "stringReadLengths")
+    public static Object[][] stringReadLengths() {
+        return new Object[][] {
+                {0},
+                {5},
+                {1024},
+                {1025},
+                {65536},
+                {65537},
+                {200000},
+        };
+    }
+
+    @Test(dataProvider = "stringReadLengths")
+    public void testReadStringAndBytesAcrossSizeBoundaries(int length) throws Exception {
+        byte[] payload = new byte[length];
+        for (int i = 0; i < length; i++) {
+            payload[i] = (byte) ('a' + (i % 26));
+        }
+        String expected = new String(payload, StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream prefixedOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(prefixedOut, length);
+        prefixedOut.write(payload);
+        BinaryStreamUtils.writeInt32(prefixedOut, 0x12345678);
+        byte[] prefixed = prefixedOut.toByteArray();
+
+        BinaryStreamReader reader = binaryReader(chunkedStream(prefixed, 1000), false);
+        Assert.assertEquals(reader.readString(), expected);
+        Assert.assertEquals(reader.readIntLE(), 0x12345678);
+
+        BinaryStreamReader valueReader = binaryReader(chunkedStream(prefixed, 1000), true);
+        Assert.assertEquals(valueReader.readStringValue().toByteArray(), payload);
+        Assert.assertEquals(valueReader.readIntLE(), 0x12345678);
+
+        InputStream staticIn = chunkedStream(prefixed, 1000);
+        Assert.assertEquals(BinaryStreamReader.readString(staticIn), expected);
+        Assert.assertEquals(BinaryStreamReader.readIntLE(staticIn, new byte[4]), 0x12345678);
+
+        ByteArrayOutputStream rawOut = new ByteArrayOutputStream();
+        rawOut.write(payload);
+        BinaryStreamUtils.writeInt32(rawOut, 0x12345678);
+        InputStream rawIn = chunkedStream(rawOut.toByteArray(), 1000);
+        Assert.assertEquals(BinaryStreamReader.readNBytes(rawIn, length), payload);
+        Assert.assertEquals(BinaryStreamReader.readIntLE(rawIn, new byte[4]), 0x12345678);
+    }
+
+    @Test
+    public void testReadNBytesRejectsNegativeLength() {
+        Assert.expectThrows(IllegalArgumentException.class,
+                () -> BinaryStreamReader.readNBytes(new ByteArrayInputStream(new byte[0]), -1));
+    }
+
+    private static void assertBoundedAllocation(Runnable action) {
+        java.lang.management.ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+        if (bean instanceof ThreadMXBean && ((ThreadMXBean) bean).isThreadAllocatedMemorySupported()
+                && ((ThreadMXBean) bean).isThreadAllocatedMemoryEnabled()) {
+            ThreadMXBean sunBean = (ThreadMXBean) bean;
+            long threadId = Thread.currentThread().getId();
+            long before = sunBean.getThreadAllocatedBytes(threadId);
+            action.run();
+            long allocated = sunBean.getThreadAllocatedBytes(threadId) - before;
+            Assert.assertTrue(allocated < 4 * 1024 * 1024,
+                    "Expected bounded allocation (< 4 MiB) on truncated stream, allocated " + allocated + " bytes");
+        } else {
+            action.run();
+        }
+    }
+
+    private static InputStream chunkedStream(byte[] data, int maxChunk) {
+        return new FilterInputStream(new ByteArrayInputStream(data)) {
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                return super.read(b, off, Math.min(len, maxChunk));
+            }
+        };
+    }
+
     private static void assertEnumValue(Object actual, String expectedName, int expectedValue) {
         BinaryStreamReader.EnumValue value = (BinaryStreamReader.EnumValue) actual;
         Assert.assertEquals(value.getName(), expectedName);
@@ -443,7 +559,15 @@ public class BinaryStreamReaderTests {
     }
 
     private static BinaryStreamReader binaryReader(byte[] data) {
-        return new BinaryStreamReader(new ByteArrayInputStream(data), TimeZone.getTimeZone("UTC"),
-                null, new BinaryStreamReader.CachingByteBufferAllocator(), false, null, false);
+        return binaryReader(data, false);
+    }
+
+    private static BinaryStreamReader binaryReader(byte[] data, boolean binaryStringSupport) {
+        return binaryReader(new ByteArrayInputStream(data), binaryStringSupport);
+    }
+
+    private static BinaryStreamReader binaryReader(InputStream input, boolean binaryStringSupport) {
+        return new BinaryStreamReader(input, TimeZone.getTimeZone("UTC"),
+                null, new BinaryStreamReader.CachingByteBufferAllocator(), false, null, binaryStringSupport);
     }
 }

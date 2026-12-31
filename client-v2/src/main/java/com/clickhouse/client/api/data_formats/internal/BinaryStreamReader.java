@@ -158,10 +158,7 @@ public class BinaryStreamReader {
                     if (stringAsBytes) {
                         return (T) new StringValue(readStringBytes(input, precision));
                     }
-                    byte[] bytes = precision > STRING_BUFF.length ?
-                            new byte[precision] : STRING_BUFF;
-                    readNBytes(input, bytes, 0, precision);
-                    return (T) new String(bytes, 0, precision, StandardCharsets.UTF_8);
+                    return (T) readUtf8String(precision);
                 }
                 case String: {
                     if (stringAsBytes) {
@@ -609,9 +606,40 @@ public class BinaryStreamReader {
         return v;
     }
 
+    // Maximum byte array size allocated up front from a wire-supplied length before reading.
+    // Lengths above this threshold are read into a growing buffer so a truncated stream with a
+    // large length fails with EOFException instead of OutOfMemoryError.
+    private static final int MAX_DIRECT_READ_ALLOCATION = 64 * 1024;
+
     public static byte[] readNBytes(InputStream inputStream, int len) throws IOException {
-        byte[] bytes = new byte[len];
-        return readNBytes(inputStream, bytes, 0, len);
+        if (len < 0) {
+            throw new IllegalArgumentException("Length must be non-negative: " + len);
+        }
+        if (len == 0) {
+            return new byte[0];
+        }
+        if (len <= MAX_DIRECT_READ_ALLOCATION) {
+            byte[] bytes = new byte[len];
+            return readNBytes(inputStream, bytes, 0, len);
+        }
+        return readNBytesChunked(inputStream, len);
+    }
+
+    private static byte[] readNBytesChunked(InputStream inputStream, int len) throws IOException {
+        byte[] buffer = new byte[MAX_DIRECT_READ_ALLOCATION];
+        int total = 0;
+        while (total < len) {
+            if (total == buffer.length) {
+                int newSize = buffer.length >= len - buffer.length ? len : buffer.length << 1;
+                buffer = Arrays.copyOf(buffer, newSize);
+            }
+            int r = inputStream.read(buffer, total, buffer.length - total);
+            if (r == -1) {
+                throw new EOFException("End of stream reached before reading all data");
+            }
+            total += r;
+        }
+        return buffer;
     }
 
     /**
@@ -1390,13 +1418,18 @@ public class BinaryStreamReader {
      * @throws IOException
      */
     public String readString() throws IOException {
-        int len = readVarInt(input);
+        return readUtf8String(readVarInt(input));
+    }
+
+    private String readUtf8String(int len) throws IOException {
         if (len == 0) {
             return "";
         }
-        byte[] dest = len > STRING_BUFF.length ? new byte[len] : STRING_BUFF;
-        readNBytes(input, dest, 0, len);
-        return new String(dest, 0, len, StandardCharsets.UTF_8);
+        if (len > 0 && len <= STRING_BUFF.length) {
+            readNBytes(input, STRING_BUFF, 0, len);
+            return new String(STRING_BUFF, 0, len, StandardCharsets.UTF_8);
+        }
+        return new String(readNBytes(input, len), StandardCharsets.UTF_8);
     }
 
     /**

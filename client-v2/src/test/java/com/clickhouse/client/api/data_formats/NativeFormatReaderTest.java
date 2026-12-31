@@ -21,6 +21,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -472,6 +473,73 @@ public class NativeFormatReaderTest extends BaseIntegrationTest {
 
         ClientException ex = Assert.expectThrows(ClientException.class, () -> nativeReader(block));
         Assert.assertTrue(ex.getMessage().contains("'vec'") && ex.getMessage().contains("row 1"), ex.getMessage());
+    }
+
+    @DataProvider(name = "truncatedHugeStringLengths")
+    public static Object[][] truncatedHugeStringLengths() {
+        return new Object[][] {
+                {Integer.MAX_VALUE},
+                {1 << 30},
+        };
+    }
+
+    @Test(dataProvider = "truncatedHugeStringLengths")
+    public void testTruncatedHugeStringInNativeBlockThrowsClientException(int claimedLength) throws IOException {
+        // Truncated String value (18-byte Native response)
+        ByteArrayOutputStream valueOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(valueOut, 1);
+        BinaryStreamUtils.writeVarInt(valueOut, 1);
+        BinaryStreamUtils.writeString(valueOut, "s");
+        BinaryStreamUtils.writeString(valueOut, "String");
+        BinaryStreamUtils.writeVarInt(valueOut, claimedLength);
+        valueOut.write(new byte[] {'a', 'b'});
+        ClientException valueEx = Assert.expectThrows(ClientException.class, () -> nativeReader(valueOut.toByteArray()));
+        Assert.assertTrue(valueEx.getCause() instanceof EOFException, "Unexpected cause: " + valueEx.getCause());
+
+        // Truncated column name
+        ByteArrayOutputStream nameOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(nameOut, 1);
+        BinaryStreamUtils.writeVarInt(nameOut, 1);
+        BinaryStreamUtils.writeVarInt(nameOut, claimedLength);
+        nameOut.write(new byte[] {'a', 'b'});
+        ClientException nameEx = Assert.expectThrows(ClientException.class, () -> nativeReader(nameOut.toByteArray()));
+        Assert.assertTrue(nameEx.getCause() instanceof EOFException, "Unexpected cause: " + nameEx.getCause());
+
+        // Truncated column type
+        ByteArrayOutputStream typeOut = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(typeOut, 1);
+        BinaryStreamUtils.writeVarInt(typeOut, 1);
+        BinaryStreamUtils.writeString(typeOut, "s");
+        BinaryStreamUtils.writeVarInt(typeOut, claimedLength);
+        typeOut.write(new byte[] {'a', 'b'});
+        ClientException typeEx = Assert.expectThrows(ClientException.class, () -> nativeReader(typeOut.toByteArray()));
+        Assert.assertTrue(typeEx.getCause() instanceof EOFException, "Unexpected cause: " + typeEx.getCause());
+    }
+
+    @Test
+    public void testReadsLargeStringInNativeBlockWithTrailingColumn() throws IOException {
+        byte[] payload = new byte[200000];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) ('a' + (i % 26));
+        }
+        String expected = new String(payload, StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        BinaryStreamUtils.writeVarInt(out, 2);
+        BinaryStreamUtils.writeVarInt(out, 1);
+        BinaryStreamUtils.writeString(out, "s");
+        BinaryStreamUtils.writeString(out, "String");
+        BinaryStreamUtils.writeVarInt(out, payload.length);
+        out.write(payload);
+        BinaryStreamUtils.writeString(out, "trail");
+        BinaryStreamUtils.writeString(out, "Int32");
+        BinaryStreamUtils.writeInt32(out, 4242);
+
+        NativeFormatReader reader = nativeReader(out.toByteArray());
+        Assert.assertNotNull(reader.next());
+        Assert.assertEquals(reader.getString("s"), expected);
+        Assert.assertEquals(reader.getInteger("trail"), 4242);
+        Assert.assertNull(reader.next());
     }
 
     private static NativeFormatReader nativeReader(byte[] block) {
