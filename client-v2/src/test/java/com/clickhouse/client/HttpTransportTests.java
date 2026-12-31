@@ -38,6 +38,7 @@ import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.client.WireMock;
 import com.github.tomakehurst.wiremock.common.ConsoleNotifier;
 import com.github.tomakehurst.wiremock.common.Slf4jNotifier;
@@ -74,9 +75,11 @@ import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.math.BigInteger;
@@ -123,6 +126,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.zip.GZIPOutputStream;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -2256,7 +2260,8 @@ public class HttpTransportTests extends BaseIntegrationTest {
     }
 
     @Test(groups = {"integration"}, dataProvider = "testHttpStatusCompressedBodyDataProvider")
-    public void testHttpStatusErrorsWithHttpCompression(int httpStatus, String responseBody, String expectedBodyPart) throws Exception {
+    public void testHttpStatusErrorsWithHttpCompression(int httpStatus, String responseBody, String expectedBodyPart,
+                                                        boolean compressed) throws Exception {
         if (isCloud()) {
             return; // mocked server
         }
@@ -2266,12 +2271,13 @@ public class HttpTransportTests extends BaseIntegrationTest {
         mockServer.start();
 
         try {
-            mockServer.addStubMapping(WireMock.post(WireMock.anyUrl())
-                    .willReturn(WireMock.aResponse()
-                            .withStatus(httpStatus)
-                            .withHeader(HttpHeaders.CONTENT_ENCODING, "gzip")
-                            .withBody(gzip(responseBody)))
-                    .build());
+            ResponseDefinitionBuilder response = WireMock.aResponse().withStatus(httpStatus);
+            if (compressed) {
+                response.withHeader(HttpHeaders.CONTENT_ENCODING, "gzip").withBody(gzip(responseBody));
+            } else {
+                response.withBody(responseBody);
+            }
+            mockServer.addStubMapping(WireMock.post(WireMock.anyUrl()).willReturn(response).build());
 
             try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost", mockServer.port(), false)
                     .setUsername("default")
@@ -2286,7 +2292,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 Assert.assertNotNull(serverException, "Expected ServerException in cause chain");
                 Assert.assertEquals(serverException.getTransportProtocolCode(), httpStatus);
                 Assert.assertTrue(serverException.getMessage().contains(expectedBodyPart),
-                        "Expected compressed body part '" + expectedBodyPart + "', but was: " + serverException.getMessage());
+                        "Expected body part '" + expectedBodyPart + "', but was: " + serverException.getMessage());
             }
         } finally {
             mockServer.stop();
@@ -2296,9 +2302,53 @@ public class HttpTransportTests extends BaseIntegrationTest {
     @DataProvider(name = "testHttpStatusCompressedBodyDataProvider")
     public static Object[][] testHttpStatusCompressedBodyDataProvider() {
         return new Object[][]{
-                {HttpStatus.SC_UNAUTHORIZED, "Unauthorized: token is expired", "token is expired"},
-                {HttpStatus.SC_FORBIDDEN, "Forbidden: policy denies this query", "policy denies"},
-                {HttpStatus.SC_NOT_FOUND, "Not found: route does not exist", "route does not exist"}
+                {HttpStatus.SC_UNAUTHORIZED, "Unauthorized: token is expired", "token is expired", true},
+                {HttpStatus.SC_FORBIDDEN, "Forbidden: policy denies this query", "policy denies", true},
+                {HttpStatus.SC_NOT_FOUND, "Not found: route does not exist", "route does not exist", true},
+                {HttpStatus.SC_NOT_FOUND, "Not found: route does not exist", "Not found: route does not exist", false},
+                {HttpStatus.SC_SERVER_ERROR, "abc", "abc", false}
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "testPlainResponseWithHttpCompressionDataProvider")
+    public void testPlainResponseWithHttpCompression(String responseBody) throws Exception {
+        if (isCloud()) {
+            return; // mocked server
+        }
+
+        WireMockServer mockServer = new WireMockServer(WireMockConfiguration
+                .options().dynamicPort().notifier(new ConsoleNotifier(false)));
+        mockServer.start();
+
+        try {
+            mockServer.addStubMapping(WireMock.post(WireMock.anyUrl())
+                    .willReturn(WireMock.aResponse().withStatus(HttpStatus.SC_OK).withBody(responseBody))
+                    .build());
+
+            try (Client client = new Client.Builder().addEndpoint(Protocol.HTTP, "localhost", mockServer.port(), false)
+                    .setUsername("default")
+                    .setPassword(ClickHouseServerForTest.getPassword())
+                    .useHttpCompression(true)
+                    .compressServerResponse(true)
+                    .build();
+                 QueryResponse response = client.query("SELECT 1").get(10, TimeUnit.SECONDS);
+                 BufferedReader reader = new BufferedReader(
+                         new InputStreamReader(response.getInputStream(), StandardCharsets.UTF_8))) {
+                Assert.assertEquals(reader.lines().collect(Collectors.joining("\n")), responseBody);
+            }
+            mockServer.verify(WireMock.postRequestedFor(WireMock.anyUrl())
+                    .withHeader(HttpHeaders.ACCEPT_ENCODING, WireMock.equalTo("lz4")));
+        } finally {
+            mockServer.stop();
+        }
+    }
+
+    @DataProvider(name = "testPlainResponseWithHttpCompressionDataProvider")
+    public static Object[][] testPlainResponseWithHttpCompressionDataProvider() {
+        return new Object[][]{
+                {"{\"num\":1}\n{\"num\":2}"},
+                {"abc"}, // shorter than the signature of an LZ4 frame
+                {""}
         };
     }
 

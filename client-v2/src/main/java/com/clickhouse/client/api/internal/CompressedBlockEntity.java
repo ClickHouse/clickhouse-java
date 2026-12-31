@@ -2,7 +2,6 @@ package com.clickhouse.client.api.internal;
 
 import com.clickhouse.client.api.CompressionMethod;
 import net.jpountz.lz4.LZ4Factory;
-import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream;
 import org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorOutputStream;
 import org.apache.hc.client5.http.ClientProtocolException;
 import org.apache.hc.core5.function.Supplier;
@@ -59,21 +58,8 @@ class CompressedBlockEntity implements HttpEntity {
         if (!isResponse && serverCompression) {
             throw new UnsupportedOperationException("Unsupported: getting compressed content of request");
         } else if (serverCompression) {
-            if (useHttpCompression) {
-                InputStream content = httpEntity.getContent();
-                try {
-                    return new FramedLZ4CompressorInputStream(content);
-                } catch (IOException e) {
-                    // This is the easiest way to handle empty content because
-                    // - streams at this point wrapped with something else and we can't check content length
-                    // - exception is thrown with no details
-                    // So we just return original content and if there is a real data in it we will get error later
-                    return content;
-                }
-            } else  {
-                return new CompressedBlockInputStream(httpEntity.getContent(), lz4Factory.fastDecompressor(),
-                        bufferSize, maxBlockSize);
-            }
+            return new CompressedBlockInputStream(httpEntity.getContent(), lz4Factory.fastDecompressor(),
+                    bufferSize, maxBlockSize);
         } else {
             return httpEntity.getContent();
         }
