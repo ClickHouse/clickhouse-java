@@ -620,7 +620,9 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
     public Properties getClientInfo() throws SQLException {
         ensureOpen();
         Properties clientInfo = new Properties();
-        clientInfo.put(ClientInfoProperties.APPLICATION_NAME.getKey(), appName);
+        if (appName != null) {
+            clientInfo.put(ClientInfoProperties.APPLICATION_NAME.getKey(), appName);
+        }
         return clientInfo;
     }
 
