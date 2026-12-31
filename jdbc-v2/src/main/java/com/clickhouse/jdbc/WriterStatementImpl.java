@@ -68,6 +68,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     private final TableSchema tableSchema;
     private final int streamBufferSize;
 
+    // JDBC keeps the parameter values for the next rows, but the writer drops them after each row
+    private final Object[] parameterValues;
+    private final boolean[] parameterSet;
+    private boolean parametersChanged; // a parameter was set after the last row was written
+
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
                                ParsedPreparedStatement parsedStatement)
             throws SQLException {
@@ -99,6 +104,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         } else {
             this.tableSchema = tableSchema;
         }
+        int parameterCount = Math.max(argCount, this.tableSchema.getColumns().size());
+        this.parameterValues = new Object[parameterCount];
+        this.parameterSet = new boolean[parameterCount];
         try {
             resetWriter();
         } catch (IOException e) {
@@ -113,7 +121,44 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
         out = new ByteArrayOutputStream();
         writer = new RowBinaryFormatWriter(out, tableSchema, tableSchema.hasDefaults() ?
-                ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary);
+                ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary) {
+            // all setters of the writer that take a column index call this method
+            @Override
+            public void setValue(int colIndex, Object value) {
+                super.setValue(colIndex, value);
+                parameterValues[colIndex - 1] = value;
+                parameterSet[colIndex - 1] = true;
+                parametersChanged = true;
+            }
+        };
+    }
+
+    /**
+     * Writes one row with the current parameter values to the buffer. The values stay set for the next row.
+     */
+    private void writeRow() throws SQLException {
+        for (int i = 0; i < argCount; i++) {
+            if (!parameterSet[i]) {
+                throw new SQLException("Parameter at position '" + (i + 1) + "' is not set");
+            }
+        }
+        int bufferedBytes = out.size();
+        try {
+            for (int i = 0; i < parameterValues.length; i++) {
+                if (parameterSet[i]) {
+                    writer.setValue(i + 1, parameterValues[i]);
+                }
+            }
+            writer.commitRow();
+        } catch (Exception e) {
+            // a rejected row can leave its first columns in the buffer
+            byte[] buffer = out.toByteArray();
+            out.reset();
+            out.write(buffer, 0, bufferedBytes);
+            handleSocketTimeoutException(e);
+            throw new SQLException(e);
+        }
+        parametersChanged = false;
     }
 
     /**
@@ -159,14 +204,17 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     public long executeLargeUpdate() throws SQLException {
         ensureOpen();
 
-        // commit whatever changes
-        try {
-            writer.commitRow();
-        } catch (Exception e) {
-            handleSocketTimeoutException(e);
-            throw new SQLException(e);
+        // The rows of addBatch() are sent too. The last of them is not written again when no parameter changed.
+        if (parametersChanged || writer.getRowCount() == 0) {
+            writeRow();
         }
+        return sendRows();
+    }
 
+    /**
+     * Sends all rows of the buffer in one insert.
+     */
+    private long sendRows() throws SQLException {
         int updateCount = 0;
         InputStream in = new ByteArrayInputStream(out.toByteArray());
         InsertSettings settings = new InsertSettings();
@@ -391,6 +439,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     public void clearParameters() throws SQLException {
         ensureOpen();
         writer.clearRow();
+        Arrays.fill(parameterValues, null);
+        Arrays.fill(parameterSet, false);
+        parametersChanged = false;
     }
 
     @Override
@@ -402,12 +453,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void addBatch() throws SQLException {
         ensureOpen();
-        try {
-            writer.commitRow();
-        } catch (Exception e) {
-            handleSocketTimeoutException(e);
-            throw new SQLException(e);
-        }
+        writeRow();
     }
 
     @Override
@@ -654,7 +700,10 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     public int[] executeBatch() throws SQLException {
         ensureOpen();
         int batchSize = writer.getRowCount();
-        long rowsInserted = executeLargeUpdate();
+        if (batchSize == 0) {
+            return new int[0];
+        }
+        long rowsInserted = sendRows();
         int[] results = new int[batchSize];
         Arrays.fill(results, batchSize == rowsInserted? 1 : PreparedStatement.SUCCESS_NO_INFO);
         return results;
@@ -664,7 +713,10 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     public long[] executeLargeBatch() throws SQLException {
         ensureOpen();
         int batchSize = writer.getRowCount();
-        long rowsInserted = executeLargeUpdate();
+        if (batchSize == 0) {
+            return new long[0];
+        }
+        long rowsInserted = sendRows();
         long[] results = new long[batchSize];
         Arrays.fill(results, batchSize == rowsInserted? 1 : PreparedStatement.SUCCESS_NO_INFO);
         return results;
