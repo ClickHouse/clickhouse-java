@@ -701,4 +701,54 @@ public class ArrayResultSetTest {
         assertEquals(rs.getObject(valueColumn, String.class), "2");
         assertEquals(rs.getString(valueColumn), rs.getObject(valueColumn, String.class));
     }
+
+    @Test
+    void testCursorStateChecks() throws SQLException {
+        Integer[] array = {10, 20, 30};
+        ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Int32)").get(0));
+
+        // No current row: INDEX getters must fail like VALUE getters, not return 0.
+        assertThrows(SQLException.class, () -> rs.getInt(1));
+        assertThrows(SQLException.class, () -> rs.getInt(2));
+
+        // Negative absolute() counts back from the end.
+        assertTrue(rs.absolute(-1));
+        assertEquals(rs.getInt(1), 3);
+        assertEquals(rs.getInt(2), 30);
+        assertFalse(rs.absolute(-5));
+        assertTrue(rs.isBeforeFirst());
+        assertThrows(SQLException.class, () -> rs.getInt(1));
+        assertFalse(rs.absolute(0));
+        assertTrue(rs.isBeforeFirst());
+        assertFalse(rs.absolute(5));
+        assertTrue(rs.isAfterLast());
+        assertThrows(SQLException.class, () -> rs.getInt(2));
+
+        // After close(), getters and navigation fail.
+        assertTrue(rs.absolute(1));
+        rs.close();
+        assertTrue(rs.isClosed());
+        assertThrows(SQLException.class, () -> rs.getInt(2));
+        assertThrows(SQLException.class, rs::next);
+        assertThrows(SQLException.class, () -> rs.absolute(1));
+    }
+
+    @Test
+    void testArrayGetResultSetReturnsFreshResultSet() throws SQLException {
+        com.clickhouse.jdbc.types.Array sqlArray = new com.clickhouse.jdbc.types.Array(
+                ClickHouseColumn.parse("v Array(Int32)").get(0), new Object[]{10, 20, 30});
+
+        ResultSet first = sqlArray.getResultSet();
+        assertTrue(first.next());
+        assertEquals(first.getInt(2), 10);
+        first.close();
+
+        ResultSet second = sqlArray.getResultSet();
+        assertFalse(second.isClosed());
+        int rows = 0;
+        while (second.next()) {
+            rows++;
+        }
+        assertEquals(rows, 3);
+    }
 }
