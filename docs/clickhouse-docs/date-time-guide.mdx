@@ -48,7 +48,7 @@ Java and JDBC have different ways to set a timestamp:
 2. Use the `LocalDateTime` class, which is easy to convert to any timezone, but there is no method allowing you to pass a target timezone.
 3. Use the `ZonedDateTime` class, which helps with timezone conversion when writing to a `DateTime` without a timezone (because we know to use the server timezone).
     1. But writing a `ZonedDateTime` to a column with a defined timezone requires the user to compensate for the driver conversion.
-4. Use `Long` to write Unix timestamp milliseconds.
+4. Use `Long` only for a Unix timestamp in seconds. A bare number is not milliseconds and not the column's scaled `DateTime64` ticks, so prefer `Timestamp`, `Instant` or `LocalDateTime` when the value must keep its meaning across server versions.
 5. Use `String` to do all conversions on the application side (which is not very portable).
 
 <Warning>
@@ -155,8 +155,7 @@ This happens because `toDateTime64` uses the server timezone and doesn’t know 
 ## Conversion tables {#conversion-tables}
 
 If a conversion pair is not mentioned in the tables below, then the conversion is not supported. For example, `Date` columns cannot be read as `java.sql.Timestamp` because there is no time part.
-Driver doesn't convert integer values to any of date/time values. Calling `pstmt.setLong("timestamp", 1772132359L)` will result `1772132359` written as number to a server what will be treated as
-UTC Unix timestamp in seconds.
+Driver doesn't convert integer values to any of the date/time types. Calling `pstmt.setLong("timestamp", 1772132359L)` writes `1772132359` as a number, which ClickHouse treats as a UTC Unix timestamp in seconds. A bare number is not milliseconds and not the column's scaled `DateTime64` value: since 26.8 it is always read as seconds (a backward-incompatible change, see [ClickHouse/ClickHouse#108091](https://github.com/ClickHouse/ClickHouse/pull/108091)), while 26.7 and older read it as raw ticks for `DateTime64`. To keep the raw-ticks meaning on 26.8 and later, set `input_format_read_datetime_number_as_raw_value=1` or `compatibility=26.7`.
 
 ### Writing values with `PreparedStatement#setObject` {#writing-values-setobject}
 
