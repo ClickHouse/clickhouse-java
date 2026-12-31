@@ -71,7 +71,7 @@ public enum ClickHouseDataType implements SQLType {
     // https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html#PageTitle
     UInt32(UnsignedInteger.class, false, true, false, 4, 10, 0, 0, 0, false, 0x03, "INT UNSIGNED", "INTEGER UNSIGNED",
             "MEDIUMINT UNSIGNED"),
-    Int64(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x0A,"BIGINT", "BIGINT SIGNED"),
+    Int64(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x0A,"BIGINT", "BIGINT SIGNED", "SIGNED"),
     IntervalYear(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x22),
     IntervalQuarter(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x22),
     IntervalMonth(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x22),
@@ -83,7 +83,7 @@ public enum ClickHouseDataType implements SQLType {
     IntervalMicrosecond(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x22),
     IntervalMillisecond(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x22),
     IntervalNanosecond(Long.class, false, true, true, 8, 19, 0, 0, 0, false, 0x22),
-    UInt64(UnsignedLong.class, false, true, false, 8, 20, 0, 0, 0, false, 0x04, "BIGINT UNSIGNED", "BIT", "SET"),
+    UInt64(UnsignedLong.class, false, true, false, 8, 20, 0, 0, 0, false, 0x04, "BIGINT UNSIGNED", "BIT", "SET", "UNSIGNED"),
     Int128(BigInteger.class, false, true, true, 16, 39, 0, 0, 0, false, 0x0B),
     UInt128(BigInteger.class, false, true, false, 16, 39, 0, 0, 0, false, 0x05),
     Int256(BigInteger.class, false, true, true, 32, 77, 0, 0, 0, false, 0x0C),
@@ -107,7 +107,7 @@ public enum ClickHouseDataType implements SQLType {
     LineString( Object.class, false, true, true, 0, 0, 0, 0, 0, true), // same as Array(Point)
     MultiLineString(Object.class, false, true, true, 0, 0, 0, 0, 0, true), // same as Array(Ring)
     MultiPoint(Object.class, false, true, true, 0, 0, 0, 0, 0, true), // same as Array(Point)
-    Geometry(Object.class, false, true, true, 0, 0, 0, 0, 0, true), // same as Variant(Point, ...)
+    Geometry(Object.class, false, true, true, 0, 0, 0, 0, 0, true, "GEOMETRY"), // same as Variant(Point, ...)
     JSON(Object.class, false, false, false, 0, 0, 0, 0, 0, true, 0x30),
     @Deprecated // (since = "CH 25.11")
     Object(Object.class, true, true, false, 0, 0, 0, 0, 0, true),
