@@ -8,6 +8,7 @@ public class StopWatch implements Metric {
 
     long elapsedNanoTime = 0;
     long startNanoTime;
+    private boolean frozen;
 
     public StopWatch() {
         // do nothing
@@ -19,10 +20,20 @@ public class StopWatch implements Metric {
 
     public void start() {
         startNanoTime = System.nanoTime();
+        frozen = false;
     }
 
     public void stop() {
-        elapsedNanoTime = System.nanoTime() - startNanoTime;
+        if (!frozen) {
+            elapsedNanoTime = System.nanoTime() - startNanoTime;
+        }
+    }
+
+    /**
+     * Keeps the current measurement: later {@link #stop()} calls are ignored until the next {@link #start()}.
+     */
+    public void freeze() {
+        frozen = true;
     }
 
     /**

@@ -97,6 +97,24 @@ public class MetricsRecorderUnitTest {
     }
 
     @Test
+    public void testInsertSerializationDurationExcludesWaitingForTheServer() throws Exception {
+        mockServer.stubFor(WireMock.post(WireMock.anyUrl())
+                .willReturn(WireMock.aResponse().withStatus(200).withFixedDelay(2000)));
+
+        try (Client client = newClientBuilder().addEndpoint(mockEndpoint()).build()) {
+            client.register(ValuePojo.class, new TableSchema("target_table", null, "",
+                    Collections.singletonList(ClickHouseColumn.of("value", "String"))));
+            client.insert("target_table", Collections.singletonList(new ValuePojo("a"))).get(10, TimeUnit.SECONDS)
+                    .close();
+        }
+
+        double duration = recorder.getOnlyMetric(MetricName.OPERATION_DURATION).getValue();
+        double serialization = recorder.getOnlyMetric(MetricName.OPERATION_SERIALIZATION_DURATION).getValue();
+        Assert.assertTrue(duration >= 2, "the server delay is part of the operation: " + duration);
+        Assert.assertTrue(serialization < 1, "the server delay is not serialization: " + serialization);
+    }
+
+    @Test
     public void testQueryWithoutSerializationStepReportsNoSerializationDuration() throws Exception {
         // contrast case: the client measures the serialization step of an insert only
         try (Client client = newClientBuilder().addEndpoint(mockEndpoint()).build()) {
