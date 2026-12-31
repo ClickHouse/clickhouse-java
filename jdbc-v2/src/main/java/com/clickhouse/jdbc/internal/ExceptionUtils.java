@@ -27,6 +27,7 @@ public final class ExceptionUtils {
     // Used only when method is called on wrong object type (for example, PreparedStatement.addBatch(String))
     public static final String SQL_STATE_WRONG_OBJECT_TYPE = "42809";
     public static final String SQL_STATE_TYPE_MISMATCH = "2200G";
+    public static final String SQL_STATE_UNDEFINED_COLUMN = "42703";
 
     private ExceptionUtils() {}//Private constructor
 

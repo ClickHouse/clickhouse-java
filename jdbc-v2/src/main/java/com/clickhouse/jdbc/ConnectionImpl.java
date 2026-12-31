@@ -469,6 +469,7 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
              * - INSERT INTO t VALUES (now(), ?, 1), (now(), ?, 2) !# multiple values list
              * - INSERT INTO t SELECT ?, ?, ? !# insert from select
              * - INSERT INTO [TABLE] FUNCTION f(...) VALUES (?) !# the target is a table function
+             * - INSERT INTO t (* EXCEPT b) VALUES (?) !# the column list is not a list of column names
              * - the target table could not be resolved from the statement
              */
             String table = parsedStatement.getTable();
@@ -476,7 +477,7 @@ public class ConnectionImpl implements Connection, JdbcV2Wrapper {
             // statement writes it, so that the server reads the same name as in the statement.
             String tableIdentifier = parsedStatement.getTableIdentifier();
             if (!parsedStatement.isInsertWithSelect() && parsedStatement.getAssignValuesGroups() == 1
-                    && !parsedStatement.isUseFunction()
+                    && !parsedStatement.isUseFunction() && !parsedStatement.isUnsupportedInsertColumns()
                     && table != null && !ClickHouseSqlStatement.DEFAULT_TABLE.equals(table)
                     && tableIdentifier != null) {
                 TableSchema tableSchema = client.getTableSchema(tableIdentifier, schema);
