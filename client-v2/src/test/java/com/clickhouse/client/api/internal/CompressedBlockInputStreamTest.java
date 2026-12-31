@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Random;
 
 import com.clickhouse.client.api.ClientException;
+import com.clickhouse.client.api.CompressionMethod;
 import com.clickhouse.client.api.data_formats.RowBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
 import com.clickhouse.client.api.metadata.TableSchema;
@@ -25,6 +26,7 @@ import com.clickhouse.data.ClickHouseCityHash;
 import com.clickhouse.data.ClickHouseColumn;
 import com.github.luben.zstd.Zstd;
 import net.jpountz.lz4.LZ4Factory;
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -520,6 +522,36 @@ public class CompressedBlockInputStreamTest {
                 () -> input.read(new byte[1], 0, 1));
         Assert.assertTrue(ex.getMessage().contains("LZ4 compressed size mismatch"),
                 "Unexpected message: " + ex.getMessage());
+    }
+
+    @DataProvider
+    public Object[][] lz4ResponseLengths() {
+        return new Object[][] {
+                {32, null},
+                {31, "LZ4 decompression failed"},
+                {33, "LZ4 decompressed size mismatch"}
+        };
+    }
+
+    @Test(dataProvider = "lz4ResponseLengths")
+    public void validatesDecompressedSizeOfLz4Responses(int declaredLength, String error) throws IOException {
+        byte[] payload = generateData(32);
+        byte[] compressed = LZ4_FACTORY.fastCompressor().compress(payload);
+        byte[] block = createBlockWithCustomUncompressedSize(
+                CompressedBlockInputStream.MAGIC_LZ4, compressed, declaredLength);
+        CompressedBlockEntity entity = new CompressedBlockEntity(new ByteArrayEntity(block, null),
+                false, true, false, 64, 1024, true, LZ4_FACTORY, CompressionMethod.LZ4);
+        try (InputStream input = entity.getContent()) {
+            if (error == null) {
+                byte[] actual = new byte[payload.length];
+                Assert.assertEquals(input.read(actual), actual.length);
+                Assert.assertEquals(actual, payload);
+                Assert.assertEquals(input.read(), -1);
+            } else {
+                StreamCorruptedException ex = Assert.expectThrows(StreamCorruptedException.class, input::read);
+                Assert.assertTrue(ex.getMessage().contains(error), ex.getMessage());
+            }
+        }
     }
 
     private static InputStream streamThatThrows(EOFException eof, byte[] prefix) {

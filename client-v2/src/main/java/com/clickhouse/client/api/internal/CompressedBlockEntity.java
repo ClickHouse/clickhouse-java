@@ -71,7 +71,7 @@ class CompressedBlockEntity implements HttpEntity {
                     return content;
                 }
             } else  {
-                return new CompressedBlockInputStream(httpEntity.getContent(), lz4Factory.fastDecompressor(),
+                return new CompressedBlockInputStream(httpEntity.getContent(), lz4Factory.safeDecompressor(),
                         bufferSize, maxBlockSize);
             }
         } else {
