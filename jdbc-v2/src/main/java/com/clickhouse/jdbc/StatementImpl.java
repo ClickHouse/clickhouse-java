@@ -182,7 +182,8 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
 
     private static boolean isCommentStart(String sql, int index) {
         char ch = sql.charAt(index);
-        return ch == '#' || (ch == '-' && sql.startsWith("--", index)) || (ch == '/' && sql.startsWith("/*", index));
+        return ch == '#' || (ch == '-' && sql.startsWith("--", index))
+                || (ch == '/' && (sql.startsWith("/*", index) || sql.startsWith("//", index)));
     }
 
     private static boolean lookingAt(Matcher matcher, int index, int end) {
@@ -201,9 +202,20 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
     private static int appendComment(StringBuilder sb, String sql, int start) {
         final int len = sql.length();
         int end;
-        if (sql.charAt(start) == '/') { // block comment
-            end = sql.indexOf("*/", start + 2);
-            end = end < 0 ? len : end + 2;
+        if (sql.startsWith("/*", start)) { // block comment, which the server allows to nest
+            int depth = 1;
+            end = start + 2;
+            while (end < len && depth > 0) {
+                if (sql.startsWith("/*", end)) {
+                    depth++;
+                    end += 2;
+                } else if (sql.startsWith("*/", end)) {
+                    depth--;
+                    end += 2;
+                } else {
+                    end++;
+                }
+            }
         } else { // line comment - the new line itself is not part of it
             end = sql.indexOf('\n', start);
             end = end < 0 ? len : end;

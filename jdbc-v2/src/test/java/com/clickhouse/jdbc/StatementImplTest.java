@@ -26,4 +26,32 @@ public class StatementImplTest {
 
         Assert.assertFalse(StatementImpl.hasCause(readFailure, SocketTimeoutException.class));
     }
+
+    @Test
+    public void escapeProcessingSkipsSlashSlashLineComments() {
+        // A quote or brace in a // comment must not start quoted text or close a {fn ...} escape
+        Assert.assertEquals(
+                StatementImpl.escapedSQLToNative("SELECT 1 // it's\n, '{fn UCASE(x)}'"),
+                "SELECT 1 // it's\n, '{fn UCASE(x)}'");
+        Assert.assertEquals(
+                StatementImpl.escapedSQLToNative("SELECT 1 // it's\n, {fn UCASE('a')}"),
+                "SELECT 1 // it's\n, UCASE('a')");
+        Assert.assertEquals(
+                StatementImpl.escapedSQLToNative("SELECT {fn CONCAT('a', // }\n 'b')}, 2"),
+                "SELECT CONCAT('a', // }\n 'b'), 2");
+    }
+
+    @Test
+    public void escapeProcessingSkipsNestedBlockComments() {
+        Assert.assertEquals(
+                StatementImpl.escapedSQLToNative("SELECT 2 /* a /* b */ it's */, '{fn UCASE(x)}'"),
+                "SELECT 2 /* a /* b */ it's */, '{fn UCASE(x)}'");
+        Assert.assertEquals(
+                StatementImpl.escapedSQLToNative("SELECT {fn CONCAT('a', /* x /* y */ } */ 'b')}, 2"),
+                "SELECT CONCAT('a', /* x /* y */ } */ 'b'), 2");
+        // An unterminated nested comment runs to the end of the statement, like the server reads it
+        Assert.assertEquals(
+                StatementImpl.escapedSQLToNative("SELECT 1 /* a /* b */ '{fn UCASE(x)}'"),
+                "SELECT 1 /* a /* b */ '{fn UCASE(x)}'");
+    }
 }
