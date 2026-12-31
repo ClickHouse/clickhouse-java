@@ -33,6 +33,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ListIterator;
@@ -84,7 +85,12 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
     }
 
     public static DetachedResultSet createFromResultSet(ResultSet resultSet, Calendar defaultCalendar, Collection<Consumer<Map<String, Object>>> mutators) throws SQLException {
-        ResultSetMetaData  metaData = resultSet.getMetaData();
+        return createFromResultSet(resultSet, defaultCalendar, mutators, null);
+    }
+
+    public static DetachedResultSet createFromResultSet(ResultSet resultSet, Calendar defaultCalendar,
+            Collection<Consumer<Map<String, Object>>> mutators, Comparator<Map<String, Object>> order) throws SQLException {
+        ResultSetMetaData metaData = resultSet.getMetaData();
         List<Map<String, Object>> records = new ArrayList<>();
         while (resultSet.next()) {
             Map<String, Object> record = new HashMap<>();
@@ -95,6 +101,9 @@ public class DetachedResultSet implements ResultSet, JdbcV2Wrapper {
                 mutator.accept(record);
             }
             records.add(record);
+        }
+        if (order != null) {
+            records.sort(order);
         }
         return new DetachedResultSet(records, metaData, defaultCalendar);
     }

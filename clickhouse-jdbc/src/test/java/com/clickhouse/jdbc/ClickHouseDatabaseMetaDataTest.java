@@ -4,6 +4,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Properties;
@@ -95,7 +96,14 @@ public class ClickHouseDatabaseMetaDataTest extends JdbcIntegrationTest {
         Properties props = new Properties();
         props.setProperty("decompress", "0");
         try (ClickHouseConnection conn = newConnection(props); ResultSet rs = conn.getMetaData().getTypeInfo()) {
+            int previousType = Integer.MIN_VALUE;
             while (rs.next()) {
+                int sqlType = rs.getInt("DATA_TYPE");
+                Assert.assertTrue(sqlType >= previousType, "Out of order: " + rs.getString("TYPE_NAME"));
+                if (sqlType != previousType && sqlType == Types.VARCHAR) {
+                    Assert.assertEquals(rs.getString("TYPE_NAME"), "String");
+                }
+                previousType = sqlType;
                 Assert.assertNotNull(rs.getString(1));
             }
         }

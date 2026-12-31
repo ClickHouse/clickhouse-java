@@ -975,7 +975,14 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
                 ResultSetMetaData rsMetaData = rs.getMetaData();
                 assertProcedureColumns(rsMetaData, expectedColumnNames, expectedColumnTypes);
 
+                int previousType = Integer.MIN_VALUE;
                 while (rs.next()) {
+                    int sqlType = rs.getInt("DATA_TYPE");
+                    assertTrue(sqlType >= previousType, "Out of order: " + rs.getString("TYPE_NAME"));
+                    if (sqlType != previousType && sqlType == Types.VARCHAR) {
+                        assertEquals(rs.getString("TYPE_NAME"), "String");
+                    }
+                    previousType = sqlType;
                     count++;
                     ClickHouseDataType dataType;
                     try {
