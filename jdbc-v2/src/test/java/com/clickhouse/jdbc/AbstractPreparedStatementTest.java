@@ -1853,6 +1853,11 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setNClob", (StreamBinder) s -> s.setNClob(1, new StringReader("żółw")), "C5BCC3B3C58277"},
                 {"setObject InputStream", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8)), "C5BCC3B3C58277"},
                 {"setObject InputStream with length", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(TURTLE_UTF8), Types.VARCHAR, 7), "C5BCC3B3C58277"},
+                {"setObject InputStream BINARY", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(NOT_UTF8), Types.BINARY), "00FF8041"},
+                {"setObject InputStream VARBINARY prefix", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(NOT_UTF8), Types.VARBINARY, 3), "00FF80"},
+                {"setObject InputStream LONGVARBINARY", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(NOT_UTF8), JDBCType.LONGVARBINARY), "00FF8041"},
+                {"setObject InputStream BLOB prefix", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(NOT_UTF8), JDBCType.BLOB, 3), "00FF80"},
+                {"setObject InputStream VARCHAR invalid UTF-8", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(NOT_UTF8), JDBCType.VARCHAR), "00EFBFBDEFBFBD41"},
                 {"setObject Reader", (StreamBinder) s -> s.setObject(1, new StringReader("żółw"), JDBCType.VARCHAR, 2), "C5BCC3B3"},
         };
     }
@@ -1877,6 +1882,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
                 {"setAsciiStream shorter than length", (StreamBinder) s -> s.setAsciiStream(1, new ByteArrayInputStream(TURTLE_UTF8), 8), "07000"},
                 {"setCharacterStream shorter than length", (StreamBinder) s -> s.setCharacterStream(1, new StringReader("ab"), 3L), "07000"},
                 {"setObject Reader shorter than length", (StreamBinder) s -> s.setObject(1, new StringReader("ab"), Types.VARCHAR, 3), "07000"},
+                {"setObject binary InputStream shorter than length", (StreamBinder) s -> s.setObject(1, new ByteArrayInputStream(NOT_UTF8), Types.VARBINARY, 5), "07000"},
                 {"setClob shorter than length", (StreamBinder) s -> s.setClob(1, new StringReader("ab"), 3L), "07000"},
                 {"setClob longer than length", (StreamBinder) s -> s.setClob(1, new StringReader("abcdef"), 3L), "07000"},
                 {"setNClob longer than length", (StreamBinder) s -> s.setNClob(1, new StringReader("abcdef"), 3L), "07000"},

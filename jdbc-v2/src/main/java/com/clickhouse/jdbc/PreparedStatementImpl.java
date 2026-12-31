@@ -312,31 +312,27 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     public void setObject(int parameterIndex, Object x, int targetSqlType) throws SQLException {
         ensureOpen();
 
-        isValidForTargetType(x, targetSqlType);
-        setObjectValue(parameterIndex, x, null);
+        setTypedObjectValue(parameterIndex, x, targetSqlType, null);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
 
-        isValidForTargetType(x, targetSqlType);
-        setObjectValue(parameterIndex, x, (long) scaleOrLength);
+        setTypedObjectValue(parameterIndex, x, targetSqlType, (long) scaleOrLength);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType) throws SQLException {
         ensureOpen();
 
-        isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        setObjectValue(parameterIndex, x, null);
+        setTypedObjectValue(parameterIndex, x, targetSqlType.getVendorTypeNumber(), null);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
-        isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
-        setObjectValue(parameterIndex, x, (long) scaleOrLength);
+        setTypedObjectValue(parameterIndex, x, targetSqlType.getVendorTypeNumber(), (long) scaleOrLength);
     }
 
     @Override
@@ -1037,6 +1033,23 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      *
      * @param length length of a stream value, or {@code null} to read the stream to its end
      */
+    private void setTypedObjectValue(int parameterIndex, Object x, int targetType, Long length) throws SQLException {
+        isValidForTargetType(x, targetType);
+        if (x instanceof InputStream) {
+            switch (targetType) {
+                case Types.BINARY:
+                case Types.VARBINARY:
+                case Types.LONGVARBINARY:
+                case Types.BLOB:
+                    setParameterValue(parameterIndex, readBinary(parameterIndex, (InputStream) x, length));
+                    return;
+                default:
+                    break;
+            }
+        }
+        setObjectValue(parameterIndex, x, length);
+    }
+
     private void setObjectValue(int parameterIndex, Object x, Long length) throws SQLException {
         if (x instanceof InputStream) {
             setParameterValue(parameterIndex, readText(parameterIndex, (InputStream) x, length));
