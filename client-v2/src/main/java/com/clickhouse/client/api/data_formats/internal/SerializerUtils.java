@@ -5,9 +5,11 @@ import com.clickhouse.client.api.ClientException;
 import com.clickhouse.client.api.internal.DataTypeConverter;
 import com.clickhouse.client.api.serde.POJOFieldDeserializer;
 import com.clickhouse.data.ClickHouseAggregateFunction;
+import com.clickhouse.data.ClickHouseChecker;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseEnum;
+import com.clickhouse.data.ClickHouseValues;
 import com.clickhouse.data.format.BinaryStreamUtils;
 import com.clickhouse.data.value.ClickHouseBitmap;
 import com.clickhouse.data.value.ClickHouseGeoMultiPolygonValue;
@@ -747,7 +749,7 @@ public class SerializerUtils {
                 BinaryStreamUtils.writeInt32(stream, convertToInteger(value));
                 break;
             case Time64:
-                serializeTime64(stream, value);
+                serializeTime64(stream, value, column.getScale());
                 break;
             case UUID:
                 BinaryStreamUtils.writeUuid(stream, value instanceof String ? UUID.fromString((String) value) : (UUID) value);
@@ -843,14 +845,36 @@ public class SerializerUtils {
         BinaryStreamUtils.writeUnsignedInt64(stream, v);
     }
 
-    private static void serializeTime64(OutputStream stream, Object value) throws IOException {
+    private static final BigInteger INT64_MIN = BigInteger.valueOf(Long.MIN_VALUE);
+    private static final BigInteger INT64_MAX = BigInteger.valueOf(Long.MAX_VALUE);
+
+    /**
+     * Writes a {@code Time64} value as the signed number of ticks of the column scale. A {@code BigInteger} or a
+     * {@code Long} is the number of ticks. An {@code Instant} is the time since the epoch: the digits below the
+     * scale are dropped toward zero, as the server does in a cast.
+     */
+    private static void serializeTime64(OutputStream stream, Object value, int scale) throws IOException {
         if (value instanceof BigInteger) {
-            BinaryStreamUtils.writeUnsignedInt64(stream, (BigInteger) value);
+            BinaryStreamUtils.writeInt64(stream, ClickHouseChecker.between((BigInteger) value,
+                    ClickHouseValues.TYPE_BIG_INTEGER, INT64_MIN, INT64_MAX).longValue());
         } else if (value instanceof Long) {
-            BinaryStreamUtils.writeUnsignedInt64(stream, (Long) value);
+            BinaryStreamUtils.writeInt64(stream, (Long) value);
         } else if (value instanceof Instant) {
-            BinaryStreamUtils.writeUnsignedInt64(stream, BigInteger.valueOf(((Instant) value).getEpochSecond() * 1_000_000_000L)
-                    .add(BigInteger.valueOf(((Instant) value).getNano())));
+            Instant instant = (Instant) value;
+            long seconds = instant.getEpochSecond();
+            long nanos = instant.getNano();
+            if (seconds < 0 && nanos > 0) {
+                seconds++;
+                nanos -= 1_000_000_000L;
+            }
+            long ticks;
+            try {
+                ticks = Math.addExact(Math.multiplyExact(seconds, (long) BinaryStreamReader.BASES[scale]),
+                        nanos / BinaryStreamReader.BASES[9 - scale]);
+            } catch (ArithmeticException e) {
+                throw new IllegalArgumentException("Cannot convert " + value + " to Time64(" + scale + ")", e);
+            }
+            BinaryStreamUtils.writeInt64(stream, ticks);
         } else {
             throw new UnsupportedOperationException("Cannot convert " + value.getClass() + " to Time64");
         }
