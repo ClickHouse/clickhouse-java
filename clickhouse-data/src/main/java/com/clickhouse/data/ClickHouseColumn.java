@@ -425,6 +425,14 @@ public final class ClickHouseColumn implements Serializable {
         throw new IllegalArgumentException("Missing nested geometry type: " + dataType);
     }
 
+    private static boolean isFollowedByCloseBracket(String args, int startIndex, int len) {
+        int i = startIndex;
+        while (i < len && Character.isWhitespace(args.charAt(i))) {
+            i++;
+        }
+        return i < len && args.charAt(i) == ')';
+    }
+
     protected static int readColumn(String args, int startIndex, int len, String name, List<ClickHouseColumn> list) {
         ClickHouseColumn column = null;
 
@@ -688,7 +696,10 @@ public final class ClickHouseColumn implements Serializable {
                         }
                     }
                 } else if (ch == ',') {
-                    break;
+                    // the server accepts a trailing comma inside Nullable(...) and LowCardinality(...)
+                    if (brackets <= 0 || !isFollowedByCloseBracket(args, i + 1, len)) {
+                        break;
+                    }
                 } else if (!Character.isWhitespace(ch)) {
                     StringBuilder sb = new StringBuilder();
                     i = ClickHouseUtils.readNameOrQuotedString(args, i, len, sb);

@@ -735,4 +735,26 @@ public class ClickHouseColumnTest {
         Assert.assertEquals(column.getArrayBaseColumn().getDataType(), ClickHouseDataType.Int16);
         Assert.assertEquals(column.getPrecision(), 4);
     }
+
+    @DataProvider(name = "trailingCommaInWrapperProvider")
+    private static Object[][] getTrailingCommaInWrapper() {
+        return new Object[][] {
+                { "Nullable(Int8,)", new String[0] },
+                { "Tuple(Nullable(Int8,), String)", new String[] { "Nullable(Int8,)", "String" } },
+                { "Tuple(Nullable(Int8 , ), String)", new String[] { "Nullable(Int8 , )", "String" } },
+                { "Variant(LowCardinality(String,), Int8)",
+                        new String[] { "Int8", "LowCardinality(String,)" } },
+                { "Map(LowCardinality(String,), Int8)", new String[] { "LowCardinality(String,)", "Int8" } },
+                { "Tuple(LowCardinality(Nullable(FixedString(3),),), Int8)",
+                        new String[] { "LowCardinality(Nullable(FixedString(3),),)", "Int8" } },
+        };
+    }
+
+    @Test(groups = { "unit" }, dataProvider = "trailingCommaInWrapperProvider")
+    public void testTrailingCommaInWrapper(String typeName, String[] nestedTypeNames) {
+        ClickHouseColumn column = ClickHouseColumn.of("c", typeName);
+        Assert.assertEquals(column.getOriginalTypeName(), typeName);
+        Assert.assertEquals(column.getNestedColumns().stream().map(ClickHouseColumn::getOriginalTypeName)
+                .toArray(String[]::new), nestedTypeNames);
+    }
 }
