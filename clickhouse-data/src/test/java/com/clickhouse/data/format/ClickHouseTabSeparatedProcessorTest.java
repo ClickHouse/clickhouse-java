@@ -2,18 +2,15 @@ package com.clickhouse.data.format;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.Serializable;
 import java.math.BigInteger;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
-import com.clickhouse.config.ClickHouseOption;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataConfig;
 import com.clickhouse.data.ClickHouseDataProcessor;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseInputStream;
 import com.clickhouse.data.ClickHouseOutputStream;
@@ -243,4 +240,116 @@ public class ClickHouseTabSeparatedProcessorTest extends BaseDataProcessorTest {
             }
         }
     }
+    @DataProvider(name = "csvQuotedFieldProvider")
+    private Object[][] getCsvQuotedFields() {
+        return new Object[][] {
+                { "\"s\"", "s" },
+                { "\"a,b\"", "a,b" },
+                { "\"he said \"\"hi\"\"\"", "he said \"hi\"" },
+                { "plain", "plain" },
+                { "", "" },
+                { "\"", "\"" } };
+    }
+
+    @Test(dataProvider = "csvQuotedFieldProvider", groups = { "unit" })
+    public void testCsvQuotedFieldIsUnquoted(String field, String expected) {
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest(field, true), expected);
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.unquoteForTest(field, false), field);
+    }
+
+    @Test(groups = { "unit" })
+    public void testOnlyCsvQuotes() {
+        Assert.assertTrue(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.CSV));
+        Assert.assertTrue(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.CSVWithNames));
+        Assert.assertTrue(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.CSVWithNamesAndTypes));
+        Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TSV));
+        Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TabSeparated));
+        Assert.assertFalse(ClickHouseTabSeparatedProcessor.isQuotedForTest(ClickHouseFormat.TSVWithNames));
+    }
+
+    @Test(groups = { "unit" })
+    public void testReadCsvKeepsBackslashLiteral() throws IOException {
+        // CSV does not escape with a backslash. Unescaping as TSV would eat the
+        // byte after every backslash, and a backslash before a closing quote
+        // would drop that quote and fuse the next column into the same field.
+        String result = "\"a\\\",\"b\"\n\"String\",\"Int32\"\n";
+        ClickHouseDataConfig config = new ClickHouseTestDataConfig() {
+            @Override
+            public ClickHouseFormat getFormat() {
+                return ClickHouseFormat.CSVWithNamesAndTypes;
+            }
+        };
+        ClickHouseInputStream input = ClickHouseInputStream.of(Collections.singletonList(result), String.class,
+                s -> s.getBytes(), null);
+        ClickHouseTabSeparatedProcessor p = new ClickHouseTabSeparatedProcessor(config, input, null, null, null);
+        List<ClickHouseColumn> columns = p.getColumns();
+        Assert.assertEquals(columns.size(), 2);
+        Assert.assertEquals(columns.get(0).getColumnName(), "a\\");
+        Assert.assertEquals(columns.get(0).getDataType(), ClickHouseDataType.String);
+        Assert.assertEquals(columns.get(1).getColumnName(), "b");
+        Assert.assertEquals(columns.get(1).getDataType(), ClickHouseDataType.Int32);
+    }
+
+    @DataProvider(name = "csvRecordProvider")
+    private Object[][] getCsvRecords() {
+        return new Object[][] {
+                { "\"a\",\"b\"", new String[] { "a", "b" } },
+                { "\"a,b\",\"c\"", new String[] { "a,b", "c" } },
+                { "\"Decimal(18, 2)\",\"Map(String, UInt64)\"",
+                        new String[] { "Decimal(18, 2)", "Map(String, UInt64)" } },
+                { "\"\"\"x\"\"\",\"y\"", new String[] { "\"x\"", "y" } },
+                { "", new String[] { "" } } };
+    }
+
+    @Test(dataProvider = "csvRecordProvider", groups = { "unit" })
+    public void testCsvRecordSplitsOutsideQuotes(String record, String[] expected) {
+        Assert.assertEquals(ClickHouseTabSeparatedProcessor.splitQuotedForTest(record, ','), expected);
+    }
+
+    @Test(groups = { "unit" })
+    public void testReadCsvTypesWithCommas() throws IOException {
+        String result = "\"id\",\"amount\",\"labels\"\n"
+                + "\"Int32\",\"Decimal(18, 2)\",\"Map(String, UInt64)\"\n"
+                + "1,12.34,\"{'k':1}\"\n";
+        ClickHouseDataConfig config = new ClickHouseTestDataConfig() {
+            @Override
+            public ClickHouseFormat getFormat() {
+                return ClickHouseFormat.CSVWithNamesAndTypes;
+            }
+        };
+        ClickHouseInputStream input = ClickHouseInputStream.of(Collections.singletonList(result), String.class,
+                s -> s.getBytes(), null);
+        ClickHouseTabSeparatedProcessor p = new ClickHouseTabSeparatedProcessor(config, input, null, null, null);
+        List<ClickHouseColumn> columns = p.getColumns();
+        Assert.assertEquals(columns.size(), 3);
+        Assert.assertEquals(columns.get(0).getColumnName(), "id");
+        Assert.assertEquals(columns.get(0).getDataType(), ClickHouseDataType.Int32);
+        Assert.assertEquals(columns.get(1).getColumnName(), "amount");
+        Assert.assertEquals(columns.get(1).getDataType(), ClickHouseDataType.Decimal);
+        Assert.assertEquals(columns.get(1).getPrecision(), 18);
+        Assert.assertEquals(columns.get(1).getScale(), 2);
+        Assert.assertEquals(columns.get(2).getColumnName(), "labels");
+        Assert.assertEquals(columns.get(2).getDataType(), ClickHouseDataType.Map);
+    }
+
+    @Test(groups = { "unit" })
+    public void testReadCsvNameWithCommaKeepsColumnsAligned() throws IOException {
+        String result = "\"a,b\",\"c\"\n\"String\",\"Int32\"\n";
+        ClickHouseDataConfig config = new ClickHouseTestDataConfig() {
+            @Override
+            public ClickHouseFormat getFormat() {
+                return ClickHouseFormat.CSVWithNamesAndTypes;
+            }
+        };
+        ClickHouseInputStream input = ClickHouseInputStream.of(Collections.singletonList(result), String.class,
+                s -> s.getBytes(), null);
+        ClickHouseTabSeparatedProcessor p = new ClickHouseTabSeparatedProcessor(config, input, null, null, null);
+        List<ClickHouseColumn> columns = p.getColumns();
+        Assert.assertEquals(columns.size(), 2);
+        Assert.assertEquals(columns.get(0).getColumnName(), "a,b");
+        Assert.assertEquals(columns.get(0).getDataType(), ClickHouseDataType.String);
+        Assert.assertEquals(columns.get(1).getColumnName(), "c");
+        Assert.assertEquals(columns.get(1).getDataType(), ClickHouseDataType.Int32);
+    }
+
 }
