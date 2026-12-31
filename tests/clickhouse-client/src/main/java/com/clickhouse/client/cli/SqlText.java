@@ -40,9 +40,10 @@ final class SqlText {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == 0x0B;
     }
 
-    /** Tells if a line comment starts at i: {@code --}, {@code #!} or {@code # }. */
+    /** Tells if a line comment starts at i: {@code --}, {@code //}, {@code #!} or {@code # }. */
     static boolean lineCommentAt(String text, int i) {
-        return text.startsWith("--", i) || text.startsWith("#!", i) || text.startsWith("# ", i);
+        return text.startsWith("--", i) || text.startsWith("//", i)
+                || text.startsWith("#!", i) || text.startsWith("# ", i);
     }
 
     /** Returns the end of the quoted text that starts at i (after the closing quote). */

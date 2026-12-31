@@ -346,7 +346,8 @@ tests read their own queries from `system.query_log`.
 
 - **Statements.** The shim splits the input into statements as
   `clickhouse-client` does: at a top-level `;`, with the same-line trailing
-  comment kept with its statement. It sends each statement with its `;`. The
+  comment kept with its statement. Quotes and semicolons inside line comments
+  (`--`, `//`, `#!`, `# `) do not affect splitting. It sends each statement with its `;`. The
   inline data of `INSERT ... FORMAT <name>` (other than `Values`) ends at an
   empty line, and goes to the server with its statement. The `-- Tags:`
   header is not part of a statement. Every statement runs, with or without
