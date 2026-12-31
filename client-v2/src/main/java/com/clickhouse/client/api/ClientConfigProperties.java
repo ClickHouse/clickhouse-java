@@ -166,9 +166,9 @@ public enum ClientConfigProperties {
     @ConfigDescription("Password for authentication with the HTTP proxy server.")
     PROXY_PASSWORD("proxy_password", String.class),
 
-    @ConfigDescription("Maximum time in milliseconds that the client waits for the result of a blocking operation, for "
-            + "example ping or queryAll. 0 means no limit. The client does not send it to the server. For the server "
-            + "limit, use clickhouse_setting_max_execution_time (seconds).")
+    @ConfigDescription("Client-side IO or wait timeout in milliseconds for ping, queryAll and getTableSchema. 0 means "
+            + "no limit. The TCP connection_timeout is separate. For the server execution time limit, use "
+            + "clickhouse_setting_max_execution_time (seconds).")
     MAX_EXECUTION_TIME("max_execution_time", Integer.class,"0"),
 
     @ConfigDescription("Path to the trust store file that the client uses to verify the server certificate.")
