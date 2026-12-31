@@ -31,7 +31,7 @@ import java.util.UUID;
  * {@link SqlParameterBinder}.
  * <p>
  * Common parameter types are bound directly without boxing or intermediate {@link String} allocations and
- * written as UTF-8 bytes directly to the HTTP request stream (for single executions) or fixed-size byte chunks
+ * written as UTF-8 bytes directly to the HTTP request stream (for single executions) or byte chunks
  * (for batches). Complex JDBC types (arrays, tuples, maps, streams, etc.) reuse
  * {@link PreparedStatementImpl#encodeObject(Object, Long)} so SQL rendering stays consistent with the legacy path.
  */
@@ -230,7 +230,7 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
         try {
             if (writer.isInsertValuesBatchable()) {
                 if (batchBuffer == null) {
-                    batchBuffer = new ChunkedByteBuffer();
+                    batchBuffer = new ChunkedByteBuffer(ChunkedByteBuffer.CHUNK_SIZE);
                 }
                 if (batchRowCount == 0) {
                     batchWriter = writer;
@@ -243,7 +243,8 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
                 if (statementBatch == null) {
                     statementBatch = new ArrayList<>();
                 }
-                ChunkedByteBuffer entry = new ChunkedByteBuffer();
+                // Each statement keeps its own buffer until the batch is executed or cleared.
+                ChunkedByteBuffer entry = new ChunkedByteBuffer(ChunkedByteBuffer.INITIAL_ENTRY_SIZE);
                 writer.writeStatement(entry, binder);
                 statementBatch.add(entry);
             }
@@ -395,16 +396,17 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
     }
 
     /**
-     * Fixed-chunk {@link OutputStream} for batch row buffering without array-resizing copies.
+     * Grow chunks up to 64 KiB without copying previously written bytes.
      */
     private static final class ChunkedByteBuffer extends OutputStream {
+        private static final int INITIAL_ENTRY_SIZE = 256;
         private static final int CHUNK_SIZE = 64 * 1024;
         private final List<byte[]> chunks = new ArrayList<>();
         private byte[] current;
         private int pos;
 
-        ChunkedByteBuffer() {
-            this.current = new byte[CHUNK_SIZE];
+        ChunkedByteBuffer(int initialSize) {
+            this.current = new byte[initialSize];
             this.chunks.add(this.current);
         }
 
@@ -435,7 +437,7 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
         }
 
         private void nextChunk() {
-            current = new byte[CHUNK_SIZE];
+            current = new byte[Math.min(current.length * 2, CHUNK_SIZE)];
             chunks.add(current);
             pos = 0;
         }
