@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.util.Collections;
@@ -136,7 +137,7 @@ public final class ValueConverters {
     }
 
     public byte[] convertStringToBytes(Object value) {
-        return ((String) value).getBytes();
+        return ((String) value).getBytes(StandardCharsets.UTF_8);
     }
 
     public boolean convertStringToBoolean(Object value) {

@@ -66,6 +66,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -1671,11 +1672,11 @@ public class Client implements AutoCloseable {
                     // Execute request
                     TransportRequest transportRequest = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(),
                             out -> {
-                                out.write("INSERT INTO ".getBytes());
-                                out.write(tableName.getBytes());
-                                out.write(" \n FORMAT ".getBytes());
-                                out.write(format.name().getBytes());
-                                out.write(" \n".getBytes());
+                                out.write("INSERT INTO ".getBytes(StandardCharsets.UTF_8));
+                                out.write(tableName.getBytes(StandardCharsets.UTF_8));
+                                out.write(" \n FORMAT ".getBytes(StandardCharsets.UTF_8));
+                                out.write(format.name().getBytes(StandardCharsets.UTF_8));
+                                out.write(" \n".getBytes(StandardCharsets.UTF_8));
                                 for (Object obj : data) {
 
                                     for (POJOFieldSerializer serializer : serializersForTable) {

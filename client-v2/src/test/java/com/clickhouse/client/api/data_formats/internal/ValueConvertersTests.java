@@ -54,6 +54,7 @@ public class ValueConvertersTests {
         Assert.assertEquals(stringConverters.get(URL.class).apply("https://clickhouse.com"),
                 new URL("https://clickhouse.com"));
         Assert.assertEquals(stringConverters.get(byte[].class).apply("abc"), "abc".getBytes());
+        Assert.assertEquals(stringConverters.get(byte[].class).apply("\u00e9"), new byte[] {(byte) 0xC3, (byte) 0xA9});
     }
 
     @Test
