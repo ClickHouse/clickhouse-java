@@ -28,6 +28,15 @@ public enum ClientFaultCause {
      * after the server got the request.
      */
     ConnectTimeout,
+    /**
+     * The endpoint host name cannot be resolved ({@code UnknownHostException}).
+     */
+    HostNameResolution,
+
+    /**
+     * There is no route to the endpoint host ({@code NoRouteToHostException}).
+     */
+    Routing,
     ConnectionRequestTimeout,
 
     /**
