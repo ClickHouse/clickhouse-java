@@ -88,6 +88,47 @@ public class ReadonlyProfileTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = { "integration" })
+    public void testReadonly1SetQueryTimeoutFailsByDefault() throws Exception {
+        if (isCloud()) {
+            throw new SkipException("Should not be tested in cloud because creates users and profiles");
+        }
+        Properties properties = new Properties();
+        properties.setProperty("user", user1);
+        properties.setProperty("password", password);
+
+        try (Connection conn = getJdbcConnection(properties);
+             Statement stmt = conn.createStatement()) {
+            stmt.setQueryTimeout(5);
+            try (ResultSet rs = stmt.executeQuery("SELECT 1")) {
+                Assert.fail("Should have thrown an exception because max_execution_time cannot be changed with readonly=1");
+            }
+        } catch (SQLException e) {
+            Assert.assertTrue(e.getMessage().contains("Cannot modify"), "Unexpected message: " + e.getMessage());
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testReadonly1IgnoreQueryTimeout() throws Exception {
+        if (isCloud()) {
+            throw new SkipException("Should not be tested in cloud because creates users and profiles");
+        }
+        Properties properties = new Properties();
+        properties.setProperty("user", user1);
+        properties.setProperty("password", password);
+        properties.setProperty("jdbc_ignore_query_timeout", "true");
+
+        try (Connection conn = getJdbcConnection(properties);
+             Statement stmt = conn.createStatement()) {
+            stmt.setQueryTimeout(5);
+            Assert.assertEquals(stmt.getQueryTimeout(), 5);
+            try (ResultSet rs = stmt.executeQuery("SELECT 1")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), 1);
+            }
+        }
+    }
+
+    @Test(groups = { "integration" })
     public void testReadonly2CanChangeSettings() throws Exception {
         if (isCloud()) {
             throw new SkipException("Should not be tested in cloud because creates users and profiles");

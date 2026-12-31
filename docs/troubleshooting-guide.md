@@ -33,7 +33,7 @@ the [JDBC Driver](#jdbc-driver) section gives only what is different. Each row g
 | `IllegalArgumentException: USE_TIME_ZONE option cannot be used when using server timezone`. | `use_time_zone` needs `use_server_time_zone=false`. `Client.Builder#useTimeZone` sets both. |
 | `IllegalArgumentException: No enum constant ...ProxyType.http`. | Write `proxy_type` in upper case: `HTTP` or `SOCKS`. |
 | `ServerException`: `Authentication failed: password is incorrect, or there is no user with such name` (code `516` or `194`). | The user name or the password is wrong or not set. Set `user` and `password` (`Client.Builder#setUsername`, `Client.Builder#setPassword`). |
-| `ServerException` with code `164` (`READONLY`): `Cannot modify '<setting>' setting in readonly mode`. | The user has `readonly=1` and cannot change settings. For this user, remove the settings that the client sends, for example the `clickhouse_setting_<name>` properties (in JDBC, also `Statement#setQueryTimeout`). |
+| `ServerException` with code `164` (`READONLY`): `Cannot modify '<setting>' setting in readonly mode`. | The user has `readonly=1` and cannot change settings. For this user, remove the settings that the client sends, for example the `clickhouse_setting_<name>` properties (in JDBC, also `Statement#setQueryTimeout`, which sends `max_execution_time`: set `jdbc_ignore_query_timeout=true` and stop long queries with `Statement#cancel()` from your own timer). |
 
 ### Network
 
@@ -113,7 +113,7 @@ the data. Set these settings with `InsertSettings#serverSetting`. See
 - `jdbc-v2` puts the client exception in `SQLException#getCause()` and, for most server errors, the server error code
   in `SQLException#getErrorCode()`. It sets a query ID for each statement.
 - `Statement#setQueryTimeout` sets the server setting `max_execution_time` (with `async=true`, the driver applies the
-  timeout only on the client). `Connection#setNetworkTimeout` sets `socket_timeout`.
+  timeout only on the client). With `jdbc_ignore_query_timeout=true` it only stores the value. `Connection#setNetworkTimeout` sets `socket_timeout`.
 - Close each `ResultSet` and `Statement` (use try-with-resources): an open `ResultSet` keeps a connection of the pool
   (see `ConnectionRequestTimeoutException` in [Network](#network)).
 

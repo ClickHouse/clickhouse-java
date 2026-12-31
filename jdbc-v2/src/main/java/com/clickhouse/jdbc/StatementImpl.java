@@ -47,6 +47,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
     // Attributes
     ConnectionImpl connection;
     protected int queryTimeout;
+    private final boolean ignoreQueryTimeout;
     protected boolean isPoolable = false; // Statement is not poolable by default
     private final FeatureManager featureManager;
 
@@ -87,6 +88,7 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         this.featureManager = new FeatureManager(connection.getJdbcConfig());
         this.queryIdGenerator = connection.getJdbcConfig().getQueryIdGenerator();
 
+        this.ignoreQueryTimeout = connection.getJdbcConfig().ignoreQueryTimeout();
         this.connectionLvlExecTimeout = connection.getDefaultQuerySettings().getMaxExecutionTime();
     }
 
@@ -329,10 +331,10 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         QueryResponse response = null;
         try {
             lastStatementSql = sqlForState;
-            if (queryTimeout == 0) {
+            if (getEffectiveQueryTimeout() == 0) {
                 response = queryExecutor.execute(mergedSettings).get();
             } else {
-                response = queryExecutor.execute(mergedSettings).get(queryTimeout, TimeUnit.SECONDS);
+                response = queryExecutor.execute(mergedSettings).get(getEffectiveQueryTimeout(), TimeUnit.SECONDS);
             }
 
             ClickHouseFormatReader reader;
@@ -441,8 +443,8 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = parseJdbcEscapeSyntax(sql);
         int updateCount = 0;
-        try (QueryResponse response = queryTimeout == 0 ? connection.getClient().query(lastStatementSql, mergedSettings).get()
-                : connection.getClient().query(lastStatementSql, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
+        try (QueryResponse response = getEffectiveQueryTimeout() == 0 ? connection.getClient().query(lastStatementSql, mergedSettings).get()
+                : connection.getClient().query(lastStatementSql, mergedSettings).get(getEffectiveQueryTimeout(), TimeUnit.SECONDS)) {
             updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
@@ -465,9 +467,9 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         mergedSettings.setQueryId(setLastQueryID(mergedSettings.getQueryId()));
         lastStatementSql = sqlTemplate;
         long updateCount = 0;
-        try (QueryResponse response = queryTimeout == 0
+        try (QueryResponse response = getEffectiveQueryTimeout() == 0
                 ? connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get()
-                : connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get(queryTimeout, TimeUnit.SECONDS)) {
+                : connection.getClient().queryStream(lastStatementSql, writer, mergedSettings).get(getEffectiveQueryTimeout(), TimeUnit.SECONDS)) {
             updateCount = Math.max(0L, response.getWrittenRows());
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
@@ -537,6 +539,13 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         this.escapeProcessingEnabled = enable;
     }
 
+    /**
+     * @return the timeout that the driver applies: 0 when {@code jdbc_ignore_query_timeout} is set
+     */
+    protected int getEffectiveQueryTimeout() {
+        return ignoreQueryTimeout ? 0 : queryTimeout;
+    }
+
     @Override
     public int getQueryTimeout() throws SQLException {
         ensureOpen();
@@ -548,6 +557,12 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
         ensureOpen();
         if (seconds < 0) {
             throw new SQLException("Timeout should be >= 0 but " + seconds + " was passed");
+        }
+
+        if (ignoreQueryTimeout) {
+            // the value is only stored for getQueryTimeout(); the application stops queries with Statement#cancel()
+            queryTimeout = seconds;
+            return;
         }
 
         if (seconds > 0) {

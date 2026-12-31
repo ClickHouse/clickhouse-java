@@ -1100,6 +1100,7 @@ Key JDBC-specific properties (see [`DriverProperties`](../jdbc-v2/src/main/java/
 | `jdbc_ignore_unsupported_values` | `false` | Silently ignore unsupported JDBC calls |
 | `jdbc_resultset_auto_close` | `true` | Auto-close result set on new query |
 | `jdbc_use_max_result_rows` | `false` | Enforce server `max_result_rows` |
+| `jdbc_ignore_query_timeout` | `false` | `Statement#setQueryTimeout` only stores the value; no `max_execution_time` is sent |
 | `beta.row_binary_for_simple_insert` | `false` | RowBinary writer for simple INSERT |
 | `jdbc_sql_parser` | `JAVACC` | SQL parser backend |
 | `jdbc_cluster_name` | — | Cluster for `KILL QUERY ON CLUSTER` |

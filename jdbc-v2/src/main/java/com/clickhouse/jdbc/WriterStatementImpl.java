@@ -172,9 +172,9 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         InsertSettings settings = new InsertSettings();
         settings.setQueryId(setLastQueryID(settings.getQueryId()));
 
-        try (InsertResponse response = queryTimeout == 0 ?
+        try (InsertResponse response = getEffectiveQueryTimeout() == 0 ?
                 connection.getClient().insert(tableSchema.getTableName(),in, writer.getFormat(), settings).get()
-                : connection.getClient().insert(tableSchema.getTableName(),in, writer.getFormat(), settings).get(queryTimeout, TimeUnit.SECONDS)) {
+                : connection.getClient().insert(tableSchema.getTableName(),in, writer.getFormat(), settings).get(getEffectiveQueryTimeout(), TimeUnit.SECONDS)) {
             updateCount = Math.max(0, (int) response.getWrittenRows()); // when statement alters schema no result rows returned.
             lastQueryId = response.getQueryId();
         } catch (Exception e) {
