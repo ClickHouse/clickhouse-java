@@ -48,6 +48,13 @@ public class DataSourceTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = { "integration" })
+    public void testGetConnectionWithUnsupportedUrl() {
+        DataSourceImpl unsupported = new DataSourceImpl("jdbc:mysql://localhost:3306/default", new Properties());
+        assertThrows(SQLException.class, unsupported::getConnection);
+        assertThrows(SQLException.class, () -> unsupported.getConnection("default", ""));
+    }
+
+    @Test(groups = { "integration" })
     public void testGetLogWriter() throws SQLException {
         assertNull(dataSource.getLogWriter());
     }
