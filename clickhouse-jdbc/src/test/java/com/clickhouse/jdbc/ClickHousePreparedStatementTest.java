@@ -915,6 +915,26 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = "integration")
+    public void testInsertOffsetString() throws SQLException {
+        try (Connection conn = newConnection(new Properties()); Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE test_insert_offset_string (id UInt8, ts DateTime64(3, 'UTC'), n Int32) ENGINE = Memory");
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO test_insert_offset_string VALUES (?, ?, ?)")) {
+                ps.setInt(1, 1);
+                ps.setObject(2, "2024-01-02T03:04:05.123Z");
+                ps.setInt(3, -7);
+                ps.executeUpdate();
+            }
+            try (ResultSet rs = stmt.executeQuery("SELECT id, toString(ts), n FROM test_insert_offset_string")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals(rs.getInt(1), 1);
+                Assert.assertEquals(rs.getString(2), "2024-01-02 03:04:05.123");
+                Assert.assertEquals(rs.getInt(3), -7);
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = "integration")
     public void testInsertQueryDateTime64() throws SQLException {
         try (ClickHouseConnection conn = newConnection(new Properties());
                 ClickHouseStatement s = conn.createStatement();) {

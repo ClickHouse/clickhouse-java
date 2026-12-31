@@ -368,6 +368,8 @@ public class ClickHouseOffsetDateTimeValue extends ClickHouseObjectValue<OffsetD
             resetToNullOrEmpty();
         } else if (value.isEmpty()) {
             resetToDefault();
+        } else if (value.length() > 10 && value.charAt(10) == 'T') {
+            return update(OffsetDateTime.parse(value).toInstant());
         } else {
             set(LocalDateTime.parse(value, ClickHouseValues.DATETIME_FORMATTER).atZone(tz.toZoneId())
                     .toOffsetDateTime());

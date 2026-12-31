@@ -23,6 +23,14 @@ import com.clickhouse.data.ClickHouseValues;
 
 public class ClickHouseOffsetDateTimeValueTest extends BaseClickHouseValueTest {
     @Test(groups = { "unit" })
+    public void testOffsetStringInColumnTimeZone() {
+        ClickHouseOffsetDateTimeValue value = ClickHouseOffsetDateTimeValue.ofNull(3, TimeZone.getTimeZone("Asia/Tokyo"));
+        value.update("2024-01-02T18:04:05.123-03:00");
+        Assert.assertEquals(value.asOffsetDateTime(3), OffsetDateTime.parse("2024-01-03T06:04:05.123+09:00"));
+        Assert.assertThrows(java.time.format.DateTimeParseException.class, () -> value.update("2024-01-02T18:04:05"));
+    }
+
+    @Test(groups = { "unit" })
     public void testUpdate() {
         Assert.assertEquals(ClickHouseOffsetDateTimeValue.ofNull(0, null).update(-1L).getValue(),
                 LocalDateTime.ofEpochSecond(-1L, 0, ZoneOffset.UTC).atOffset(ZoneOffset.UTC));
