@@ -27,7 +27,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAmount;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -335,19 +334,7 @@ public class MapBackedRecord implements GenericRecord {
             return null;
         }
         if (value instanceof BinaryStreamReader.ArrayValue) {
-            BinaryStreamReader.ArrayValue array = (BinaryStreamReader.ArrayValue) value;
-            if (array.itemType == String.class) {
-                return (String[]) array.getArray();
-            } else if (array.itemType == StringValue.class) {
-                StringValue[] stringValues = (StringValue[]) array.getArray();
-                return Arrays.stream(stringValues)
-                        .map(sv -> sv == null ? null : sv.asString()).toArray(String[]::new);
-            } else if (array.itemType == BinaryStreamReader.EnumValue.class) {
-                BinaryStreamReader.EnumValue[] enumValues = (BinaryStreamReader.EnumValue[]) array.getArray();
-                return Arrays.stream(enumValues).map(BinaryStreamReader.EnumValue::getName).toArray(String[]::new);
-            } else {
-                throw new ClientException("Not an array of strings");
-            }
+            return AbstractBinaryFormatReader.toStringArray((BinaryStreamReader.ArrayValue) value);
         }
         throw new ClientException("Column is not of array type");
     }
