@@ -927,6 +927,11 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
         // Remote engines (appended 10/29/2026)
         map.put("Elasticsearch", TableType.REMOTE_TABLE.getTypeName());
 
+        // Remote engines (appended 12/22/2026)
+        map.put("MSSQL", TableType.REMOTE_TABLE.getTypeName());
+        map.put("Oracle", TableType.REMOTE_TABLE.getTypeName());
+        map.put("Pulsar", TableType.REMOTE_TABLE.getTypeName());
+
         // Special
         map.put("TimeSeries", TableType.TABLE.getTypeName());
         map.put("Null", TableType.TABLE.getTypeName());
