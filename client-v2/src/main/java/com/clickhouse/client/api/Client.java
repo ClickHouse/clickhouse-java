@@ -2685,6 +2685,9 @@ public class Client implements AutoCloseable {
                 reader = new RowBinaryFormatReader(response.getInputStream(), response.getSettings(), schema,
                         byteBufferPool, typeHintMapping);
                 break;
+            case Unknown:
+                throw new IllegalArgumentException("Server responded with a format that this client does not recognize; "
+                        + "binary readers support Native, RowBinary, RowBinaryWithNames and RowBinaryWithNamesAndTypes");
             default:
                 throw new IllegalArgumentException("Binary readers doesn't support format: " + response.getFormat());
         }

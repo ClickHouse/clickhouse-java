@@ -722,7 +722,7 @@ public class HttpAPIClientHelper {
         @Override
         public ClickHouseFormat getDataFormat() {
             Header formatHeader = delegate.getFirstHeader(ClickHouseHttpProto.HEADER_FORMAT);
-            return formatHeader == null ? null : ClickHouseFormat.valueOf(formatHeader.getValue());
+            return formatHeader == null ? null : ClickHouseFormat.fromServerFormatName(formatHeader.getValue());
         }
 
         @Override
