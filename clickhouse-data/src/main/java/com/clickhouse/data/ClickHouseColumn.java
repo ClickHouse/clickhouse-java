@@ -880,7 +880,13 @@ public final class ClickHouseColumn implements Serializable {
             }
 
             if (name == null) { // column name
-                i = ClickHouseUtils.readNameOrQuotedString(args, i, len, builder) - 1;
+                i = ClickHouseUtils.readNameOrQuotedString(args, i, len, builder);
+                // a path can have quoted parts: `a`.`b` is the path a.b
+                while (i < len && args.charAt(i) == '.') {
+                    builder.append('.');
+                    i = ClickHouseUtils.readNameOrQuotedString(args, i + 1, len, builder);
+                }
+                i--;
                 name = builder.toString();
                 if (name.startsWith(JSON_SKIP_MARKER)) {
                     name = null; // skip parameters
