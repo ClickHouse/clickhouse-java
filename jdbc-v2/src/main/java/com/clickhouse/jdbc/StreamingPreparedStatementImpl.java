@@ -332,7 +332,7 @@ public class StreamingPreparedStatementImpl extends PreparedStatementImpl implem
     }
 
     @Override
-    void checkStreamParameterIndex(int parameterIndex) throws SQLException {
+    void checkParameterIndex(int parameterIndex) throws SQLException {
         checkParamIndex(parameterIndex);
     }
 

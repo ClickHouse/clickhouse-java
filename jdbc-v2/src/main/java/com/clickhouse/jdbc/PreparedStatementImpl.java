@@ -196,6 +196,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     }
 
     protected void setParameterValue(int parameterIndex, Object x, Long length) throws SQLException {
+        checkParameterIndex(parameterIndex);
         values[parameterIndex - 1] = encodeObject(x, length);
     }
 
@@ -1146,7 +1147,7 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      * @return the bytes, or {@code null} when {@code x} is {@code null}
      */
     byte[] readStream(int parameterIndex, InputStream x, Long length) throws SQLException {
-        checkStreamParameterIndex(parameterIndex);
+        checkParameterIndex(parameterIndex);
         long limit = checkStreamLength(parameterIndex, length);
         return x == null ? null : readStream(parameterIndex, limit, inputStreamRead(x), byte[]::new, Arrays::copyOf);
     }
@@ -1159,16 +1160,19 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
      * @return the characters, or {@code null} when {@code x} is {@code null}
      */
     char[] readStream(int parameterIndex, Reader x, Long length) throws SQLException {
-        checkStreamParameterIndex(parameterIndex);
+        checkParameterIndex(parameterIndex);
         long limit = checkStreamLength(parameterIndex, length);
         return x == null ? null : readStream(parameterIndex, limit, x::read, char[]::new, Arrays::copyOf);
     }
 
     /**
-     * Checks the index of a stream parameter before the stream is read, so that a wrong index leaves the stream
-     * unread. This class does nothing here; {@link StreamingPreparedStatementImpl} overrides it with its index check.
+     * Check the index before binding a value or reading a stream supplied by the caller.
      */
-    void checkStreamParameterIndex(int parameterIndex) throws SQLException {
+    void checkParameterIndex(int parameterIndex) throws SQLException {
+        if (parameterIndex < 1 || parameterIndex > argCount) {
+            throw new SQLException("Parameter index out of range. "
+                    + (argCount == 0 ? "There are no parameters" : "[1," + argCount + "]"));
+        }
     }
 
     /**

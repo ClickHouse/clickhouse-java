@@ -193,60 +193,70 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNull(int parameterIndex, int sqlType) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setValue(parameterIndex, null);
     }
 
     @Override
     public void setBoolean(int parameterIndex, boolean x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setValue(parameterIndex, x);
     }
 
     @Override
     public void setByte(int parameterIndex, byte x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setByte(parameterIndex, x);
     }
 
     @Override
     public void setShort(int parameterIndex, short x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setShort(parameterIndex, x);
     }
 
     @Override
     public void setInt(int parameterIndex, int x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setInteger(parameterIndex, x);
     }
 
     @Override
     public void setLong(int parameterIndex, long x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setLong(parameterIndex, x);
     }
 
     @Override
     public void setFloat(int parameterIndex, float x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setFloat(parameterIndex, x);
     }
 
     @Override
     public void setDouble(int parameterIndex, double x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setDouble(parameterIndex, x);
     }
 
     @Override
     public void setBigDecimal(int parameterIndex, BigDecimal x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setBigDecimal(parameterIndex, x);
     }
 
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         checkValueType(parameterIndex, x);
         writer.setString(parameterIndex, x);
     }
@@ -254,6 +264,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         // the writer keeps the value until the row is committed, so a later change of the caller's array must not
         // change it
         writer.setValue(parameterIndex, x == null ? null : x.clone());
@@ -413,6 +424,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setClob(int parameterIndex, Clob x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         if (x == null) {
             writer.setValue(parameterIndex, null);
         } else {
@@ -429,12 +441,14 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setReader(parameterIndex, x, length);
     }
 
     @Override
     public void setBlob(int parameterIndex, Blob x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         if (x == null) {
             writer.setValue(parameterIndex, null);
         } else {
@@ -445,24 +459,28 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBlob(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setInputStream(parameterIndex, x, length);
     }
 
     @Override
     public void setBlob(int parameterIndex, InputStream inputStream) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setInputStream(parameterIndex, inputStream, -1);
     }
 
     @Override
     public void setNClob(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setReader(parameterIndex, x, length);
     }
 
     @Override
     public void setNClob(int parameterIndex, NClob x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         if (x == null) {
             writer.setValue(parameterIndex, null);
         } else {
@@ -479,6 +497,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setSQLXML(int parameterIndex, SQLXML x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         if (x == null) {
             writer.setValue(parameterIndex, null);
         } else {
@@ -489,18 +508,21 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setArray(int parameterIndex, Array x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setValue(parameterIndex, x == null ? null : x.getArray());
     }
 
     @Override
     public void setDate(int parameterIndex, Date x, Calendar cal) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setValue(parameterIndex, DataTypeUtils.toLocalDate(x, cal.getTimeZone()));
     }
 
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         LocalTime value = DataTypeUtils.toLocalTime(x, cal.getTimeZone());
         ClickHouseColumn column = timeColumn(parameterIndex);
         writer.setValue(parameterIndex, column == null ? value : timeTicks(column, value));
@@ -550,18 +572,21 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setTimestamp(int parameterIndex, Timestamp x, Calendar cal) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setDateTime(parameterIndex, DataTypeUtils.toLocalDateTime(x, cal.getTimeZone()));
     }
 
     @Override
     public void setNull(int parameterIndex, int sqlType, String typeName) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setValue(parameterIndex, null);
     }
 
     @Override
     public void setURL(int parameterIndex, URL x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         writer.setString(parameterIndex, x == null ? null : x.toString());
     }
 
@@ -574,6 +599,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         checkValueType(parameterIndex, value);
         writer.setString(parameterIndex, value);
     }
@@ -595,6 +621,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        checkParameterIndex(parameterIndex);
         // a String column stores the text of a java.sql.Array, as before
         if (x instanceof Array && !(hasColumn(parameterIndex) && isStringColumn(parameterIndex))) {
             setArray(parameterIndex, (Array) x);
