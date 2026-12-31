@@ -19,6 +19,31 @@ import static org.testng.Assert.assertThrows;
 
 public class DataTypeUtilsTests {
 
+    @DataProvider
+    public Object[][] unixTimestamps() {
+        return new Object[][] {
+                {"1500-06-01T00:00:00Z", "-14818723200000000000"},
+                {"1677-09-21T00:12:43.145224191Z", "-9223372036854775809"},
+                {"1677-09-21T00:12:43.145224192Z", "-9223372036854775808"},
+                {"1969-12-31T23:59:59.999999999Z", "-1"},
+                {"2023-11-14T22:13:20.123456789Z", "1700000000123456789"},
+                {"2262-04-11T23:47:16.854775807Z", "9223372036854775807"},
+                {"2262-04-11T23:47:16.854775808Z", "9223372036854775808"},
+                {"3000-01-01T00:00:00Z", "32503680000000000000"},
+                {"9999-12-31T23:59:59.999999999Z", "253402300799999999999"}
+        };
+    }
+
+    @Test(dataProvider = "unixTimestamps")
+    void testUnixTimestampString(String timestamp, String expected) {
+        assertEquals(DataTypeUtils.toUnixTimestampString(Instant.parse(timestamp)), expected);
+    }
+
+    @Test
+    void testNegativeNanos() {
+        assertEquals(DataTypeUtils.toUnixTimestampString(-9_223_372_036L, -854_775_809), "-9223372036854775809");
+    }
+
     @Test
     void testDateTimeFormatter() {
         LocalDateTime dateTime = LocalDateTime.of(2021, 12, 31, 23, 59, 59);

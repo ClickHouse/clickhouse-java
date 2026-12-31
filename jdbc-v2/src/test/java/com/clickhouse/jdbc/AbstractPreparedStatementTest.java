@@ -54,7 +54,6 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.DayOfWeek;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -97,7 +96,6 @@ import static org.testng.Assert.fail;
 @Test(groups = {"integration"})
 public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest {
 
-    private static final Instant MAX_UNIX_NANO_INSTANT = Instant.ofEpochSecond(0, Long.MAX_VALUE);
     private static final Pattern TIME_DATASET_TYPE = Pattern.compile("(^|[(, ])Time(64)?\\b");
     private static final Pattern FLOAT32_TYPE = Pattern.compile("\\bFloat32\\b");
     private static final Pattern FLOAT_OR_GEO_TYPE = Pattern.compile(
@@ -111,8 +109,6 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
     private static final String KNOWN_ISSUE_TIME_FRACTIONAL_SECONDS =
             "Time: Duration is encoded with 9 fractional digits, which ClickHouse Time rejects";
-    private static final String KNOWN_ISSUE_DATETIME64_OVERFLOW =
-            "DateTime64: fromUnixTimestamp64Nano(Int64) overflows timestamps after 2262-04-11T23:47:16.854775807Z";
 
     private final Set<String> testedCatalogTypes = ConcurrentHashMap.newKeySet();
     /** QBit types that the server version does not have: they count as executed for the known issue check */
@@ -228,7 +224,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
 
                 Client client = conn.unwrap(ConnectionImpl.class).getClient();
                 String actualTsv = readTableAsTsv(client, table, dataSet.getRequiredSettings());
-                assertCatalogTsvRowsEqual(conn, entry.getType(), dataSet.getRows(), expectedTsv, actualTsv);
+                assertCatalogTsvRowsEqual(conn, entry.getType(), expectedTsv, actualTsv);
                 testedCatalogTypes.add(entry.getType());
             } finally {
                 st.execute("DROP TABLE IF EXISTS " + table + " SYNC");
@@ -250,7 +246,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
             throw new SkipException("Not all catalog datasets were executed");
         }
         List<String> resolved = new ArrayList<>();
-        for (String issue : Arrays.asList(KNOWN_ISSUE_TIME_FRACTIONAL_SECONDS, KNOWN_ISSUE_DATETIME64_OVERFLOW)) {
+        for (String issue : Collections.singletonList(KNOWN_ISSUE_TIME_FRACTIONAL_SECONDS)) {
             if (!matchedCatalogKnownIssues.contains(issue)) {
                 resolved.add(issue);
             }
@@ -510,8 +506,7 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         }
     }
 
-    private void assertCatalogTsvRowsEqual(Connection conn, String typeName, List<Object[]> rows,
-                                           String expectedTsv, String actualTsv) throws SQLException {
+    private void assertCatalogTsvRowsEqual(Connection conn, String typeName, String expectedTsv, String actualTsv) throws SQLException {
         if (expectedTsv.equals(actualTsv)) {
             return;
         }
@@ -522,11 +517,6 @@ public abstract class AbstractPreparedStatementTest extends JdbcIntegrationTest 
         assertEquals(actualLines.length, expectedLines.length, typeName + ": row count mismatch");
         for (int i = 0; i < expectedLines.length; i++) {
             if (!actualLines[i].equals(expectedLines[i])) {
-                if (i < rows.size() && rows.get(i)[1] instanceof ZonedDateTime
-                        && ((ZonedDateTime) rows.get(i)[1]).toInstant().isAfter(MAX_UNIX_NANO_INSTANT)) {
-                    matchedCatalogKnownIssues.add(KNOWN_ISSUE_DATETIME64_OVERFLOW);
-                    continue;
-                }
                 if (legacyFloatParsing && matchesWithinOneUlp(columnTypes, expectedLines[i], actualLines[i])) {
                     continue;
                 }

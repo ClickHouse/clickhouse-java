@@ -50,13 +50,16 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Stack;
 import java.util.TimeZone;
@@ -799,6 +802,26 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
         return encodeObject(x, null);
     }
     
+    private static final Instant MIN_NANOS = Instant.ofEpochSecond(0, Long.MIN_VALUE);
+    private static final Instant MAX_NANOS = Instant.ofEpochSecond(0, Long.MAX_VALUE);
+    // Scale 8 uses 10 ns per tick. Scale 7 covers the full calendar range through year 9999.
+    private static final Instant SCALE_8_END = Instant.ofEpochSecond(Long.MAX_VALUE / 100_000_000L,
+            (Long.MAX_VALUE % 100_000_000L + 1) * 10);
+    private static final DateTimeFormatter SCALE_8_FORMAT = DateTimeFormatter
+            .ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSSSS", Locale.ROOT).withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter SCALE_7_FORMAT = DateTimeFormatter
+            .ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSSS", Locale.ROOT).withZone(ZoneOffset.UTC);
+
+    static String encodeTimestamp(Instant instant) {
+        if (!instant.isBefore(MIN_NANOS) && !instant.isAfter(MAX_NANOS)) {
+            return "fromUnixTimestamp64Nano(" + DataTypeUtils.toUnixTimestampString(instant) + ")";
+        }
+        if (instant.isBefore(SCALE_8_END)) {
+            return "toDateTime64('" + SCALE_8_FORMAT.format(instant) + "', 8, 'UTC')";
+        }
+        return "toDateTime64('" + SCALE_7_FORMAT.format(instant) + "', 7, 'UTC')";
+    }
+
     private static final char QUOTE = '\'';
 
     private static final char O_BRACKET = '[';
@@ -831,13 +854,16 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
             } else if (x instanceof Timestamp) {
                 return QUOTE + DataTypeUtils.DATE_TIME_WITH_OPTIONAL_NANOS.format(((Timestamp) x).toLocalDateTime()) + QUOTE;
             } else if (x instanceof LocalDateTime) {
-                return "fromUnixTimestamp64Nano(" + DataTypeUtils.toUnixTimestampString((LocalDateTime) x, defaultCalendar.getTimeZone()) + ")";
+                LocalDateTime localTs = (LocalDateTime) x;
+                // Same offset rule as DataTypeUtils.toUnixTimestampString(LocalDateTime, TimeZone)
+                long epochSeconds = localTs.toEpochSecond(defaultCalendar.getTimeZone().toZoneId().getRules().getOffset(localTs));
+                return encodeTimestamp(Instant.ofEpochSecond(epochSeconds, localTs.getNano()));
             } else if (x instanceof OffsetDateTime) {
                 return encodeObject(((OffsetDateTime) x).toInstant());
             } else if (x instanceof ZonedDateTime) {
                 return encodeObject(((ZonedDateTime) x).toInstant());
             } else if (x instanceof Instant) {
-                return "fromUnixTimestamp64Nano(" + DataTypeUtils.toUnixTimestampString((Instant) x) + ")";
+                return encodeTimestamp((Instant) x);
             } else if (x instanceof Duration) {
                 return QUOTE + DataTypeUtils.durationToTimeString((Duration) x, 9) + QUOTE;
             } else if (x instanceof InetAddress) {
