@@ -85,7 +85,9 @@ public final class ClickHouseSqlUtils {
                 // Appended 10/29/2026
                 "RETURNING", "SHARED",
                 // Appended 11/26/2026
-                "SEGMENTS", "SHARDS"
+                "SEGMENTS", "SHARDS",
+                // Appended 12/22/2026
+                "GCS", "HOP", "TUMBLE"
             );
     }
 
