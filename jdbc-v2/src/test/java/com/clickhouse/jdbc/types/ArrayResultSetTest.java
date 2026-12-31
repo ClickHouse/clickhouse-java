@@ -136,6 +136,19 @@ public class ArrayResultSetTest {
     }
 
     @Test
+    void testMixedElementConverters() throws SQLException {
+        Object[] array = {(short) 7, "19", "not a number"};
+        try (ResultSet rs = new ArrayResultSet(array, ClickHouseColumn.of("v", "Array(Dynamic)"))) {
+            assertTrue(rs.absolute(2));
+            assertEquals(rs.getLong(2), 19L);
+            assertTrue(rs.absolute(1));
+            assertEquals(rs.getLong(2), 7L);
+            assertTrue(rs.absolute(3));
+            assertThrows(SQLException.class, () -> rs.getLong(2));
+        }
+    }
+
+    @Test
     void testNullValues() throws SQLException {
         Integer[] array = {null, 1, null, 3, 4, 5};
         ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Int32)").get(0));

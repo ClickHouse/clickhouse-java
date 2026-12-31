@@ -491,6 +491,28 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = {"integration"})
+    public void testMixedArrayResultSetConversions() throws SQLException {
+        if (ClickHouseVersion.of(getServerVersion()).check("(,25.5]")) {
+            throw new SkipException("Requires support for Dynamic and Variant arrays");
+        }
+        String sql = "SELECT [toUInt8(7)::Dynamic, '19'::Dynamic] AS d, "
+                + "[toUInt8(7), '19']::Array(Variant(UInt8, String)) AS v";
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            for (String name : new String[]{"d", "v"}) {
+                try (ResultSet elements = rs.getArray(name).getResultSet()) {
+                    assertTrue(elements.next());
+                    assertEquals(elements.getLong(2), 7L);
+                    assertTrue(elements.next());
+                    assertEquals(elements.getLong(2), 19L);
+                    Assert.assertFalse(elements.next());
+                }
+            }
+        }
+    }
+
     @Test(groups = {"integration"}, dataProvider = "multiDimensionalArrays")
     public void testMultiDimensionalArrayElementType(String elementTypeFlag, String sql, String[] elementTypeNames,
                                                      int leafType, String leafValue) throws Exception {
