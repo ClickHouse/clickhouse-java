@@ -103,7 +103,7 @@ public class JdbcConfiguration {
 
     private final Map<String, String> driverProperties;
 
-    private final String connectionUrl;
+    private final List<String> endpointUrls;
 
     public boolean isDisableFrameworkDetection() {
         return disableFrameworkDetection;
@@ -159,7 +159,7 @@ public class JdbcConfiguration {
             clientProperties.put(ClientConfigProperties.BEARERTOKEN_AUTH.getKey(), bearerToken);
         }
 
-        this.connectionUrl = createConnectionURL(tmpConnectionUrl, useSSL);
+        this.endpointUrls = createEndpointUrls(tmpConnectionUrl, useSSL);
         this.isIgnoreUnsupportedRequests = Boolean.parseBoolean(getDriverProperty(DriverProperties.IGNORE_UNSUPPORTED_VALUES.getKey(), "false"));
 
         this.typeMap = loadTypeMap();
@@ -224,36 +224,58 @@ public class JdbcConfiguration {
         }
     }
 
-    public String getConnectionUrl() {
-        return connectionUrl;
+    /**
+     * Returns the URL of each host in the JDBC URL, in the same order. The client sends requests to the first one
+     * and uses the next one when a request fails with a retryable cause.
+     */
+    public List<String> getEndpointUrls() {
+        return endpointUrls;
     }
 
     /**
-     * Returns normalized URL that can be passed as parameter to Client#addEndpoint().
-     * Returned url has only schema and authority and doesn't have query parameters or path.
-     * JDBC URL should have only a single path parameter to specify database name.
+     * Returns normalized URLs that can be passed as parameter to Client#addEndpoint(), one for each host.
+     * Each URL has the scheme, the authority with a port, and the HTTP path. It has no database and no query parameters.
      * Note: Some BI tools do not let pass JDBC URL, so ssl is passed as property.
-     * @param url - JDBC url
+     * @param url - URL without JDBC prefix, database and query parameters. Its authority can have hosts separated by comma
      * @param ssl - if SSL protocol should be used
-     * @return URL without JDBC prefix
+     * @return URLs, in the order of the hosts
      */
-    private static String createConnectionURL(String url, boolean ssl) throws SQLException {
+    private static List<String> createEndpointUrls(String url, boolean ssl) throws SQLException {
         String adjustedURL = ssl && url.startsWith("http://")
             ? "https://" + url.substring(7)
             : url;
-        try {
-            URI tmp = URI.create(adjustedURL);
-            String asciiString = tmp.toASCIIString();
-            if (tmp.getPort() < 0) {
-                String port = ssl || adjustedURL.startsWith("https")
-                    ? ":" + ClickHouseHttpProto.DEFAULT_HTTPS_PORT
-                    : ":" + ClickHouseHttpProto.DEFAULT_HTTP_PORT;
-                asciiString += port;
-            }
-            return asciiString;
-        } catch (IllegalArgumentException iae) {
-            throw new SQLException("Failed to parse URL '" + url + "'", iae);
+        int defaultPort = ssl || adjustedURL.startsWith("https")
+            ? ClickHouseHttpProto.DEFAULT_HTTPS_PORT
+            : ClickHouseHttpProto.DEFAULT_HTTP_PORT;
+        int authorityStart = adjustedURL.indexOf("://") + 3;
+        int pathStart = adjustedURL.indexOf('/', authorityStart);
+        if (pathStart < 0) {
+            pathStart = adjustedURL.length();
         }
+        String scheme = adjustedURL.substring(0, authorityStart);
+        String httpPath = adjustedURL.substring(pathStart);
+
+        List<String> urls = new ArrayList<>();
+        for (String host : adjustedURL.substring(authorityStart, pathStart).split(",", -1)) {
+            if (host.trim().isEmpty()) {
+                throw new SQLException("Empty host in the list of hosts of the JDBC URL");
+            }
+            String endpointUrl = scheme + host + (hasPort(host) ? "" : ":" + defaultPort) + httpPath;
+            try {
+                urls.add(URI.create(endpointUrl).toASCIIString());
+            } catch (IllegalArgumentException iae) {
+                throw new SQLException("Failed to parse URL '" + endpointUrl + "'", iae);
+            }
+        }
+        return Collections.unmodifiableList(urls);
+    }
+
+    /**
+     * Tells if the authority of one host has a port. {@link URI#getPort()} returns no port for a host name with an
+     * underscore. A colon before {@code @} or inside the brackets of an IPv6 address does not start a port.
+     */
+    private static boolean hasPort(String authority) {
+        return authority.lastIndexOf(':') > Math.max(authority.lastIndexOf('@'), authority.lastIndexOf(']'));
     }
 
     private static String stripJDBCPrefix(String url) {
@@ -281,9 +303,21 @@ public class JdbcConfiguration {
         if (myURL.startsWith("//")) {
             myURL = "http://" + myURL.substring(2);
         }
+        int schemeEnd = myURL.indexOf("://");
+        if (schemeEnd < 0) {
+            throw new SQLException(
+                "Invalid authority part JDBC URL '" + url + "'");
+        }
+        int authorityStart = schemeEnd + 3;
+        int authorityEnd = authorityStart;
+        while (authorityEnd < myURL.length() && "/?#".indexOf(myURL.charAt(authorityEnd)) < 0) {
+            authorityEnd++;
+        }
+        String authority = myURL.substring(authorityStart, authorityEnd);
         URI uri = null;
         try {
-            uri = new URI(myURL);
+            // URI does not accept a list of IPv6 addresses, so it gets only the first host
+            uri = new URI(myURL.substring(0, authorityStart) + authority.split(",", -1)[0] + myURL.substring(authorityEnd));
         } catch (URISyntaxException urise) {
             throw new SQLException(
                 "Invalid JDBC URL '" + url + "'", urise);
@@ -292,10 +326,6 @@ public class JdbcConfiguration {
             throw new SQLException(
                 "Invalid authority part JDBC URL '" + url + "'");
         }
-        if (uri.getAuthority().contains(",")) {
-            throw new SQLException("Multiple endpoints not supported");
-        }
-
 
         String rawPath = uri.getRawPath();
         String httpPath = "";
@@ -321,7 +351,7 @@ public class JdbcConfiguration {
 
         // Build connection URL with HTTP path preserved
         StringBuilder connectionUrl = new StringBuilder();
-        connectionUrl.append(uri.getScheme()).append("://").append(uri.getRawAuthority());
+        connectionUrl.append(uri.getScheme()).append("://").append(authority);
         if (!httpPath.isEmpty()) {
             connectionUrl.append(httpPath);
         }
@@ -522,8 +552,8 @@ public class JdbcConfiguration {
     }
 
     public Client.Builder applyClientProperties(Client.Builder builder) {
-        builder.addEndpoint(connectionUrl)
-                .setOptions(clientProperties)
+        endpointUrls.forEach(builder::addEndpoint);
+        builder.setOptions(clientProperties)
                 .typeHintMapping(defaultTypeHintMapping());
         addDetectedFrameworks(builder);
         if (sslContext != null) {

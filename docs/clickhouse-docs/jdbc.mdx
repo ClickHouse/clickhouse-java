@@ -58,15 +58,18 @@ Alternative way to switch between version is to use Driver classes of each versi
 - `com.clickhouse.jdbc.DriverV1` is old JDBC implementation (V1).
 </Note>
 
-**URL Syntax**: `jdbc:(ch|clickhouse)[:<protocol>]://endpoint[:port][/<database>][?param1=value1&param2=value2][#tag1,tag2,...]`, for example:
+**URL Syntax**: `jdbc:(ch|clickhouse)[:<protocol>]://host1[:port1][,host2[:port2],...][/<database>][?param1=value1&param2=value2][#tag1,tag2,...]`, for example:
 
 - `jdbc:clickhouse:http://localhost:8123`
 - `jdbc:clickhouse:https://localhost:8443?ssl=true`
+- `jdbc:clickhouse:http://host1:8123,host2:8123/default`
 
 There are a few things to note about the URL syntax:
-- **only** one endpoint is allowed in the URL
+- the URL can have more than one host. The driver sends all requests to the first host. When a request fails with a retryable cause, the driver does not use this host for 30 seconds and sends the request to the next host. This is failover, not load balancing
+- the protocol, the HTTP path, the credentials and all properties are the same for all hosts
+- the hosts must be replicas with the same data. Session state, for example a temporary table, exists only on the host that created it. A failed insert can be sent again to the next host, as it can be sent again to the same host
 - protocol should be specified when it isn't the default one - 'HTTP'
-- port should be specified when it isn't the default one '8123'
+- port should be specified for each host when it isn't the default one ('8123' for HTTP, '8443' for HTTPS)
 - driver don't guess the protocol from the port, you need to specify it explicitly
 - `ssl` parameter isn't required when protocol is specified.
 
@@ -1114,7 +1117,7 @@ properties.setProperty("socket_keepalive", "true");
 
 - JDBC V2 is implemented to be more lightweight and some features were removed.
     - Streaming Data isn't supported in JDBC V2 because it isn't part of the JDBC spec and Java.
-- JDBC V2 expects explicit configuration. No failover defaults.
+- JDBC V2 expects explicit configuration. Failover needs more than one host in the URL, and it has no options such as `failover` or `load_balancing_policy`.
     - Protocol should be specified in the URL. No implicit protocol detection using port numbers.
 - Custom HTTP headers use one property per header (`http_header_*`). The V1 comma-separated `custom_http_headers` property is not accepted.
 

@@ -20,8 +20,10 @@ import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -136,7 +138,7 @@ public class JdbcConfigurationTest {
             throws Exception
     {
         JdbcConfiguration configuration = new JdbcConfiguration(jdbcURL, properties);
-        assertEquals(configuration.getConnectionUrl(), connectionURL, "URL: " + jdbcURL);
+        assertEquals(configuration.getEndpointUrls(), Collections.singletonList(connectionURL), "URL: " + jdbcURL);
         assertEquals(configuration.clientProperties, expectedClientProps, "expected: " + expectedClientProps
                 + " actual: " + configuration.clientProperties);
         Client.Builder bob = new Client.Builder();
@@ -149,6 +151,35 @@ public class JdbcConfigurationTest {
             assertTrue(actualUrl.contains(connectionURL));
         } else {
             assertEquals(actualUrl, connectionURL);
+        }
+    }
+
+    @DataProvider(name = "endpointUrls")
+    public static Object[][] endpointUrls() {
+        return new Object[][] {
+            // JDBC URL, "ssl" property, URLs of the endpoints
+            { "jdbc:ch://a:8123,b:8124/db", false, Arrays.asList("http://a:8123", "http://b:8124") },
+            { "jdbc:ch://a,b:9000,c/db?custom_key=1,2", false, Arrays.asList("http://a:8123", "http://b:9000", "http://c:8123") },
+            { "jdbc:ch:https://a,b:9443", false, Arrays.asList("https://a:8443", "https://b:9443") },
+            { "jdbc:ch://a,b:9443/db", true, Arrays.asList("https://a:8443", "https://b:9443") },
+            { "jdbc:ch://a,b:8124/proxy/path/db", false,
+                Arrays.asList("http://a:8123/proxy/path", "http://b:8124/proxy/path") },
+            { "jdbc:ch://[::1],[fe80::2]:8124/db", false, Arrays.asList("http://[::1]:8123", "http://[fe80::2]:8124") },
+            { "jdbc:ch://my_host:9000,my_host/db", false, Arrays.asList("http://my_host:9000", "http://my_host:8123") },
+        };
+    }
+
+    @Test(dataProvider = "endpointUrls")
+    public void testParseURLWithListOfHosts(String jdbcURL, boolean ssl, List<String> expected) throws Exception {
+        Properties properties = new Properties();
+        properties.setProperty(DriverProperties.SECURE_CONNECTION.getKey(), String.valueOf(ssl));
+
+        JdbcConfiguration configuration = new JdbcConfiguration(jdbcURL, properties);
+
+        assertEquals(configuration.getEndpointUrls(), expected);
+        Client.Builder builder = new Client.Builder().setUsername("default").setPassword("");
+        try (Client client = configuration.applyClientProperties(builder).build()) {
+            assertEquals(client.getEndpoints().size(), expected.size());
         }
     }
 
@@ -173,7 +204,7 @@ public class JdbcConfigurationTest {
             ClientConfigProperties.commaSeparated(Arrays.asList("http_headers=header1=3,header2=4")));
         String url = "jdbc:clickhouse://localhost:8123/clickhouse?client_name=test_application&database=default1";
         JdbcConfiguration configuration = new JdbcConfiguration(url, properties);
-        assertEquals(configuration.getConnectionUrl(), "http://localhost:8123");
+        assertEquals(configuration.getEndpointUrls(), Collections.singletonList("http://localhost:8123"));
         DriverPropertyInfo p = configuration.getDriverPropertyInfo().stream()
             .filter(dpi -> ClientConfigProperties.DATABASE.getKey().equals(dpi.name))
             .findAny()
@@ -605,9 +636,14 @@ public class JdbcConfigurationTest {
             { "jdbc:clickhouse://foo.bar?x&y=z" },
             { "jdbc:clickhouse://foo.bar?x==&y=z" },
             { "jdbc:clickhouse://localhost?☺=value1" },
-            // multiple endpoints are invalid
-            { "jdbc:clickhouse://foo,bar" },
-            { "jdbc:clickhouse://foo,bar.com:8123" },
+            { "jdbc:clickhouse:" },
+            { "jdbc:clickhouse:foo" },
+            { "jdbc:clickhouse:http:/foo" },
+            // a list of hosts must not have an empty host
+            { "jdbc:clickhouse://foo,,bar" },
+            { "jdbc:clickhouse://,foo" },
+            { "jdbc:clickhouse://foo:8123,/db" },
+            { "jdbc:clickhouse://foo,local host" },
         };
     }
 
