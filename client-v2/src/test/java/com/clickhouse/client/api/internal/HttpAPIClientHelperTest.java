@@ -1014,11 +1014,14 @@ public class HttpAPIClientHelperTest {
     private static final List<String> CLIENT_LOGGERS = Arrays.asList(
             "com.clickhouse.client.api.Client",
             "com.clickhouse.client.api.ClientConfigProperties",
+            "com.clickhouse.client.api.auth.OAuthTokenProvider",
             "com.clickhouse.client.api.data_formats.internal.AbstractBinaryFormatReader",
             "com.clickhouse.client.api.data_formats.internal.ProcessParser",
+            "com.clickhouse.client.api.internal.CredentialsManager",
             "com.clickhouse.client.api.internal.EnvUtils",
             "com.clickhouse.client.api.internal.HttpAPIClientHelper",
             "com.clickhouse.client.api.internal.WorkloadIdentitySupport",
+            "com.clickhouse.client.api.internal.oauth.OAuthHttpClient",
             "com.clickhouse.client.api.serde.POJOSerDe",
             "com.clickhouse.client.api.transport.ClientNodeSelector");
 

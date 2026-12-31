@@ -1,5 +1,9 @@
 package com.clickhouse.client.api;
 
+import com.clickhouse.client.api.auth.AuthRefreshResult;
+import com.clickhouse.client.api.auth.Token;
+import com.clickhouse.client.api.auth.TokenProvider;
+import com.clickhouse.client.api.auth.TokenProviderFactory;
 import com.clickhouse.client.api.command.CommandResponse;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
@@ -165,6 +169,8 @@ public class Client implements AutoCloseable {
     private final ClientNodeSelector nodeSelector;
     private final CredentialsManager credentialsManager;
 
+    private final boolean isTokenProviderOwned;
+
     /**
      * Recorder registered by an application; called first for every span the client starts, with
      * everything the client knows about the operation. Never {@code null} - it is
@@ -184,12 +190,14 @@ public class Client implements AutoCloseable {
     private Client(Collection<Endpoint> endpoints, Map<String,String> configuration,
                    ExecutorService sharedOperationExecutor, ColumnToMethodMatchingStrategy columnToMethodMatchingStrategy,
                    Object metricsRegistry, Supplier<String> queryIdGenerator, CredentialsManager cManager,
-                   SSLContext sslContext, SpanRecorder spanRecorder, MetricsRecorder metricsRecorder) {
+                   boolean isTokenProviderOwned, SSLContext sslContext, SpanRecorder spanRecorder,
+                   MetricsRecorder metricsRecorder) {
         Map<String, Object> parsedConfiguration = new ConcurrentHashMap<>(ClientConfigProperties.parseConfigMap(configuration));
         if (sslContext != null) {
             parsedConfiguration.put(ClientConfigProperties.SSL_CONTEXT.getKey(), sslContext);
         }
         this.credentialsManager = cManager;
+        this.isTokenProviderOwned = isTokenProviderOwned;
         this.spanRecorder = Objects.requireNonNull(spanRecorder,
                 "spanRecorder is required; use DefaultSpanRecorder.NOOP to record nothing");
         this.metricsRecorder = Objects.requireNonNull(metricsRecorder,
@@ -301,6 +309,9 @@ public class Client implements AutoCloseable {
         if (httpClientHelper != null) {
             httpClientHelper.close();
         }
+        if (credentialsManager != null) {
+            credentialsManager.close(isTokenProviderOwned);
+        }
     }
 
 
@@ -315,6 +326,9 @@ public class Client implements AutoCloseable {
         private Object metricRegistry = null;
         private Supplier<String> queryIdGenerator;
         private SSLContext sslContext = null;
+        private TokenProvider tokenProvider = null;
+        private TokenProviderFactory tokenProviderFactory = null;
+        private boolean retryOnFailuresExplicitlySet = false;
         private SpanRecorder spanRecorder = DefaultSpanRecorder.NOOP;
         private MetricsRecorder metricsRecorder = DefaultMetricsRecorder.NOOP;
 
@@ -410,6 +424,11 @@ public class Client implements AutoCloseable {
                         + "' cannot be set as a string; supply a javax.net.ssl.SSLContext object via "
                         + "Client.Builder.setSSLContext(...)");
             }
+            if (key.equals(ClientConfigProperties.TOKEN_PROVIDER.getKey())) {
+                throw new ClientMisconfigurationException("'" + ClientConfigProperties.TOKEN_PROVIDER.getKey()
+                        + "' cannot be set as a string; supply a TokenProvider or TokenProviderFactory via "
+                        + "Client.Builder.setTokenProvider(...)");
+            }
             if (value == null) {
                 this.configuration.remove(key);
             } else {
@@ -420,6 +439,9 @@ public class Client implements AutoCloseable {
             }
             if (key.equals(ClientConfigProperties.BEARERTOKEN_AUTH.getKey())) {
                 useBearerTokenAuth(value);
+            }
+            if (key.equals(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey())) {
+                this.retryOnFailuresExplicitlySet = (value != null);
             }
             return this;
         }
@@ -908,6 +930,46 @@ public class Client implements AutoCloseable {
         }
 
         /**
+         * Configures a caller-owned {@link TokenProvider} for dynamic bearer token authentication.
+         *
+         * <p>The provider may be shared across multiple {@code Client} instances and is not closed when
+         * {@link Client#close()} runs. Unless {@link #retryOnFailures(ClientFaultCause...)} or
+         * {@code client_retry_on_failures} is configured explicitly, {@link ClientFaultCause#AuthFailed}
+         * is added to the retry causes automatically. An authentication retry counts toward the configured
+         * {@code retry} limit, so increase {@link #setMaxRetries(int)} if you also need network retries.
+         * Calling this method replaces any previously configured {@link TokenProviderFactory}.</p>
+         *
+         * @param tokenProvider non-null token provider
+         * @return same instance of the builder
+         */
+        public Builder setTokenProvider(TokenProvider tokenProvider) {
+            this.tokenProvider = Objects.requireNonNull(tokenProvider, "tokenProvider cannot be null");
+            this.tokenProviderFactory = null;
+            return this;
+        }
+
+        /**
+         * Configures a {@link TokenProviderFactory} that creates a client-owned {@link TokenProvider}
+         * during {@link #build()}.
+         *
+         * <p>The created provider is closed automatically when {@link Client#close()} runs (or if
+         * {@link #build()} fails after creating it). Unless {@link #retryOnFailures(ClientFaultCause...)} or
+         * {@code client_retry_on_failures} is configured explicitly, {@link ClientFaultCause#AuthFailed}
+         * is added to the retry causes automatically. An authentication retry counts toward the configured
+         * {@code retry} limit, so increase {@link #setMaxRetries(int)} if you also need network retries.
+         * Calling this method replaces any previously configured {@link TokenProvider}.</p>
+         *
+         * @param tokenProviderFactory non-null token provider factory
+         * @return same instance of the builder
+         */
+        public Builder setTokenProvider(TokenProviderFactory tokenProviderFactory) {
+            this.tokenProviderFactory = Objects.requireNonNull(tokenProviderFactory,
+                    "tokenProviderFactory cannot be null");
+            this.tokenProvider = null;
+            return this;
+        }
+
+        /**
          * Configure client to use server timezone for date/datetime columns. Default is true.
          * If this options is selected then server timezone should be set as well.
          *
@@ -1004,6 +1066,7 @@ public class Client implements AutoCloseable {
                 joiner.add(cause.name());
             }
             this.configuration.put(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(), joiner.toString());
+            this.retryOnFailuresExplicitlySet = true;
             return this;
         }
 
@@ -1422,13 +1485,16 @@ public class Client implements AutoCloseable {
                         ClientConfigProperties.COMPRESSION_MAX_BLOCK_SIZE.getKey());
             }
 
-            CredentialsManager cManager = new CredentialsManager(this.configuration);
-
             // A textual 'ssl_context' can never be a live context (also rejected in setOption).
             if (configuration.containsKey(ClientConfigProperties.SSL_CONTEXT.getKey())) {
                 throw new ClientMisconfigurationException("'" + ClientConfigProperties.SSL_CONTEXT.getKey()
                         + "' cannot be set as a string; supply a javax.net.ssl.SSLContext object via "
                         + "Client.Builder.setSSLContext(...)");
+            }
+            if (configuration.containsKey(ClientConfigProperties.TOKEN_PROVIDER.getKey())) {
+                throw new ClientMisconfigurationException("'" + ClientConfigProperties.TOKEN_PROVIDER.getKey()
+                        + "' cannot be set as a string; supply a TokenProvider or TokenProviderFactory via "
+                        + "Client.Builder.setTokenProvider(...)");
             }
 
             if (this.sslContext != null) {
@@ -1449,20 +1515,20 @@ public class Client implements AutoCloseable {
             // Resolve ssl_mode case-insensitively and normalize it to the canonical enum name so that
             // downstream parsing is consistent and an unknown value is reported as a misconfiguration
             // here instead of failing later with a generic enum-parsing error.
+            SSLMode resolvedSslMode = SSLMode.STRICT;
             String sslModeValue = configuration.get(ClientConfigProperties.SSL_MODE.getKey());
             if (sslModeValue != null) {
-                SSLMode sslMode;
                 try {
-                    sslMode = SSLMode.fromValue(sslModeValue);
+                    resolvedSslMode = SSLMode.fromValue(sslModeValue);
                 } catch (IllegalArgumentException e) {
                     throw new ClientMisconfigurationException("Invalid value '" + sslModeValue + "' for '"
                             + ClientConfigProperties.SSL_MODE.getKey() + "'", e);
                 }
-                configuration.put(ClientConfigProperties.SSL_MODE.getKey(), sslMode.name());
+                configuration.put(ClientConfigProperties.SSL_MODE.getKey(), resolvedSslMode.name());
 
                 // SSLMode.DISABLED does not turn encryption off - the endpoint scheme decides that. So it
                 // contradicts a secure (https) endpoint and must be rejected here, before the client is created.
-                if (sslMode == SSLMode.DISABLED) {
+                if (resolvedSslMode == SSLMode.DISABLED) {
                     for (Endpoint endpoint : this.endpoints) {
                         if ("https".equalsIgnoreCase(endpoint.getURI().getScheme())) {
                             throw new ClientMisconfigurationException("SSL mode '" + SSLMode.DISABLED
@@ -1501,9 +1567,44 @@ public class Client implements AutoCloseable {
                 throw new IllegalArgumentException("Nor server timezone nor specific timezone is set");
             }
 
-            return new Client(this.endpoints, this.configuration, this.sharedOperationExecutor,
-                this.columnToMethodMatchingStrategy, this.metricRegistry, this.queryIdGenerator, cManager,
-                this.sslContext, this.spanRecorder, this.metricsRecorder);
+            TokenProvider resolvedTokenProvider = null;
+            boolean tokenProviderOwned = false;
+            if (this.tokenProviderFactory != null) {
+                resolvedTokenProvider = this.tokenProviderFactory.create();
+                if (resolvedTokenProvider == null) {
+                    throw new ClientMisconfigurationException("TokenProviderFactory returned null TokenProvider");
+                }
+                tokenProviderOwned = true;
+            } else if (this.tokenProvider != null) {
+                resolvedTokenProvider = this.tokenProvider;
+            }
+
+            if (resolvedTokenProvider != null && !this.retryOnFailuresExplicitlySet) {
+                String existing = this.configuration.get(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey());
+                if (existing == null || existing.trim().isEmpty()) {
+                    this.configuration.put(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+                            ClientFaultCause.AuthFailed.name());
+                } else if (!existing.contains(ClientFaultCause.AuthFailed.name())) {
+                    this.configuration.put(ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getKey(),
+                            existing + VALUES_LIST_DELIMITER + ClientFaultCause.AuthFailed.name());
+                }
+            }
+
+            try {
+                CredentialsManager cManager = new CredentialsManager(this.configuration, resolvedTokenProvider);
+                return new Client(this.endpoints, this.configuration, this.sharedOperationExecutor,
+                        this.columnToMethodMatchingStrategy, this.metricRegistry, this.queryIdGenerator, cManager,
+                        tokenProviderOwned, this.sslContext, this.spanRecorder, this.metricsRecorder);
+            } catch (RuntimeException | Error e) {
+                if (tokenProviderOwned && resolvedTokenProvider != null) {
+                    try {
+                        resolvedTokenProvider.close();
+                    } catch (Exception closeEx) {
+                        e.addSuppressed(closeEx);
+                    }
+                }
+                throw e;
+            }
         }
     }
 
@@ -1664,10 +1765,15 @@ public class Client implements AutoCloseable {
             // Selecting some node
             Endpoint selectedEndpoint = nodeSelector.getEndpoint();
             final String queryId = requestSettings.getQueryId();
+            final boolean opAuthOverride = hasOperationAuthOverride(requestSettings.getAllSettings());
             RuntimeException lastException = null;
+            boolean authRetried = false;
+            Token pendingRetryToken = null;
             try {
                 for (int i = 0; i <= maxAttempts; i++) {
                     failIfCancelled(queryId, i, lastException);
+                    Token usedToken = applyAttemptToken(requestSettings.getAllSettings(), opAuthOverride, pendingRetryToken);
+                    pendingRetryToken = null;
                     // Execute request
                     TransportRequest transportRequest = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(),
                             out -> {
@@ -1703,6 +1809,20 @@ public class Client implements AutoCloseable {
                     } catch (Exception e) {
                         String msg = requestExMsg("Insert", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
                         lastException = httpClientHelper.wrapException(msg, e, requestSettings.getQueryId());
+                        if (credentialsManager.hasTokenProvider() && !opAuthOverride && isTokenAuthError(e)) {
+                            boolean canRetry = !authRetried && i < maxAttempts
+                                    && shouldRetryAuthFailed(requestSettings.getAllSettings())
+                                    && requestIsNotCancelled(queryId);
+                            AuthRefreshResult refreshResult = invokeAuthError((ServerException) e, usedToken, canRetry);
+                            if (canRetry && refreshResult != null && refreshResult.shouldRetry()
+                                    && refreshResult.getToken() != null) {
+                                authRetried = true;
+                                pendingRetryToken = refreshResult.getToken();
+                                metricsRecorder.recordInsertRetry(requestSettings, tableName, lastException);
+                                continue;
+                            }
+                            throw lastException;
+                        }
                         if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(queryId)) {
                             if (i < maxAttempts) {
                                 metricsRecorder.recordInsertRetry(requestSettings, tableName, lastException);
@@ -1937,9 +2057,14 @@ public class Client implements AutoCloseable {
 
             RuntimeException lastException = null;
             final String queryId = requestSettings.getQueryId();
+            final boolean opAuthOverride = hasOperationAuthOverride(requestSettings.getAllSettings());
+            boolean authRetried = false;
+            Token pendingRetryToken = null;
             try {
                 for (int i = 0; i <= maxAttempts; i++) {
                     failIfCancelled(queryId, i, lastException);
+                    Token usedToken = applyAttemptToken(requestSettings.getAllSettings(), opAuthOverride, pendingRetryToken);
+                    pendingRetryToken = null;
                     // Execute request
                     TransportRequest transportRequest = httpClientHelper.createRequest(selectedEndpoint, requestSettings.getAllSettings(),
                             out -> {
@@ -1958,6 +2083,25 @@ public class Client implements AutoCloseable {
                     } catch (Exception e) {
                         String msg = requestExMsg("Insert", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
                         lastException = httpClientHelper.wrapException(msg, e, requestSettings.getQueryId());
+                        if (credentialsManager.hasTokenProvider() && !opAuthOverride && isTokenAuthError(e)) {
+                            boolean canRetry = !authRetried && i < maxAttempts
+                                    && shouldRetryAuthFailed(requestSettings.getAllSettings())
+                                    && requestIsNotCancelled(queryId);
+                            AuthRefreshResult refreshResult = invokeAuthError((ServerException) e, usedToken, canRetry);
+                            if (canRetry && refreshResult != null && refreshResult.shouldRetry()
+                                    && refreshResult.getToken() != null) {
+                                authRetried = true;
+                                pendingRetryToken = refreshResult.getToken();
+                                metricsRecorder.recordInsertRetry(requestSettings, tableName, lastException);
+                                try {
+                                    writer.onRetry();
+                                } catch (IOException ioe) {
+                                    throw new ClientException("Failed to reset stream before next attempt", ioe);
+                                }
+                                continue;
+                            }
+                            throw lastException;
+                        }
                         if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(requestSettings.getQueryId())) {
                             if (i < maxAttempts) {
                                 metricsRecorder.recordInsertRetry(requestSettings, tableName, lastException);
@@ -2150,9 +2294,14 @@ public class Client implements AutoCloseable {
                 Endpoint selectedEndpoint = nodeSelector.getEndpoint();
                 RuntimeException lastException = null;
                 final String queryId = requestSettings.getQueryId();
+                final boolean opAuthOverride = hasOperationAuthOverride(requestSettings.getAllSettings());
+                boolean authRetried = false;
+                Token pendingRetryToken = null;
                 try {
                     for (int i = 0; i <= maxAttempts; i++) {
                         failIfCancelled(queryId, i, lastException);
+                        Token usedToken = applyAttemptToken(requestSettings.getAllSettings(), opAuthOverride, pendingRetryToken);
+                        pendingRetryToken = null;
                         TransportRequest request = requestFactory.apply(selectedEndpoint);
                         registerTransportReq(queryId, request);
                         TransportResponse transportResp = null;
@@ -2174,6 +2323,27 @@ public class Client implements AutoCloseable {
                             ClientUtils.quietClose(transportResp, LOG);
                             String msg = requestExMsg("Query", (i + 1), durationSince(startTime).toMillis(), requestSettings.getQueryId());
                             lastException = httpClientHelper.wrapException(msg, e, requestSettings.getQueryId());
+                            if (credentialsManager.hasTokenProvider() && !opAuthOverride && isTokenAuthError(e)) {
+                                boolean canRetry = !authRetried && i < maxAttempts
+                                        && shouldRetryAuthFailed(requestSettings.getAllSettings())
+                                        && requestIsNotCancelled(queryId);
+                                AuthRefreshResult refreshResult = invokeAuthError((ServerException) e, usedToken, canRetry);
+                                if (canRetry && refreshResult != null && refreshResult.shouldRetry()
+                                        && refreshResult.getToken() != null) {
+                                    authRetried = true;
+                                    pendingRetryToken = refreshResult.getToken();
+                                    metricsRecorder.recordQueryRetry(requestSettings, lastException);
+                                    if (retryCallback != null) {
+                                        try {
+                                            retryCallback.onRetry();
+                                        } catch (IOException ioe) {
+                                            throw new ClientException("Failed to reset stream before next attempt", ioe);
+                                        }
+                                    }
+                                    continue;
+                                }
+                                throw lastException;
+                            }
                             if (httpClientHelper.shouldRetry(e, requestSettings.getAllSettings()) && requestIsNotCancelled(requestSettings.getQueryId())) {
                                 if (i < maxAttempts) {
                                     metricsRecorder.recordQueryRetry(requestSettings, lastException);
@@ -2977,6 +3147,55 @@ public class Client implements AutoCloseable {
         credentialsManager.applyCredentials(requestSettings);
         requestSettings.putAll(opSettings);
         return requestSettings;
+    }
+
+    private boolean hasOperationAuthOverride(Map<String, Object> requestSettings) {
+        return credentialsManager.hasTokenProvider()
+                && requestSettings.get(CredentialsManager.AUTHORIZATION_HEADER_KEY) != null;
+    }
+
+    private Token applyAttemptToken(Map<String, Object> requestSettings, boolean opAuthOverride,
+                                    Token pendingRetryToken) {
+        if (pendingRetryToken != null) {
+            requestSettings.put(CredentialsManager.AUTHORIZATION_HEADER_KEY,
+                    CredentialsManager.AUTH_HEADER_BEARER_PREFIX + pendingRetryToken.getValue());
+            return pendingRetryToken;
+        }
+        if (credentialsManager.hasTokenProvider() && !opAuthOverride) {
+            return credentialsManager.applyDynamicToken(requestSettings);
+        }
+        return null;
+    }
+
+    private static boolean shouldRetryAuthFailed(Map<String, Object> requestSettings) {
+        List<ClientFaultCause> retryCauses = ClientConfigProperties.CLIENT_RETRY_ON_FAILURE.getOrDefault(requestSettings);
+        if (retryCauses.contains(ClientFaultCause.None)) {
+            return false;
+        }
+        return retryCauses.contains(ClientFaultCause.AuthFailed);
+    }
+
+    private static boolean isTokenAuthError(Throwable e) {
+        if (!(e instanceof ServerException)) {
+            return false;
+        }
+        ServerException se = (ServerException) e;
+        int code = se.getCode();
+        int httpStatus = se.getTransportProtocolCode();
+        return code == ServerException.AUTHENTICATION_FAILED || httpStatus == 401 || httpStatus == 403;
+    }
+
+    private AuthRefreshResult invokeAuthError(ServerException se, Token usedToken, boolean canRetry) {
+        try {
+            return credentialsManager.handleAuthError(se, usedToken);
+        } catch (RuntimeException refreshEx) {
+            if (!canRetry) {
+                LOG.warn("Token refresh after authentication error failed ({}); preserving original server error",
+                        refreshEx.getClass().getSimpleName());
+                return AuthRefreshResult.noRetry();
+            }
+            throw refreshEx;
+        }
     }
 
     /**

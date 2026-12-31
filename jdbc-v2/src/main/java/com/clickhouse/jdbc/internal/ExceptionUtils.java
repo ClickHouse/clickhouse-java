@@ -20,6 +20,7 @@ public final class ExceptionUtils {
     public static final String SQL_STATE_NO_DATA = "02000";
     public static final String SQL_STATE_INVALID_SCHEMA = "3F000";
     public static final String SQL_STATE_INVALID_TX_STATE = "25000";
+    public static final String SQL_STATE_INVALID_AUTHORIZATION = "28000";
     public static final String SQL_STATE_DATA_EXCEPTION = "22000";
     private static final String SQL_STATE_TABLE_NOT_FOUND = "42S02";
     // Used only when feature is not supported
@@ -62,9 +63,14 @@ public final class ExceptionUtils {
             return new SQLException(exceptionMessage, SQL_STATE_CONNECTION_EXCEPTION, cause);
         } else if (cause instanceof ServerException) {
             int errorCode = ((ServerException) cause).getCode();
-            String sqlState = errorCode == ServerException.TABLE_NOT_FOUND
-                    ? SQL_STATE_TABLE_NOT_FOUND
-                    : SQL_STATE_DATA_EXCEPTION;
+            String sqlState;
+            if (errorCode == ServerException.TABLE_NOT_FOUND) {
+                sqlState = SQL_STATE_TABLE_NOT_FOUND;
+            } else if (isAuthErrorCode(errorCode)) {
+                sqlState = SQL_STATE_INVALID_AUTHORIZATION;
+            } else {
+                sqlState = SQL_STATE_DATA_EXCEPTION;
+            }
             return new SQLException(exceptionMessage, sqlState, errorCode, cause);
         } else if (cause instanceof ClientException) {
             return new SQLException(exceptionMessage, SQL_STATE_CLIENT_ERROR, cause);
@@ -73,6 +79,14 @@ public final class ExceptionUtils {
         }
 
         return new SQLException(exceptionMessage, SQL_STATE_CLIENT_ERROR, cause);//Default
+    }
+
+    private static boolean isAuthErrorCode(int errorCode) {
+        return errorCode == ServerException.AUTHENTICATION_FAILED
+                || errorCode == ServerException.UNKNOWN_USER
+                || errorCode == ServerException.WRONG_PASSWORD
+                || errorCode == ServerException.REQUIRED_PASSWORD
+                || errorCode == ServerException.USER_EXPIRED;
     }
 
     public static Throwable getRootCause(Throwable throwable) {

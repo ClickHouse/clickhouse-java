@@ -3,6 +3,8 @@ package com.clickhouse.jdbc.internal;
 import com.clickhouse.client.api.Client;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.ClientConfigPropertiesDescriptions;
+import com.clickhouse.client.api.auth.TokenProvider;
+import com.clickhouse.client.api.auth.TokenProviderFactory;
 import com.clickhouse.client.api.enums.SSLMode;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.data.ClickHouseDataType;
@@ -99,6 +101,18 @@ public class JdbcConfiguration {
     private SSLContext sslContext;
     public SSLContext getSslContext() {
         return sslContext;
+    }
+
+    // A live TokenProvider or TokenProviderFactory can be passed only as an object in connection Properties.
+    private TokenProvider tokenProvider;
+    private TokenProviderFactory tokenProviderFactory;
+
+    public TokenProvider getTokenProvider() {
+        return tokenProvider;
+    }
+
+    public TokenProviderFactory getTokenProviderFactory() {
+        return tokenProviderFactory;
     }
 
     private final Map<String, String> driverProperties;
@@ -376,9 +390,18 @@ public class JdbcConfiguration {
                 props.put((String) entry.getKey(), (String) entry.getValue());
             } else if (ClientConfigProperties.SSL_CONTEXT.getKey().equals(entry.getKey())
                     && entry.getValue() instanceof SSLContext) {
-                // A pre-built SSLContext is the one property allowed to carry a live object: it cannot be
+                // A pre-built SSLContext is allowed to carry a live object: it cannot be
                 // represented as a string, so it is captured here and forwarded to the client separately.
                 this.sslContext = (SSLContext) entry.getValue();
+            } else if (ClientConfigProperties.TOKEN_PROVIDER.getKey().equals(entry.getKey())
+                    && entry.getValue() instanceof TokenProvider) {
+                this.tokenProvider = (TokenProvider) entry.getValue();
+            } else if (ClientConfigProperties.TOKEN_PROVIDER.getKey().equals(entry.getKey())
+                    && entry.getValue() instanceof TokenProviderFactory) {
+                this.tokenProviderFactory = (TokenProviderFactory) entry.getValue();
+            } else if (ClientConfigProperties.TOKEN_PROVIDER.getKey().equals(entry.getKey())) {
+                throw new SQLException("Property '" + ClientConfigProperties.TOKEN_PROVIDER.getKey()
+                        + "' must be a TokenProvider or TokenProviderFactory object supplied via Properties.put(...)");
             } else {
                 throw new IllegalArgumentException("Property key and value should be a string");
             }
@@ -436,6 +459,11 @@ public class JdbcConfiguration {
         if (clientProperties.containsKey(ClientConfigProperties.SSL_CONTEXT.getKey())) {
             throw new SQLException("Property '" + ClientConfigProperties.SSL_CONTEXT.getKey()
                     + "' must be a javax.net.ssl.SSLContext object supplied via Properties.put(...); "
+                    + "it cannot be provided as a string or URL query parameter");
+        }
+        if (clientProperties.containsKey(ClientConfigProperties.TOKEN_PROVIDER.getKey())) {
+            throw new SQLException("Property '" + ClientConfigProperties.TOKEN_PROVIDER.getKey()
+                    + "' must be a TokenProvider or TokenProviderFactory object supplied via Properties.put(...); "
                     + "it cannot be provided as a string or URL query parameter");
         }
 
@@ -528,6 +556,11 @@ public class JdbcConfiguration {
         addDetectedFrameworks(builder);
         if (sslContext != null) {
             builder.setSSLContext(sslContext);
+        }
+        if (tokenProvider != null) {
+            builder.setTokenProvider(tokenProvider);
+        } else if (tokenProviderFactory != null) {
+            builder.setTokenProvider(tokenProviderFactory);
         }
         return builder;
     }

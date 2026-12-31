@@ -14,6 +14,11 @@ public class ExceptionUtilsTest {
     public Object[][] serverExceptions() {
         return new Object[][] {
             {ServerException.TABLE_NOT_FOUND, "42S02"},
+            {ServerException.UNKNOWN_USER, ExceptionUtils.SQL_STATE_INVALID_AUTHORIZATION},
+            {ServerException.WRONG_PASSWORD, ExceptionUtils.SQL_STATE_INVALID_AUTHORIZATION},
+            {ServerException.REQUIRED_PASSWORD, ExceptionUtils.SQL_STATE_INVALID_AUTHORIZATION},
+            {ServerException.AUTHENTICATION_FAILED, ExceptionUtils.SQL_STATE_INVALID_AUTHORIZATION},
+            {ServerException.USER_EXPIRED, ExceptionUtils.SQL_STATE_INVALID_AUTHORIZATION},
             {ServerException.ErrorCodes.UNKNOWN_SETTING.getCode(), ExceptionUtils.SQL_STATE_DATA_EXCEPTION}
         };
     }

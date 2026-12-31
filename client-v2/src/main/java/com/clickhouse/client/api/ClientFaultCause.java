@@ -48,4 +48,15 @@ public enum ClientFaultCause {
      * can run a write two times (see {@link #NoHttpResponse}).
      */
     ServerTimeoutExceeded,
+
+    /**
+     * Authentication failure (ClickHouse error {@code 516} or HTTP {@code 401}/{@code 403}) when a
+     * {@link com.clickhouse.client.api.auth.TokenProvider} is configured. Added to {@code client_retry_on_failures}
+     * automatically when {@link Client.Builder#setTokenProvider} is used unless retry causes are configured
+     * explicitly. Retried at most once on the same endpoint after the provider refreshes the token and permits
+     * a retry; this retry counts toward the configured {@code retry} limit, so increase {@code retry} if you need
+     * additional attempts for network errors. Remove this cause or set {@link #None} on client or operation
+     * settings to disable authentication retries.
+     */
+    AuthFailed,
 }
