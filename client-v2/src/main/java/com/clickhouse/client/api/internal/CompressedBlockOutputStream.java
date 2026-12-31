@@ -19,6 +19,12 @@ public abstract class CompressedBlockOutputStream extends OutputStream {
 
     public static final int UNCOMPRESSED_BUFF_SIZE = 64 * 1024; // 64K is most optimal for LZ4 compression
 
+    /**
+     * Maximum uncompressed size of a block in a client request: 1 MiB. Servers reject larger blocks above a limit that
+     * depends on the server version. This does not limit the blocks that the client reads.
+     */
+    static final int MAX_REQUEST_BLOCK_SIZE = 1024 * 1024;
+
     private final ByteBuffer inBuffer;
 
     private final OutputStream out;

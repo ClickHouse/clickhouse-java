@@ -5,6 +5,7 @@ import com.clickhouse.client.ClickHouseNode;
 import com.clickhouse.client.ClickHouseProtocol;
 import com.clickhouse.client.ClickHouseServerForTest;
 import com.clickhouse.client.api.Client;
+import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.CompressionMethod;
 import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.RowBinaryFormatWriter;
@@ -21,6 +22,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Random;
@@ -28,6 +31,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 
@@ -156,6 +160,47 @@ public class CompressionStreamRoundTripTests extends BaseIntegrationTest {
                 assertEquals(record.getInteger("lead"), 10 + i);
                 assertEquals(record.getByteArray("payload").length, oneMiB);
                 assertEquals(record.getDouble("trail"), i + 0.5, 0.0);
+            }
+        }
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "compressionMethods")
+    public void testInsertWithBufferLargerThanMaxRequestBlock(CompressionMethod method, String serverMethod)
+            throws Exception {
+        String table = "compression_large_buffer_" + serverMethod;
+        int maxRequestBlockSize = 1024 * 1024;
+        int rowCount = 600_000;
+        StringBuilder rows = new StringBuilder();
+        for (int i = 0; i < rowCount; i++) {
+            rows.append(10_000_000 + i).append('\n');
+        }
+        byte[] data = rows.toString().getBytes(StandardCharsets.US_ASCII);
+
+        try (Client client = newCompressedClient(method, serverMethod)) {
+            try {
+                execute(client, "DROP TABLE IF EXISTS " + table);
+                execute(client, "CREATE TABLE " + table + " (id UInt64) ORDER BY id");
+                waitForTableOnAllReplicas(client, table);
+
+                String queryId = UUID.randomUUID().toString();
+                InsertSettings settings = new InsertSettings().setQueryId(queryId);
+                settings.setOption(ClientConfigProperties.COMPRESSION_LZ4_UNCOMPRESSED_BUF_SIZE.getKey(),
+                        8 * maxRequestBlockSize);
+                try (InsertResponse response = client.insert(table, new ByteArrayInputStream(data),
+                        ClickHouseFormat.TabSeparated, settings).get(120, TimeUnit.SECONDS)) {
+                    assertEquals(response.getWrittenRows(), (long) rowCount);
+                }
+
+                if (!isCloud()) {
+                    GenericRecord stats = queryFinishStats(client, queryId);
+                    long blocks = stats.getLong("read_blocks");
+                    long rawBytes = stats.getLong("read_raw_bytes");
+                    assertTrue(rawBytes >= data.length, serverMethod + " insert uncompressed bytes " + rawBytes);
+                    assertTrue(rawBytes <= blocks * maxRequestBlockSize,
+                            serverMethod + " insert sent " + rawBytes + " bytes in " + blocks + " blocks");
+                }
+            } finally {
+                execute(client, "DROP TABLE IF EXISTS " + table);
             }
         }
     }
