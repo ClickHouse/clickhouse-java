@@ -9,6 +9,9 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import javax.net.ssl.SSLContext;
+import java.lang.reflect.Field;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -313,12 +316,55 @@ public class ClientConfigPropertiesTest {
     }
 
     @Test(groups = {"unit"})
-    public void testValidateConfigMapDoesNotInitializeTypeHintClasses() {
-        Map<String, String> config = config("type_hint_mapping", "UInt64=" + TypeHintTarget.class.getName());
-        Assert.assertEquals(ClientConfigProperties.validateConfigMap(config), Collections.emptyMap());
-        Assert.assertEquals(typeHintTargetInitializations, 0);
-        ClientConfigProperties.parseConfigMap(config);
-        Assert.assertEquals(typeHintTargetInitializations, 1);
+    public void testValidateConfigMapDoesNotInitializeTypeHintClasses() throws Exception {
+        // A class is initialized only once per class loader, so after a first run in this JVM TypeHintTarget stays
+        // initialized. Load ClientConfigProperties, TypeHintTarget and the counter in a fresh class loader instead.
+        try (URLClassLoader loader = new ChildFirstClassLoader(
+                new URL[] {codeSource(ClientConfigProperties.class), codeSource(ClientConfigPropertiesTest.class)},
+                ClientConfigPropertiesTest.class.getClassLoader())) {
+            Class<?> properties = loader.loadClass(ClientConfigProperties.class.getName());
+            Field initializations = loader.loadClass(ClientConfigPropertiesTest.class.getName())
+                    .getDeclaredField("typeHintTargetInitializations");
+            initializations.setAccessible(true);
+            Map<String, String> config = config("type_hint_mapping", "UInt64=" + TypeHintTarget.class.getName());
+            Assert.assertEquals(properties.getMethod("validateConfigMap", Map.class).invoke(null, config),
+                    Collections.emptyMap());
+            Assert.assertEquals(initializations.getInt(null), 0);
+            properties.getMethod("parseConfigMap", Map.class).invoke(null, config);
+            Assert.assertEquals(initializations.getInt(null), 1);
+        }
+    }
+
+    private static URL codeSource(Class<?> c) {
+        return c.getProtectionDomain().getCodeSource().getLocation();
+    }
+
+    /** Loads the client API classes (main and test) itself, everything else from the parent. */
+    private static final class ChildFirstClassLoader extends URLClassLoader {
+        ChildFirstClassLoader(URL[] urls, ClassLoader parent) {
+            super(urls, parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> c = findLoadedClass(name);
+                if (c == null && name.startsWith("com.clickhouse.client.api.")) {
+                    try {
+                        c = findClass(name);
+                    } catch (ClassNotFoundException e) {
+                        // not in these locations: ask the parent
+                    }
+                }
+                if (c == null) {
+                    return super.loadClass(name, resolve);
+                }
+                if (resolve) {
+                    resolveClass(c);
+                }
+                return c;
+            }
+        }
     }
 
     @Test(groups = {"unit"})
