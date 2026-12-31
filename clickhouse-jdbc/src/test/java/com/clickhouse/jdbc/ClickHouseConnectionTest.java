@@ -100,6 +100,25 @@ public class ClickHouseConnectionTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = "integration")
+    public void testExplicitJsonFormatSettings() throws SQLException {
+        try (ClickHouseConnection conn = newConnection()) {
+            if (!conn.getServerVersion().check("[25.3,)")) {
+                throw new SkipException("Requires the production JSON type");
+            }
+        }
+        Properties props = new Properties();
+        props.setProperty("custom_settings",
+                "input_format_binary_read_json_as_string=0,output_format_binary_write_json_as_string=0");
+        try (ClickHouseConnection conn = newConnection(props); Statement stmt = conn.createStatement();
+                ResultSet rs = stmt.executeQuery("SELECT getSetting('input_format_binary_read_json_as_string'), "
+                        + "getSetting('output_format_binary_write_json_as_string')")) {
+            Assert.assertTrue(rs.next());
+            Assert.assertEquals(rs.getInt(1), 0);
+            Assert.assertEquals(rs.getInt(2), 0);
+        }
+    }
+
+    @Test(groups = "integration")
     public void testCentralizedConfiguration() throws SQLException {
         if (isCloud()) return; //TODO: testCentralizedConfiguration - Revisit, see: https://github.com/ClickHouse/clickhouse-java/issues/1747
 

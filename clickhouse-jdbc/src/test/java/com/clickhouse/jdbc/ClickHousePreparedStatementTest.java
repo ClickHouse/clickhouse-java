@@ -282,6 +282,34 @@ public class ClickHousePreparedStatementTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = "integration")
+    public void testJsonRowBinaryRoundTrip() throws SQLException {
+        try (ClickHouseConnection conn = newConnection(); Statement stmt = conn.createStatement()) {
+            if (!conn.getServerVersion().check("[25.3,)")) {
+                throw new SkipException("Requires the production JSON type");
+            }
+            stmt.execute("CREATE TABLE test_json_binary (id UInt8, doc JSON, n Int32) ENGINE = Memory");
+            try (PreparedStatement ps = conn.prepareStatement("INSERT INTO test_json_binary VALUES (?, ?, ?)")) {
+                for (int id = 1; id <= 2; id++) {
+                    ps.setInt(1, id);
+                    ps.setString(2, "{\"a\":" + id + "}");
+                    ps.setInt(3, -id);
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            try (ResultSet rs = stmt.executeQuery("SELECT id, doc, n FROM test_json_binary ORDER BY id")) {
+                for (int id = 1; id <= 2; id++) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals(rs.getInt(1), id);
+                    Assert.assertEquals(rs.getString(2), "{\"a\":" + id + "}");
+                    Assert.assertEquals(rs.getInt(3), -id);
+                }
+                Assert.assertFalse(rs.next());
+            }
+        }
+    }
+
+    @Test(groups = "integration")
     public void testReadWriteBinaryString() throws SQLException {
         Properties props = new Properties();
         props.setProperty(ClickHouseClientOption.USE_BINARY_STRING.getKey(), "true");
