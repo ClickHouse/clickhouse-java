@@ -668,7 +668,7 @@ public abstract class SqlParserFacade {
      * @param len        end index, usually length of the given string
      * @return index next to the last character of the identifier
      */
-    private static int skipIdentifier(String query, int startIndex, int len) {
+    public static int skipIdentifier(String query, int startIndex, int len) {
         int index = startIndex + 1;
         while (index < len && (isWordChar(query.charAt(index)) || query.charAt(index) == '$')) {
             index++;
@@ -688,7 +688,7 @@ public abstract class SqlParserFacade {
      * @param len        end index, usually length of the given string
      * @return index next to the closing tag, or {@code startIndex + 1} when there is no heredoc
      */
-    private static int skipHeredoc(String query, int startIndex, int len) {
+    public static int skipHeredoc(String query, int startIndex, int len) {
         int tagEndIndex = query.indexOf('$', startIndex + 1);
         if (tagEndIndex < 0 || tagEndIndex >= len) {
             return startIndex + 1;
@@ -708,7 +708,7 @@ public abstract class SqlParserFacade {
         return closingTagIndex + tag.length();
     }
 
-    private static boolean isWordChar(char ch) {
+    public static boolean isWordChar(char ch) {
         return ch == '_' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
     }
 

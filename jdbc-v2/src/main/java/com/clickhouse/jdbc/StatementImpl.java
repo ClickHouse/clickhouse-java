@@ -14,6 +14,7 @@ import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.FeatureManager;
 import com.clickhouse.jdbc.internal.ParsedStatement;
+import com.clickhouse.jdbc.internal.SqlParserFacade;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -128,6 +129,16 @@ public class StatementImpl implements Statement, JdbcV2Wrapper {
             } else if (isCommentStart(sql, i)) {
                 // Comments are not syntax either and may contain unbalanced quotes and braces: copy them verbatim
                 i = appendComment(sb, sql, i);
+            } else if (SqlParserFacade.isWordChar(ch)) {
+                // A dollar sign inside an identifier does not open a heredoc: copy the whole identifier
+                int end = SqlParserFacade.skipIdentifier(sql, i, len);
+                sb.append(sql, i, end);
+                i = end;
+            } else if (ch == '$') {
+                // A heredoc ($$...$$ or $tag$...$tag$) is a string literal: copy it verbatim
+                int end = SqlParserFacade.skipHeredoc(sql, i, len);
+                sb.append(sql, i, end);
+                i = end;
             } else if (ch == '{') {
                 if (lookingAt(dateEscape, i, len)) {
                     // Replace {d 'YYYY-MM-DD'} with corresponding SQL date format
