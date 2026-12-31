@@ -117,7 +117,7 @@ public class ResultSetMetaDataImpl implements java.sql.ResultSetMetaData, JdbcV2
         try {
             return columnTypeBindings.get(column - 1);
         } catch (IndexOutOfBoundsException e) {
-            throw new SQLException("Column index out of range: " + column, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+            throw ExceptionUtils.columnIndexOutOfRange(column);
         }
     }
 
@@ -135,7 +135,7 @@ public class ResultSetMetaDataImpl implements java.sql.ResultSetMetaData, JdbcV2
     public Class<?> resolveColumnClass(String columnName, Map<String, Class<?>> typeMap) throws SQLException {
         ColumnTypeBinding binding = columnTypeBindingsByName.get(columnName);
         if (binding == null) {
-            throw new SQLException("Column \"" + columnName + "\" does not exist.", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+            throw ExceptionUtils.columnNotFound(columnName);
         }
 
         ClickHouseDataType dataType = binding.getColumn().getDataType();
@@ -166,7 +166,7 @@ public class ResultSetMetaDataImpl implements java.sql.ResultSetMetaData, JdbcV2
 
     private void checkColumnIndex(int column) throws SQLException {
         if (column < 1 || column > columns.size()) {
-            throw new SQLException("Column index out of range: " + column, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+            throw ExceptionUtils.columnIndexOutOfRange(column);
         }
     }
 
@@ -174,7 +174,7 @@ public class ResultSetMetaDataImpl implements java.sql.ResultSetMetaData, JdbcV2
         try {
             return columns.get(column - 1);
         } catch (IndexOutOfBoundsException e) {
-            throw new SQLException("Column index out of range: " + column, ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+            throw ExceptionUtils.columnIndexOutOfRange(column);
         }
     }
 
@@ -235,6 +235,7 @@ public class ResultSetMetaDataImpl implements java.sql.ResultSetMetaData, JdbcV2
 
     @Override
     public String getSchemaName(int column) throws SQLException {
+        checkColumnIndex(column);
         return schema;
     }
 

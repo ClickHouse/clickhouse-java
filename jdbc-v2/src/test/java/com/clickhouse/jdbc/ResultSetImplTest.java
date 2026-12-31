@@ -3,15 +3,21 @@ package com.clickhouse.jdbc;
 import com.clickhouse.client.api.ClientConfigProperties;
 import com.clickhouse.client.api.data_formats.JacksonJsonParserFactory;
 import com.clickhouse.data.ClickHouseVersion;
+import com.clickhouse.jdbc.internal.ExceptionUtils;
 import org.testng.Assert;
 import org.testng.SkipException;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
@@ -31,10 +37,20 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
+import java.util.StringJoiner;
+import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.function.Predicate;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
@@ -373,7 +389,11 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
                 Assert.assertEquals(rs.getFetchSize(), 1);
                 rs.setFetchSize(10);
                 Assert.assertEquals(rs.getFetchSize(), 10);
-                Assert.expectThrows(SQLException.class, () -> rs.setFetchSize(-10));
+                Assert.assertEquals(Assert.expectThrows(SQLException.class, () -> rs.setFetchSize(-10)).getMessage(),
+                        "Number of rows should be a positive integer");
+                Assert.assertEquals(rs.getFetchSize(), 10);
+                rs.setFetchSize(0);
+                Assert.assertEquals(rs.getFetchSize(), 0);
             }
         }
     }
@@ -748,5 +768,265 @@ public class ResultSetImplTest extends JdbcIntegrationTest {
                 }
             }
         }
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "invalidColumns")
+    public void testGettersThrowSQLExceptionForInvalidColumn(String columnLabel, int columnIndex) throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            Assert.assertTrue(rs.next());
+            assertGettersThrowColumnErrors(rs, columnLabel, columnIndex);
+
+            Assert.assertEquals(rs.getString("txt"), "abc");
+            Assert.assertFalse(rs.wasNull());
+            Assert.assertEquals(rs.getInt("nul"), 0);
+            Assert.assertTrue(rs.wasNull());
+        }
+    }
+
+    @DataProvider
+    public static Object[][] invalidColumns() {
+        return new Object[][]{{"no_such_column", 3}, {null, 0}, {"", -1}};
+    }
+
+    @Test(groups = {"integration"})
+    public void testGettersThrowSQLExceptionForClosedResultSet() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement()) {
+            ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt");
+            Assert.assertTrue(rs.next());
+            rs.close();
+            Set<String> readsByIndex = new HashSet<>(Arrays.asList("getBytes(int)", "getBinaryStream(int)",
+                    "getTimestamp(int)", "getTimestamp(int,Calendar)", "getCharacterStream(int)"));
+            assertMethodsThrowClosedException(rs, readsByIndex::contains);
+        }
+    }
+
+    /**
+     * The methods whose first argument is an {@code int} that is not a column index. They check the closed state first.
+     */
+    static final Set<String> NO_COLUMN_INDEX_METHODS = new HashSet<>(Arrays.asList("absolute(int)", "relative(int)",
+            "setFetchDirection(int)", "setFetchSize(int)"));
+
+    /**
+     * Checks that each {@link ResultSet} method that {@code rs} implements, except {@code close()} and
+     * {@code isClosed()}, throws the "ResultSet is closed." {@link SQLException}, also with an unknown label.
+     * With the index {@code 0}, a method that converts the index before any check of its own (directly, or through
+     * another index method) throws the index error. The other methods check the closed state first: the methods with no
+     * column index, {@link #NO_COLUMN_INDEX_METHODS}, and the index methods that {@code readsByIndex} accepts (they
+     * check the closed state themselves, or call an index method that does).
+     */
+    static void assertMethodsThrowClosedException(ResultSet rs, Predicate<String> readsByIndex) throws Exception {
+        assertGettersThrowSQLException(resultSetMethodCalls(rs, "txt", 1), "ResultSet is closed.",
+                ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+        assertGettersThrowSQLException(resultSetMethodCalls(rs, "no_such_column", 1), "ResultSet is closed.",
+                ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+
+        Map<String, Callable<?>> closedFirst = new TreeMap<>();
+        Map<String, Callable<?>> indexFirst = new TreeMap<>();
+        resultSetMethodCalls(rs, "txt", 0).forEach((name, call) ->
+                (!name.contains("(int") || NO_COLUMN_INDEX_METHODS.contains(name) || readsByIndex.test(name)
+                        ? closedFirst : indexFirst).put(name, call));
+        assertGettersThrowSQLException(closedFirst, "ResultSet is closed.", ExceptionUtils.SQL_STATE_CONNECTION_EXCEPTION);
+        assertGettersThrowSQLException(indexFirst, "Column index out of range: 0", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+    }
+
+    /**
+     * Returns a call of each {@link ResultSet} method that {@code rs} implements, except {@code close()},
+     * {@code isClosed()} and synthetic methods (a coverage agent adds one to the instrumented interface). A
+     * {@code String} argument is {@code label}, an {@code int} argument is {@code index}, another primitive argument is
+     * its default value, and an object argument is {@code null}.
+     */
+    private static Map<String, Callable<?>> resultSetMethodCalls(ResultSet rs, String label, int index) throws Exception {
+        Map<String, Callable<?>> calls = new TreeMap<>();
+        for (Method method : ResultSet.class.getDeclaredMethods()) {
+            if (method.isSynthetic() || method.getName().equals("close") || method.getName().equals("isClosed")
+                    || rs.getClass().getMethod(method.getName(), method.getParameterTypes()).isDefault()) {
+                continue;
+            }
+            Class<?>[] types = method.getParameterTypes();
+            Object[] args = new Object[types.length];
+            StringJoiner name = new StringJoiner(",", method.getName() + "(", ")");
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] == String.class) {
+                    args[i] = label;
+                } else if (types[i] == int.class) {
+                    args[i] = index;
+                } else if (types[i].isPrimitive()) {
+                    args[i] = java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(types[i], 1), 0);
+                }
+                name.add(types[i].getSimpleName());
+            }
+            calls.put(name.toString(), () -> {
+                try {
+                    return method.invoke(rs, args);
+                } catch (InvocationTargetException e) {
+                    throw e.getCause() instanceof Exception ? (Exception) e.getCause() : e;
+                }
+            });
+        }
+        return calls;
+    }
+
+    @Test(groups = {"integration"})
+    public void testGettersForNullValue() throws Exception {
+        final String url = "https://clickhouse.com";
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT '" + url + "' AS v, CAST(NULL AS Nullable(String)) AS nul, NULL AS n")) {
+            Assert.assertTrue(rs.next());
+            for (Callable<?> getter : Arrays.<Callable<?>>asList(
+                    () -> rs.getNString("nul"), () -> rs.getNString(2),
+                    () -> rs.getNCharacterStream("nul"), () -> rs.getNCharacterStream(2),
+                    () -> rs.getUnicodeStream("nul"), () -> rs.getUnicodeStream(2),
+                    () -> rs.getURL("nul"), () -> rs.getURL(2),
+                    () -> rs.getDate("n"), () -> rs.getDate(3),
+                    () -> rs.getTime("n"), () -> rs.getTime(3),
+                    () -> rs.getTimestamp("n"), () -> rs.getTimestamp(3))) {
+                Assert.assertEquals(rs.getString("v"), url);
+                Assert.assertFalse(rs.wasNull());
+                Assert.assertNull(getter.call());
+                Assert.assertTrue(rs.wasNull());
+            }
+
+            Assert.assertEquals(rs.getNString("v"), url);
+            Assert.assertFalse(rs.wasNull());
+            Assert.assertEquals(new BufferedReader(rs.getNCharacterStream("v")).readLine(), url);
+            Assert.assertEquals(new String(rs.getUnicodeStream("v").readAllBytes(), StandardCharsets.UTF_8), url);
+            Assert.assertEquals(rs.getURL("v"), new URL(url));
+            Assert.assertFalse(rs.wasNull());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testDateAndTimestampGettersWithNullCalendar() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT toDate('2024-03-15') AS d, toDateTime('2024-03-15 10:20:30') AS dt")) {
+            Assert.assertTrue(rs.next());
+            Assert.assertEquals(rs.getDate("d", null), rs.getDate("d"));
+            Assert.assertEquals(rs.getDate(1, null), rs.getDate(1));
+            Assert.assertEquals(rs.getTimestamp("dt", null), rs.getTimestamp("dt"));
+            Assert.assertEquals(rs.getTimestamp(2, null), rs.getTimestamp(2));
+            Assert.assertEquals(rs.getTime("dt", null), rs.getTime("dt"));
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testGetObjectThrowsSQLExceptionForNullType() throws Exception {
+        try (Connection conn = getJdbcConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT 'abc' AS txt, CAST(NULL AS Nullable(Int32)) AS nul")) {
+            Assert.assertTrue(rs.next());
+            assertGetObjectThrowsSQLExceptionForNullType(rs);
+        }
+    }
+
+    /**
+     * Checks that {@code getObject(column, (Class) null)} throws an {@link SQLException} for the columns {@code txt}
+     * (1, value {@code "abc"}) and {@code nul} (2, SQL NULL), and that {@code getObject(column, Map)} still reads a
+     * column whose type is not in the map.
+     */
+    static void assertGetObjectThrowsSQLExceptionForNullType(ResultSet rs) throws SQLException {
+        Map<String, Callable<?>> getters = new LinkedHashMap<>();
+        putGetter(getters, "getObject(txt, null)", () -> rs.getObject("txt", (Class<?>) null),
+                () -> rs.getObject(1, (Class<?>) null));
+        putGetter(getters, "getObject(nul, null)", () -> rs.getObject("nul", (Class<?>) null),
+                () -> rs.getObject(2, (Class<?>) null));
+        assertGettersThrowSQLException(getters, "Type cannot be null");
+
+        Assert.assertEquals(rs.getObject("txt", Collections.emptyMap()), "abc");
+        Assert.assertEquals(rs.getObject(1, Collections.emptyMap()), "abc");
+        Assert.assertNull(rs.getObject("nul", Collections.emptyMap()));
+        Assert.assertTrue(rs.wasNull());
+    }
+
+    /**
+     * Returns the getters that read a column, each called once with {@code label} and once with {@code index}.
+     */
+    static Map<String, Callable<?>> columnGetters(ResultSet rs, String label, int index) {
+        Calendar cal = Calendar.getInstance();
+        Map<String, Callable<?>> getters = new LinkedHashMap<>();
+        putGetter(getters, "getString", () -> rs.getString(label), () -> rs.getString(index));
+        putGetter(getters, "getNString", () -> rs.getNString(label), () -> rs.getNString(index));
+        putGetter(getters, "getBoolean", () -> rs.getBoolean(label), () -> rs.getBoolean(index));
+        putGetter(getters, "getByte", () -> rs.getByte(label), () -> rs.getByte(index));
+        putGetter(getters, "getShort", () -> rs.getShort(label), () -> rs.getShort(index));
+        putGetter(getters, "getInt", () -> rs.getInt(label), () -> rs.getInt(index));
+        putGetter(getters, "getLong", () -> rs.getLong(label), () -> rs.getLong(index));
+        putGetter(getters, "getFloat", () -> rs.getFloat(label), () -> rs.getFloat(index));
+        putGetter(getters, "getDouble", () -> rs.getDouble(label), () -> rs.getDouble(index));
+        putGetter(getters, "getBigDecimal", () -> rs.getBigDecimal(label), () -> rs.getBigDecimal(index));
+        putGetter(getters, "getBigDecimal(scale)", () -> rs.getBigDecimal(label, 2), () -> rs.getBigDecimal(index, 2));
+        putGetter(getters, "getBytes", () -> rs.getBytes(label), () -> rs.getBytes(index));
+        putGetter(getters, "getDate", () -> rs.getDate(label), () -> rs.getDate(index));
+        putGetter(getters, "getDate(cal)", () -> rs.getDate(label, cal), () -> rs.getDate(index, cal));
+        putGetter(getters, "getTime", () -> rs.getTime(label), () -> rs.getTime(index));
+        putGetter(getters, "getTime(cal)", () -> rs.getTime(label, cal), () -> rs.getTime(index, cal));
+        putGetter(getters, "getTimestamp", () -> rs.getTimestamp(label), () -> rs.getTimestamp(index));
+        putGetter(getters, "getTimestamp(cal)", () -> rs.getTimestamp(label, cal), () -> rs.getTimestamp(index, cal));
+        putGetter(getters, "getUnicodeStream", () -> rs.getUnicodeStream(label), () -> rs.getUnicodeStream(index));
+        putGetter(getters, "getBinaryStream", () -> rs.getBinaryStream(label), () -> rs.getBinaryStream(index));
+        putGetter(getters, "getNCharacterStream", () -> rs.getNCharacterStream(label), () -> rs.getNCharacterStream(index));
+        putGetter(getters, "getURL", () -> rs.getURL(label), () -> rs.getURL(index));
+        putGetter(getters, "getObject", () -> rs.getObject(label), () -> rs.getObject(index));
+        putGetter(getters, "getObject(class)", () -> rs.getObject(label, String.class), () -> rs.getObject(index, String.class));
+        putGetter(getters, "getObject(map)", () -> rs.getObject(label, Collections.emptyMap()),
+                () -> rs.getObject(index, Collections.emptyMap()));
+        putGetter(getters, "getArray", () -> rs.getArray(label), () -> rs.getArray(index));
+        return getters;
+    }
+
+    /**
+     * Checks that the getters of {@link #columnGetters} and {@code findColumn} throw the column errors that all jdbc-v2
+     * result sets share: one message for an unknown {@code label}, one for an {@code index} out of range.
+     */
+    static void assertGettersThrowColumnErrors(ResultSet rs, String label, int index) {
+        Map<String, Callable<?>> byLabel = new LinkedHashMap<>();
+        Map<String, Callable<?>> byIndex = new LinkedHashMap<>();
+        columnGetters(rs, label, index).forEach((name, getter) ->
+                (name.endsWith("(label)") ? byLabel : byIndex).put(name, getter));
+        byLabel.put("findColumn", () -> rs.findColumn(label));
+        assertGettersThrowSQLException(byLabel, "Column \"" + label + "\" does not exist.",
+                ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        assertGettersThrowSQLException(byIndex, "Column index out of range: " + index,
+                ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+    }
+
+    private static void putGetter(Map<String, Callable<?>> getters, String name, Callable<?> byLabel, Callable<?> byIndex) {
+        getters.put(name + "(label)", byLabel);
+        getters.put(name + "(index)", byIndex);
+    }
+
+    static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage) {
+        assertGettersThrowSQLException(getters, expectedMessage, null);
+    }
+
+    /**
+     * Calls each getter and fails with the list of getters that did not throw an {@link SQLException}, threw one that
+     * wraps an unchecked exception, or threw one with a message other than {@code expectedMessage} or an SQL state
+     * other than {@code expectedSqlState} (each when it is not {@code null}).
+     */
+    static void assertGettersThrowSQLException(Map<String, Callable<?>> getters, String expectedMessage,
+                                               String expectedSqlState) {
+        List<String> failures = new ArrayList<>();
+        getters.forEach((name, getter) -> {
+            try {
+                getter.call();
+                failures.add(name + " did not throw");
+            } catch (SQLException e) {
+                if (expectedMessage != null && !expectedMessage.equals(e.getMessage())) {
+                    failures.add(name + " threw SQLException: " + e.getMessage());
+                }
+                if (expectedSqlState != null && !expectedSqlState.equals(e.getSQLState())) {
+                    failures.add(name + " threw SQLException with SQL state " + e.getSQLState());
+                }
+                for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+                    if (cause instanceof RuntimeException) {
+                        failures.add(name + " threw SQLException caused by " + cause);
+                        break;
+                    }
+                }
+            } catch (Exception e) {
+                failures.add(name + " threw " + e);
+            }
+        });
+        Assert.assertTrue(failures.isEmpty(), String.join("\n", failures));
     }
 }

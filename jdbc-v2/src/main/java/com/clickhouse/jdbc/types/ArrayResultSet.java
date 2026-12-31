@@ -119,7 +119,7 @@ public class ArrayResultSet implements ResultSet {
 
     private void checkColumnIndex(int columnIndex) throws SQLException {
         if (columnIndex < 1 || columnIndex > columnCount) {
-            throw new SQLException("Invalid column index: " + columnIndex);
+            throw ExceptionUtils.columnIndexOutOfRange(columnIndex);
         }
     }
 
@@ -172,6 +172,9 @@ public class ArrayResultSet implements ResultSet {
             }
 
             if (type == Array.class) {
+                if (!value.getClass().isArray()) {
+                    throw new SQLException("Value of " + value.getClass() + " cannot be converted to " + type);
+                }
                 return new com.clickhouse.jdbc.types.Array(elementColumn(column), JdbcUtils.arrayToObjectArray(value),
                         multiDimensionalElementType);
             } else {
@@ -335,14 +338,14 @@ public class ArrayResultSet implements ResultSet {
     }
 
     private int getColumnIndex(String columnLabel) throws SQLException {
-        if (columnLabel.equalsIgnoreCase(INDEX_COLUMN.getColumnName())) {
+        if (INDEX_COLUMN.getColumnName().equalsIgnoreCase(columnLabel)) {
             return 1;
         }
-        if (columnLabel.equalsIgnoreCase(VALUE_COLUMN)) {
+        if (VALUE_COLUMN.equalsIgnoreCase(columnLabel)) {
             return 2;
         }
 
-        throw new SQLException("Unknown column label `" + columnLabel + "`");
+        throw ExceptionUtils.columnNotFound(columnLabel);
     }
 
     @Override
@@ -448,7 +451,7 @@ public class ArrayResultSet implements ResultSet {
     @Override
     public Object getObject(int columnIndex) throws SQLException {
         Class<?> targetType = columnIndex == 1 ? Integer.class : defaultClass;
-        return getObject(columnIndex, targetType);
+        return getValueAsObject(columnIndex, targetType, null);
     }
 
     @Override
@@ -574,6 +577,9 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public void setFetchSize(int rows) throws SQLException {
+        if (rows < 0) {
+            throw new SQLException("Number of rows should be a positive integer");
+        }
         // ignored as we fetched array already
         this.fetchSize = rows;
     }
@@ -840,6 +846,9 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public Object getObject(int columnIndex, Map<String, Class<?>> map) throws SQLException {
+        if (map == null) {
+            throw new SQLException("map must be not null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         Class<?> type = map.get(componentDataType.getName());
         if (type == null) {
             SQLType sqlType = JdbcUtils.CLICKHOUSE_TO_SQL_TYPE_MAP.get(componentDataType);
@@ -862,7 +871,7 @@ public class ArrayResultSet implements ResultSet {
             }
         }
 
-        return getObject(columnIndex, type);
+        return getValueAsObject(columnIndex, type, null);
     }
 
     @Override
@@ -963,6 +972,9 @@ public class ArrayResultSet implements ResultSet {
         checkRowPosition();
         throwUnsupportedIndexOperation(columnIndex, "getURL");
         String value = getString(columnIndex);
+        if (value == null) {
+            return null;
+        }
         try {
             return new URL(value);
         } catch (MalformedURLException e) {
@@ -1269,6 +1281,9 @@ public class ArrayResultSet implements ResultSet {
 
     @Override
     public <T> T getObject(int columnIndex, Class<T> type) throws SQLException {
+        if (type == null) {
+            throw new SQLException("Type cannot be null", ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
         checkColumnIndex(columnIndex);
         checkRowPosition();
         return (T) getValueAsObject(columnIndex, type, null);

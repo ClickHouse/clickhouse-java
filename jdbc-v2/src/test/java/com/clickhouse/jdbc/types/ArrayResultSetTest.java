@@ -1,6 +1,7 @@
 package com.clickhouse.jdbc.types;
 
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.jdbc.internal.ExceptionUtils;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -24,7 +25,10 @@ import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.GregorianCalendar;
+import java.util.Map;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
@@ -49,6 +53,11 @@ public class ArrayResultSetTest {
         assertEquals(rs.getConcurrency(), ResultSet.CONCUR_READ_ONLY);
         rs.setFetchSize(10000);
         assertEquals(rs.getFetchSize(), 10000);
+        assertEquals(expectThrows(SQLException.class, () -> rs.setFetchSize(-1)).getMessage(),
+                "Number of rows should be a positive integer");
+        assertEquals(rs.getFetchSize(), 10000);
+        rs.setFetchSize(0);
+        assertEquals(rs.getFetchSize(), 0);
         assertEquals(rs.getHoldability(), ResultSet.HOLD_CURSORS_OVER_COMMIT);
         assertFalse(rs.isClosed());
 
@@ -700,5 +709,50 @@ public class ArrayResultSetTest {
         assertEquals(rs.getInt(valueColumn), 2);
         assertEquals(rs.getObject(valueColumn, String.class), "2");
         assertEquals(rs.getString(valueColumn), rs.getObject(valueColumn, String.class));
+    }
+
+    @Test
+    public void testGetUrlOfNullElement() throws Exception {
+        ArrayResultSet rs = new ArrayResultSet(new String[]{"https://clickhouse.com", null},
+                ClickHouseColumn.parse("v Array(Nullable(String))").get(0));
+        assertTrue(rs.next());
+        assertEquals(rs.getURL("VALUE"), new URL("https://clickhouse.com"));
+        assertFalse(rs.wasNull());
+        assertTrue(rs.next());
+        Assert.assertNull(rs.getURL("VALUE"));
+        assertTrue(rs.wasNull());
+    }
+
+    @Test
+    public void testInvalidArgumentsThrowSQLException() throws SQLException {
+        ArrayResultSet rs = new ArrayResultSet(new Integer[]{1}, ClickHouseColumn.parse("v Array(Int32)").get(0));
+        assertTrue(rs.next());
+        expectThrows(SQLException.class, () -> rs.findColumn(null));
+        expectThrows(SQLException.class, () -> rs.getString(null));
+        expectThrows(SQLException.class, () -> rs.getObject(2, (Map<String, Class<?>>) null));
+        expectThrows(SQLException.class, () -> rs.getObject("VALUE", (Map<String, Class<?>>) null));
+        expectThrows(SQLException.class, () -> rs.getArray("VALUE"));
+        assertEquals(expectThrows(SQLException.class, () -> rs.getObject(2, (Class<?>) null)).getMessage(),
+                "Type cannot be null");
+        assertEquals(expectThrows(SQLException.class, () -> rs.getObject("INDEX", (Class<?>) null)).getMessage(),
+                "Type cannot be null");
+        for (SQLException e : Arrays.asList(expectThrows(SQLException.class, () -> rs.findColumn("no_such_column")),
+                expectThrows(SQLException.class, () -> rs.getString("no_such_column")))) {
+            assertEquals(e.getMessage(), "Column \"no_such_column\" does not exist.");
+            assertEquals(e.getSQLState(), ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        for (int index : new int[]{0, 3}) {
+            SQLException e = expectThrows(SQLException.class, () -> rs.getString(index));
+            assertEquals(e.getMessage(), "Column index out of range: " + index);
+            assertEquals(e.getSQLState(), ExceptionUtils.SQL_STATE_CLIENT_ERROR);
+        }
+        assertEquals(rs.getObject("value"), 1);
+        assertEquals(rs.getObject(2, Collections.emptyMap()), 1);
+        assertEquals(rs.getObject(2, Collections.singletonMap("Int32", Long.class)), 1L);
+
+        ArrayResultSet nulls = new ArrayResultSet(new Integer[]{null}, ClickHouseColumn.parse("v Array(Nullable(Int32))").get(0));
+        assertTrue(nulls.next());
+        assertEquals(expectThrows(SQLException.class, () -> nulls.getObject("VALUE", (Class<?>) null)).getMessage(),
+                "Type cannot be null");
     }
 }

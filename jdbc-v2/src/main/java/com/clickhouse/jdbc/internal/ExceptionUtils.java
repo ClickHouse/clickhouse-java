@@ -75,6 +75,27 @@ public final class ExceptionUtils {
         return new SQLException(exceptionMessage, SQL_STATE_CLIENT_ERROR, cause);//Default
     }
 
+    /**
+     * Returns the exception of the result sets and the result set metadata for a column label that they do not have.
+     *
+     * @param columnLabel the label that the caller gave
+     * @return the exception to throw
+     */
+    public static SQLException columnNotFound(String columnLabel) {
+        return new SQLException("Column \"" + columnLabel + "\" does not exist.", SQL_STATE_CLIENT_ERROR);
+    }
+
+    /**
+     * Returns the exception of the result sets and the result set metadata for a column index out of the range from 1
+     * to the column count.
+     *
+     * @param columnIndex the 1-based index that the caller gave
+     * @return the exception to throw
+     */
+    public static SQLException columnIndexOutOfRange(int columnIndex) {
+        return new SQLException("Column index out of range: " + columnIndex, SQL_STATE_CLIENT_ERROR);
+    }
+
     public static Throwable getRootCause(Throwable throwable) {
         Throwable cause = throwable;
         while (cause.getCause() != null) {
