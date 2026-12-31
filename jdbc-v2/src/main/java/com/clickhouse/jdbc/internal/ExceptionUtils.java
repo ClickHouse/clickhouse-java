@@ -6,6 +6,7 @@ import com.clickhouse.client.api.ConnectionInitiationException;
 import com.clickhouse.client.api.ServerException;
 
 import java.net.MalformedURLException;
+import java.sql.BatchUpdateException;
 import java.sql.SQLDataException;
 import java.sql.SQLException;
 
@@ -31,6 +32,17 @@ public final class ExceptionUtils {
     private ExceptionUtils() {}//Private constructor
 
     // https://en.wikipedia.org/wiki/SQLSTATE
+
+    /**
+     * Wrap the failure of a batch command in a {@link BatchUpdateException}.
+     * @param cause failure of the batch command
+     * @param updateCounts update counts of the commands that executed successfully before the failed one
+     * @return {@link BatchUpdateException} with the message, SQL state and vendor code of {@code cause}
+     */
+    public static BatchUpdateException toBatchUpdateException(SQLException cause, long[] updateCounts) {
+        return new BatchUpdateException(cause.getMessage(), cause.getSQLState(), cause.getErrorCode(),
+                updateCounts, cause);
+    }
 
     /**
      * Convert a {@link Exception} to a {@link SQLException}.

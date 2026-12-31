@@ -391,11 +391,20 @@ public class PreparedStatementImpl extends StatementImpl implements PreparedStat
     private List<Integer> executeBatchImpl() throws SQLException {
         List<Integer> results;
         if (insertStmtWithValues) {
-            results = executeInsertBatch();
+            try {
+                results = executeInsertBatch();
+            } catch (SQLException e) {
+                throw ExceptionUtils.toBatchUpdateException(e, new long[0]);
+            }
         } else {
             results = new ArrayList<>();
             for (String sql : batch) {
-                results.add((int) executeUpdateImpl(sql, localSettings));
+                try {
+                    results.add((int) executeUpdateImpl(sql, localSettings));
+                } catch (SQLException e) {
+                    throw ExceptionUtils.toBatchUpdateException(e,
+                            results.stream().mapToLong(Integer::longValue).toArray());
+                }
             }
         }
         clearBatch();

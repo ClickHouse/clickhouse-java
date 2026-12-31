@@ -415,6 +415,33 @@ public class StatementTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = {"integration"})
+    public void testExecuteBatchFailureThrowsBatchUpdateException() throws Exception {
+        String tableClause = getDatabase() + ".batch_update_exception";
+        try (Connection conn = getJdbcConnection(Map.of(ASYNC_INSERT_SETTING_KEY, ServerSettings.OFF))) {
+            try (Statement stmt = conn.createStatement()) {
+                assertEquals(stmt.executeUpdate("CREATE TABLE IF NOT EXISTS " + tableClause + " (id UInt8, num UInt8) ORDER BY ()"), 0);
+                waitForTableOnAllReplicas("batch_update_exception");
+                stmt.addBatch("INSERT INTO " + tableClause + " VALUES (0, 1)");
+                stmt.addBatch("INSERT INTO " + tableClause + " VALUES (1, 2), (2, 3)");
+                stmt.addBatch("INSERT INTO " + tableClause + " VALUES (3, 'invalid')");
+                stmt.addBatch("INSERT INTO " + tableClause + " VALUES (4, 5)");
+
+                BatchUpdateException e = expectThrows(BatchUpdateException.class, stmt::executeBatch);
+                assertEquals(e.getUpdateCounts(), new int[]{1, 2});
+                assertTrue(e.getCause() instanceof SQLException);
+                assertEquals(e.getSQLState(), ((SQLException) e.getCause()).getSQLState());
+                assertEquals(e.getErrorCode(), ((SQLException) e.getCause()).getErrorCode());
+
+                stmt.clearBatch();
+                try (ResultSet rs = stmt.executeQuery("SELECT count() FROM " + tableClause)) {
+                    assertTrue(rs.next());
+                    assertEquals(rs.getInt(1), 3);
+                }
+            }
+        }
+    }
+
+    @Test(groups = {"integration"})
     public void testJdbcEscapeSyntax() throws Exception {
         if (ClickHouseVersion.of(getServerVersion()).check("(,23.8]")) {
             return; // there is no `timestamp` function TODO: fix in JDBC
