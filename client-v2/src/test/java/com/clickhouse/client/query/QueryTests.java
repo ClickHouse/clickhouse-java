@@ -14,6 +14,7 @@ import com.clickhouse.client.api.ServerException;
 import com.clickhouse.client.api.command.CommandSettings;
 import com.clickhouse.client.api.data_formats.ClickHouseBinaryFormatReader;
 import com.clickhouse.client.api.data_formats.internal.BinaryStreamReader;
+import com.clickhouse.client.api.data_formats.stream.ClickHouseRowBinaryDecoder;
 import com.clickhouse.client.api.enums.Protocol;
 import com.clickhouse.client.api.http.ClickHouseHttpProto;
 import com.clickhouse.client.api.insert.InsertResponse;
@@ -187,6 +188,39 @@ public class QueryTests extends BaseIntegrationTest {
             Assert.assertEquals(record.getString("col5"), dsRecords.get("col5"));
             Assert.assertEquals(record.getBooleanArray("col6"), ((List)dsRecords.get("col6")).toArray());
             Assert.assertEquals(record.getIntArray("col7"), ((List)dsRecords.get("col7")).toArray());
+        }
+    }
+
+    @Test(groups = {"integration"})
+    public void testRowBinaryDecoderReadsAllRows() throws Exception {
+        assertRowBinaryDecoderReadsAllRows(new QuerySettings());
+    }
+
+    protected void assertRowBinaryDecoderReadsAllRows(QuerySettings settings) throws Exception {
+        // The result is larger than the buffer of the decoder and than one compressed block. One string is larger
+        // than the buffer.
+        final int rows = 200_000;
+        final int rowOfLongString = 150_000;
+        final byte[] longString = new byte[200_000];
+        Arrays.fill(longString, (byte) 'x');
+        String sql = "SELECT number AS n, toString(number) AS s, repeat('x', if(number = " + rowOfLongString + ", "
+                + longString.length + ", 0)) AS filler, toInt32(number % 1000) AS tail FROM numbers(" + rows + ")"
+                + " ORDER BY n";
+
+        try (QueryResponse response = client.query(sql, settings).get(60, TimeUnit.SECONDS)) {
+            ClickHouseRowBinaryDecoder in = client.createRowBinaryDecoder(response);
+            Assert.assertEquals(in.getSchema().getColumns().size(), 4);
+            for (int row = 0; row < rows; row++) {
+                if (in.isAtEnd()) {
+                    Assert.fail("The stream ended before row " + row);
+                }
+                Assert.assertEquals(in.readLongLE(), row);
+                Assert.assertEquals(new String(in.readBytes(in.readVarInt()), StandardCharsets.UTF_8),
+                        String.valueOf(row));
+                Assert.assertEquals(in.readBytes(in.readVarInt()), row == rowOfLongString ? longString : new byte[0]);
+                Assert.assertEquals(in.readIntLE(), row % 1000);
+            }
+            Assert.assertTrue(in.isAtEnd());
         }
     }
 

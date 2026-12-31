@@ -77,6 +77,30 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
 
     protected AbstractBinaryFormatReader(InputStream inputStream, QuerySettings querySettings, TableSchema schema, BinaryStreamReader.ByteBufferAllocator byteBufferAllocator, Map<ClickHouseDataType, Class<?>> defaultTypeHintMap) {
         this.input = inputStream;
+        this.binaryStreamReader = createBinaryStreamReader(inputStream, querySettings, byteBufferAllocator,
+                defaultTypeHintMap);
+        if (schema != null) {
+            setSchema(schema);
+        }
+        this.dataTypeConverter = DataTypeConverter.INSTANCE; // singleton while no need to customize conversion
+        this.lastNextCallTs = System.currentTimeMillis();
+    }
+
+    /**
+     * Creates the reader that builds Java objects from the values of {@code inputStream}. The query settings give
+     * the settings that only the building of objects uses: the time zone, the layout of {@code JSON} values, and
+     * binary string support.
+     *
+     * @param inputStream         source of the values
+     * @param querySettings       settings of the query that gave the values
+     * @param byteBufferAllocator byte buffer allocator
+     * @param defaultTypeHintMap  type to use as a hint when a read gives no hint
+     * @return reader of the values of {@code inputStream}
+     * @throws ClientException if the settings give no time zone
+     */
+    public static BinaryStreamReader createBinaryStreamReader(InputStream inputStream, QuerySettings querySettings,
+            BinaryStreamReader.ByteBufferAllocator byteBufferAllocator,
+            Map<ClickHouseDataType, Class<?>> defaultTypeHintMap) {
         Map<String, Object> settings = querySettings == null ? Collections.emptyMap() : querySettings.getAllSettings();
         Boolean useServerTimeZone = (Boolean) settings.get(ClientConfigProperties.USE_SERVER_TIMEZONE.getKey());
         TimeZone timeZone = (useServerTimeZone == Boolean.TRUE && querySettings != null) ?
@@ -91,13 +115,8 @@ public abstract class AbstractBinaryFormatReader implements ClickHouseBinaryForm
         // toggled per operation, not just per client.
         boolean binaryStringSupport = MapUtils.getFlag(settings,
                 ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), false);
-        this.binaryStreamReader = new BinaryStreamReader(inputStream, timeZone, LOG, byteBufferAllocator, jsonAsString,
+        return new BinaryStreamReader(inputStream, timeZone, LOG, byteBufferAllocator, jsonAsString,
                 defaultTypeHintMap, binaryStringSupport);
-        if (schema != null) {
-            setSchema(schema);
-        }
-        this.dataTypeConverter = DataTypeConverter.INSTANCE; // singleton while no need to customize conversion
-        this.lastNextCallTs = System.currentTimeMillis();
     }
 
     protected Object[] currentRecord;
