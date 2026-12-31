@@ -438,6 +438,9 @@ public final class ClickHouseColumn implements Serializable {
         boolean fixedLength = true;
         int estimatedLength = 0;
 
+        while (i < len && Character.isWhitespace(args.charAt(i))) {
+            i++;
+        }
         if (args.startsWith(KEYWORD_LOW_CARDINALITY, i)) {
             lowCardinality = true;
             int index = args.indexOf('(', i + KEYWORD_LOW_CARDINALITY.length());
@@ -446,6 +449,9 @@ public final class ClickHouseColumn implements Serializable {
             }
             i = index + 1;
             brackets++;
+            while (i < len && Character.isWhitespace(args.charAt(i))) {
+                i++;
+            }
         }
         if (args.startsWith(KEYWORD_NULLABLE, i)) {
             nullable = true;
@@ -455,6 +461,9 @@ public final class ClickHouseColumn implements Serializable {
             }
             i = index + 1;
             brackets++;
+            while (i < len && Character.isWhitespace(args.charAt(i))) {
+                i++;
+            }
         }
 
         String matchedKeyword;

@@ -91,6 +91,39 @@ public class ClickHouseColumnTest {
         Assert.assertEquals(column.getEstimatedLength(), 1);
     }
 
+    @DataProvider(name = "whitespaceWrapperTypesProvider")
+    private Object[][] getWhitespaceWrapperTypes() {
+        return new Object[][] {
+                { "Array( Nullable(Int8))", "Array(Nullable(Int8))" },
+                { "LowCardinality( Nullable(String))", "LowCardinality(Nullable(String))" },
+                { "Array( Tuple(a Int8))", "Array(Tuple(a Int8))" },
+                { " Nullable(Int8)", "Nullable(Int8)" },
+                { "Array( Array(Int8))", "Array(Array(Int8))" },
+                { "Map(String, Array( Nullable(Int8)))", "Map(String, Array(Nullable(Int8)))" },
+                { "\tArray(\n LowCardinality( Nullable(String)))",
+                        "Array(LowCardinality(Nullable(String)))" },
+                { "Nullable( Array(Int8))", "Nullable(Array(Int8))" },
+        };
+    }
+
+    @Test(groups = { "unit" }, dataProvider = "whitespaceWrapperTypesProvider")
+    public void testWhitespaceBeforeWrapperType(String typeName, String canonicalTypeName) {
+        ClickHouseColumn column = ClickHouseColumn.of("v", typeName);
+        ClickHouseColumn expected = ClickHouseColumn.of("v", canonicalTypeName);
+        Assert.assertEquals(column.getDataType(), expected.getDataType());
+        Assert.assertEquals(column.isNullable(), expected.isNullable());
+        Assert.assertEquals(column.isLowCardinality(), expected.isLowCardinality());
+        Assert.assertEquals(column.getNestedColumns().size(), expected.getNestedColumns().size());
+        for (int i = 0; i < expected.getNestedColumns().size(); i++) {
+            ClickHouseColumn nested = column.getNestedColumns().get(i);
+            ClickHouseColumn expectedNested = expected.getNestedColumns().get(i);
+            Assert.assertEquals(nested.getDataType(), expectedNested.getDataType());
+            Assert.assertEquals(nested.isNullable(), expectedNested.isNullable());
+            Assert.assertEquals(nested.isLowCardinality(), expectedNested.isLowCardinality());
+            Assert.assertEquals(nested.getNestedColumns().size(), expectedNested.getNestedColumns().size());
+        }
+    }
+
     @Test(groups = { "unit" })
     public void testReadNestedColumn() {
         String args = "Array(Array(Nullable(UInt8)))";
