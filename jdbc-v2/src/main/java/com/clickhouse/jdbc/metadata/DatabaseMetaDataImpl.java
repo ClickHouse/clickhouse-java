@@ -1158,14 +1158,14 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
                 "toInt32(0) AS BUFFER_LENGTH, " +
                 "toInt32(IF (numeric_scale == 0, NULL, numeric_scale)) as DECIMAL_DIGITS,  " +
                 "toInt32(numeric_precision_radix) AS NUM_PREC_RADIX, " +
-                "toInt32(position(type, 'Nullable(') >= 1 ?" + java.sql.DatabaseMetaData.typeNullable + " : " + java.sql.DatabaseMetaData.typeNoNulls + ") as NULLABLE, " +
+                "toInt32(0) AS NULLABLE, " + // placeholder, see COLUMN_NULLABILITY_VALUE_FUNCTION
                 "system.columns.comment AS REMARKS, " +
                 "system.columns.default_expression AS COLUMN_DEF, " +
                 "toInt32(0) AS SQL_DATA_TYPE, " +
                 "toInt32(0) AS SQL_DATETIME_SUB, " +
                 "character_octet_length::Nullable(Int32) AS CHAR_OCTET_LENGTH, " +
                 "toInt32(system.columns.position) AS ORDINAL_POSITION, " +
-                "CAST(position(upper(type), 'NULLABLE') >= 1 ? 'YES' : 'NO' AS String) AS IS_NULLABLE," +
+                "'NO' AS IS_NULLABLE, " + // placeholder, see COLUMN_NULLABILITY_VALUE_FUNCTION
                 "CAST(NULL as Nullable(String)) AS SCOPE_CATALOG, " +
                 "CAST(NULL as Nullable(String)) AS SCOPE_SCHEMA, " +
                 "CAST(NULL as Nullable(String)) AS SCOPE_TABLE, " +
@@ -1215,7 +1215,25 @@ public class DatabaseMetaDataImpl implements java.sql.DatabaseMetaData, JdbcV2Wr
         row.put("DATA_TYPE", type.getVendorTypeNumber());
     };
 
-    private static final List<Consumer<Map<String, Object>>> GET_COLUMNS_RS_MUTATORS = Collections.singletonList(DATA_TYPE_VALUE_FUNCTION);
+    /**
+     * Sets NULLABLE and IS_NULLABLE from the outer type of the column. LowCardinality and SimpleAggregateFunction are
+     * nullable when their argument is. A Nullable type inside of a container type, or an Enum value with such a name,
+     * does not make the column nullable.
+     */
+    static final Consumer<Map<String, Object>> COLUMN_NULLABILITY_VALUE_FUNCTION = row -> {
+        String type = (String) row.get("TYPE_NAME");
+        if (type.startsWith("SimpleAggregateFunction(")) {
+            type = type.substring(type.indexOf(", ") + 2); // skip the function name
+        }
+        boolean nullable = type.startsWith("Nullable(") || type.startsWith("LowCardinality(Nullable(");
+        row.put("NULLABLE", nullable ? java.sql.DatabaseMetaData.columnNullable : java.sql.DatabaseMetaData.columnNoNulls);
+        row.put("IS_NULLABLE", nullable ? "YES" : "NO");
+    };
+
+    private static final List<Consumer<Map<String, Object>>> GET_COLUMNS_RS_MUTATORS = Arrays.asList(
+            DATA_TYPE_VALUE_FUNCTION,
+            COLUMN_NULLABILITY_VALUE_FUNCTION
+    );
 
     @Override
     public ResultSet getColumnPrivileges(String catalog, String schema, String table, String columnNamePattern) throws SQLException {

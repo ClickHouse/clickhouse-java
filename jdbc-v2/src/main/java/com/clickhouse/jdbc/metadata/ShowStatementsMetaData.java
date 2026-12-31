@@ -16,15 +16,11 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-
-import static java.sql.DatabaseMetaData.typeNoNulls;
-import static java.sql.DatabaseMetaData.typeNullable;
 
 /**
  * Reads the metadata of {@link DatabaseMetaDataImpl} with {@code SHOW DATABASES}, {@code SHOW TABLES} and
@@ -272,13 +268,11 @@ final class ShowStatementsMetaData {
         record.put("TYPE_NAME", type);
         putColumnSizes(record, type);
         record.put("BUFFER_LENGTH", 0);
-        record.put("NULLABLE", type.contains("Nullable(") ? typeNullable : typeNoNulls);
         record.put("REMARKS", comment);
         record.put("COLUMN_DEF", defaultExpression);
         record.put("SQL_DATA_TYPE", 0);
         record.put("SQL_DATETIME_SUB", 0);
         record.put("ORDINAL_POSITION", position);
-        record.put("IS_NULLABLE", type.toUpperCase(Locale.ROOT).contains("NULLABLE") ? "YES" : "NO");
         record.put("SCOPE_CATALOG", null);
         record.put("SCOPE_SCHEMA", null);
         record.put("SCOPE_TABLE", null);
@@ -286,6 +280,7 @@ final class ShowStatementsMetaData {
         record.put("IS_AUTOINCREMENT", "NO");
         record.put("IS_GENERATEDCOLUMN", "NO");
         DatabaseMetaDataImpl.DATA_TYPE_VALUE_FUNCTION.accept(record);
+        DatabaseMetaDataImpl.COLUMN_NULLABILITY_VALUE_FUNCTION.accept(record);
         return record;
     }
 

@@ -196,6 +196,52 @@ public class DatabaseMetaDataTest extends JdbcIntegrationTest {
         }
     }
 
+    @Test(groups = { "integration" })
+    public void testGetColumnsNullability() throws Exception {
+        final String tableName = "get_columns_nullability_test";
+        final String[][] typeAndIsNullable = {
+                {"Nullable(Int32)", "YES"},
+                {"LowCardinality(Nullable(String))", "YES"},
+                {"Nullable(Enum8('a' = 1, 'b' = 2))", "YES"},
+                {"Nullable(Enum8('a\\\\' = 1))", "YES"},
+                {"SimpleAggregateFunction(anyLast, Nullable(Decimal(9, 3)))", "YES"},
+                {"SimpleAggregateFunction(any, LowCardinality(Nullable(String)))", "YES"},
+                {"LowCardinality(String)", "NO"},
+                {"Array(Nullable(Int32))", "NO"},
+                {"Map(String, Nullable(Int32))", "NO"},
+                {"Tuple(a Nullable(Int8), b String)", "NO"},
+                {"Enum8('nullable' = 1, 'b' = 2)", "NO"},
+                {"Enum8('Nullable(' = 1, 'b' = 2)", "NO"},
+                {"SimpleAggregateFunction(sum, UInt64)", "NO"},
+                {"AggregateFunction(anyLast, Nullable(Int32))", "NO"},
+        };
+
+        StringBuilder createTable = new StringBuilder("CREATE TABLE " + tableName + " (id Int32");
+        for (int i = 0; i < typeAndIsNullable.length; i++) {
+            createTable.append(", v").append(i).append(' ').append(typeAndIsNullable[i][0]);
+        }
+        createTable.append(") ORDER BY id");
+
+        try (Connection conn = getJdbcConnection()) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("DROP TABLE IF EXISTS " + tableName);
+                stmt.executeUpdate(createTable.toString());
+            }
+
+            try (ResultSet rs = conn.getMetaData().getColumns(null, getDatabase(), tableName, "v%")) {
+                for (String[] expected : typeAndIsNullable) {
+                    String type = expected[0];
+                    assertTrue(rs.next());
+                    assertEquals(rs.getString("TYPE_NAME"), type);
+                    assertEquals(rs.getString("IS_NULLABLE"), expected[1], type);
+                    assertEquals(rs.getInt("NULLABLE"), "YES".equals(expected[1])
+                            ? DatabaseMetaData.columnNullable : DatabaseMetaData.columnNoNulls, type);
+                }
+                assertFalse(rs.next());
+            }
+        }
+    }
+
     /**
      * Database metadata is materialized internally by querying ClickHouse system tables, whose results contain
      * top-level {@code String} columns (e.g. {@code TABLE_NAME}, {@code COLUMN_NAME}, {@code TYPE_NAME}). When the
