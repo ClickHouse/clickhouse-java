@@ -58,6 +58,7 @@ import java.util.Properties;
 import java.util.Random;
 import java.util.TimeZone;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
 import static org.testng.Assert.assertEquals;
@@ -3090,6 +3091,85 @@ public class JdbcDataTypeTests extends JdbcIntegrationTest {
                     assertEquals(String.valueOf(rs.getObject(8, new HashMap<String, Class<?>>(){{put(JDBCType.TIMESTAMP.getName(), ZonedDateTime.class);}})), "2024-12-01T12:34:56.789789789Z[UTC]");
                 }
             }
+        }
+    }
+
+    @DataProvider(name = "stringToBooleanCases")
+    public static Object[][] stringToBooleanCases() {
+        Object[][] texts = {
+                {"1", Boolean.TRUE},
+                {"0", Boolean.FALSE},
+                {"true", Boolean.TRUE},
+                {"TRUE", Boolean.TRUE},
+                {"false", Boolean.FALSE},
+                {"False", Boolean.FALSE},
+                {"Yes", Boolean.TRUE},
+                {"no", Boolean.FALSE},
+                {"on", null},
+                {"abc", null},
+                {"", null},
+                {" 1", null},
+                {"2", null},
+        };
+        List<Object[]> cases = new ArrayList<>();
+        for (boolean binaryStrings : new boolean[] {false, true}) {
+            for (Object[] text : texts) {
+                cases.add(new Object[] {text[0], text[1], binaryStrings});
+            }
+        }
+        return cases.toArray(new Object[0][]);
+    }
+
+    @Test(groups = { "integration" }, dataProvider = "stringToBooleanCases")
+    public void testStringAsBoolean(String text, Boolean expected, boolean binaryStrings) throws Exception {
+        String literal = "'" + text + "'";
+        String sql = "SELECT " + literal + " AS s, toNullable(" + literal + ") AS ns, toLowCardinality(" + literal
+                + ") AS lcs, " + literal + "::Dynamic AS d, toFixedString(" + literal + ", 8) AS fs, [" + literal
+                + "] AS arr";
+        Properties props = new Properties();
+        props.put(ClientConfigProperties.BINARY_STRING_SUPPORT.getKey(), String.valueOf(binaryStrings));
+        try (Connection conn = getJdbcConnection(props);
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            for (String column : new String[] {"s", "ns", "lcs", "d"}) {
+                assertBooleanRead(() -> rs.getBoolean(column), expected, column);
+                assertBooleanRead(() -> rs.getObject(column, Boolean.class), expected, column);
+            }
+            assertBooleanRead(() -> rs.getObject("fs", Boolean.class), expected, "fs");
+            assertThrows(SQLException.class, () -> rs.getBoolean("fs"));
+            try (ResultSet arrayRs = rs.getArray("arr").getResultSet()) {
+                assertTrue(arrayRs.next());
+                assertBooleanRead(() -> arrayRs.getBoolean(2), expected, "arr");
+                assertBooleanRead(() -> arrayRs.getObject(2, Boolean.class), expected, "arr");
+            }
+        }
+    }
+
+    @Test(groups = { "integration" })
+    public void testEnumArrayElementAsBoolean() throws Exception {
+        String sql = "SELECT ['no', 'yes', 'on']::Array(Enum8('yes' = 0, 'no' = 1, 'on' = 2)) AS arr";
+        boolean[] expected = {true, false, true};
+        try (Connection conn = getJdbcConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            assertTrue(rs.next());
+            try (ResultSet arrayRs = rs.getArray("arr").getResultSet()) {
+                for (boolean value : expected) {
+                    assertTrue(arrayRs.next());
+                    assertEquals(arrayRs.getBoolean(2), value);
+                    assertEquals(arrayRs.getObject(2, Boolean.class), Boolean.valueOf(value));
+                }
+                assertFalse(arrayRs.next());
+            }
+        }
+    }
+
+    private static void assertBooleanRead(Callable<Boolean> getter, Boolean expected, String column) throws Exception {
+        if (expected == null) {
+            assertThrows(SQLException.class, getter::call);
+        } else {
+            assertEquals(getter.call(), expected, column);
         }
     }
 

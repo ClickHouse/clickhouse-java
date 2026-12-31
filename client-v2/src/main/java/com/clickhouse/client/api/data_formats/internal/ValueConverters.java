@@ -140,7 +140,7 @@ public final class ValueConverters {
     }
 
     public boolean convertStringToBoolean(Object value) {
-        return Boolean.parseBoolean((String) value);
+        return SerializerUtils.stringToBoolean((String) value);
     }
 
     public byte convertStringToByte(Object value) {
