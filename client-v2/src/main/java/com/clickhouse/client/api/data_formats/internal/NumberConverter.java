@@ -27,14 +27,53 @@ public class NumberConverter {
     }
 
 
+
+    /**
+     * Returns the exact integer part of a number, truncating any fraction towards zero.
+     * Unlike {@link Number#longValue()} this never drops high bits or saturates, so callers
+     * can range-check the result against the target type.
+     */
+    private static BigInteger integerPart(Number number, Object value) {
+        if (number instanceof BinaryStreamReader.EnumValue) {
+            // EnumValue.toString() is the member name, which may itself look like a
+            // number; the stored ordinal is the numeric value.
+            return BigInteger.valueOf(((BinaryStreamReader.EnumValue) number).value);
+        } else if (number instanceof BigInteger) {
+            return (BigInteger) number;
+        } else if (number instanceof BigDecimal) {
+            return ((BigDecimal) number).toBigInteger();
+        } else if (number instanceof Byte || number instanceof Short || number instanceof Integer
+                || number instanceof Long) {
+            return BigInteger.valueOf(number.longValue());
+        } else if (number instanceof Float || number instanceof Double) {
+            double d = number.doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                throw new ArithmeticException("integer overflow: " + value + " cannot be presented as integer");
+            }
+            return new BigDecimal(d).toBigInteger();
+        }
+        try {
+            return new BigDecimal(number.toString()).toBigInteger();
+        } catch (NumberFormatException e) {
+            double d = number.doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                throw new ArithmeticException("integer overflow: " + value + " cannot be presented as integer");
+            }
+            return new BigDecimal(d).toBigInteger();
+        }
+    }
+
+    private static BigInteger integerPartInRange(Object value, long min, long max, String type) {
+        BigInteger result = integerPart((Number) value, value);
+        if (result.compareTo(BigInteger.valueOf(min)) < 0 || result.compareTo(BigInteger.valueOf(max)) > 0) {
+            throw new ArithmeticException("integer overflow: " + value + " cannot be presented as " + type);
+        }
+        return result;
+    }
+
     public static byte toByte(Object value) {
         if (value instanceof Number) {
-            Number number = (Number) value;
-            if (number.byteValue() == number.shortValue()) {
-                return number.byteValue();
-            } else {
-                throw new ArithmeticException("integer overflow: " + value + " cannot be presented as byte");
-            }
+            return integerPartInRange(value, Byte.MIN_VALUE, Byte.MAX_VALUE, "byte").byteValue();
         } else if (value instanceof Boolean) {
             return (byte) ((Boolean) value ? 1 : 0);
         } else if (value instanceof String) {
@@ -46,12 +85,7 @@ public class NumberConverter {
 
     public static short toShort(Object value) {
         if (value instanceof Number) {
-            Number number = (Number) value;
-            if (number.shortValue() == number.intValue()) {
-                return number.shortValue();
-            } else {
-                throw new ArithmeticException("integer overflow: " + value + " cannot be presented as short");
-            }
+            return integerPartInRange(value, Short.MIN_VALUE, Short.MAX_VALUE, "short").shortValue();
         } else if (value instanceof Boolean) {
             return (short) ((Boolean) value ? 1 : 0);
         } else if (value instanceof String) {
@@ -63,12 +97,7 @@ public class NumberConverter {
 
     public static int toInt(Object value) {
         if (value instanceof Number) {
-            Number number = (Number) value;
-            if (number.intValue() == number.longValue()) {
-                return number.intValue();
-            } else {
-                throw new ArithmeticException("integer overflow: " + value + " cannot be presented as int");
-            }
+            return integerPartInRange(value, Integer.MIN_VALUE, Integer.MAX_VALUE, "int").intValue();
         } else if (value instanceof Boolean) {
             return (Boolean) value ? 1 : 0;
         } else if (value instanceof String) {
@@ -80,12 +109,7 @@ public class NumberConverter {
 
     public static long toLong(Object value) {
         if (value instanceof Number) {
-            Number number = (Number) value;
-            if (number.longValue() == number.doubleValue()) {
-                return number.longValue();
-            } else {
-                throw new ArithmeticException("integer overflow: " + value + " cannot be presented as long");
-            }
+            return integerPartInRange(value, Long.MIN_VALUE, Long.MAX_VALUE, "long").longValue();
         } else if (value instanceof Boolean) {
             return (Boolean) value ? 1 : 0;
         } else if (value instanceof String) {
@@ -99,7 +123,7 @@ public class NumberConverter {
         if (value instanceof BigInteger) {
             return (BigInteger) value;
         } else if (value instanceof Number) {
-            return BigInteger.valueOf(((Number) value).longValue());
+            return integerPart((Number) value, value);
         } else if (value instanceof Boolean) {
             return (Boolean) value ? BigInteger.ONE : BigInteger.ZERO;
         } else if (value instanceof String) {
@@ -142,6 +166,8 @@ public class NumberConverter {
             return (BigDecimal) value;
         } else if (value instanceof BigInteger) {
             return new BigDecimal((BigInteger) value);
+        } else if (value instanceof BinaryStreamReader.EnumValue) {
+            return BigDecimal.valueOf(((BinaryStreamReader.EnumValue) value).value);
         } else if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
             return BigDecimal.valueOf(((Number) value).longValue());
         } else if (value instanceof Number) {
