@@ -258,6 +258,37 @@ public class ClickHouseParameterizedQueryTest {
                 "select 2>1?3:2, name, value, value::Decimal64(3) from my_table where value != ':ccc' and num in (1,2,3 ) and value = 's t r'");
     }
 
+    @Test(dataProvider = "inlineInsertDataProvider", groups = { "unit" })
+    public void testInlineInsertDataIsNotParameterized(String sql, String expected) {
+        Map<String, String> params = new HashMap<>();
+        params.put("setting", "0");
+        params.put("value", "1");
+        params.put("name", "'changed'");
+
+        ClickHouseParameterizedQuery query = ClickHouseParameterizedQuery.of(config, sql);
+        Assert.assertEquals(apply(query, params), expected);
+        Assert.assertEquals(ClickHouseParameterizedQuery.apply(sql, params), expected);
+    }
+
+    @DataProvider
+    public static Object[][] inlineInsertDataProvider() {
+        return new Object[][] {
+                {"INSERT INTO t FORMAT TSV\nk\tbob:name.example note:hello\n",
+                        "INSERT INTO t FORMAT TSV\nk\tbob:name.example note:hello\n"},
+                {"INSERT INTO t SETTINGS async_insert = :setting FORMAT TSV\nk\tbob:name.example\n",
+                        "INSERT INTO t SETTINGS async_insert = 0 FORMAT TSV\nk\tbob:name.example\n"},
+                {"INSERT INTO `format` SETTINGS async_insert = :setting FORMAT TSV\nk\tbob:name.example\n",
+                        "INSERT INTO `format` SETTINGS async_insert = 0 FORMAT TSV\nk\tbob:name.example\n"},
+                {"INSERT INTO format SETTINGS async_insert = :setting FORMAT /* comment */ TSV\nk\tbob:name.example\n",
+                        "INSERT INTO format SETTINGS async_insert = 0 FORMAT /* comment */ TSV\nk\tbob:name.example\n"},
+                {"INSERT INTO t SELECT format(:value)", "INSERT INTO t SELECT format(1)"},
+                {"INSERT INTO t SELECT format FROM source WHERE value = :value",
+                        "INSERT INTO t SELECT format FROM source WHERE value = 1"},
+                {"INSERT INTO t FORMAT Values\n(:value, ':name')",
+                        "INSERT INTO t FORMAT Values\n(1, ':name')"},
+        };
+    }
+
     @Test(groups = { "unit" })
     public void testApplyTypedParameters() {
         LocalDateTime ts = LocalDateTime.ofEpochSecond(10000, 123456789, ZoneOffset.UTC);

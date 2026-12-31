@@ -107,12 +107,13 @@ public class ClickHouseParameterizedQuery implements Serializable {
      *                expression(NOT raw value)
      */
     public static void apply(StringBuilder builder, String sql, Map<String, String> params) {
-        int len = sql == null ? 0 : sql.length();
-        if (len < 2 || params == null || params.isEmpty()) {
+        int queryLength = sql == null ? 0 : sql.length();
+        if (queryLength < 2 || params == null || params.isEmpty()) {
             builder.append(sql);
             return;
         }
 
+        int len = parameterScanEnd(sql);
         for (int i = 0; i < len; i++) {
             char ch = sql.charAt(i);
             if (ClickHouseUtils.isQuote(ch)) {
@@ -159,6 +160,9 @@ public class ClickHouseParameterizedQuery implements Serializable {
             } else {
                 builder.append(ch);
             }
+        }
+        if (len < queryLength) {
+            builder.append(sql, len, queryLength);
         }
     }
 
@@ -243,7 +247,8 @@ public class ClickHouseParameterizedQuery implements Serializable {
     protected String parse() {
         int paramIndex = 0;
         int partIndex = 0;
-        int len = originalQuery.length();
+        int queryLength = originalQuery.length();
+        int len = parameterScanEnd(originalQuery);
         for (int i = 0; i < len; i++) {
             char ch = originalQuery.charAt(i);
             if (ClickHouseUtils.isQuote(ch)) {
@@ -291,7 +296,113 @@ public class ClickHouseParameterizedQuery implements Serializable {
             }
         }
 
-        return partIndex < len ? originalQuery.substring(partIndex, len) : null;
+        return partIndex < queryLength ? originalQuery.substring(partIndex, queryLength) : null;
+    }
+
+    /**
+     * Returns the exclusive end of the SQL text that can contain parameters. Inline data after a non-Values
+     * {@code INSERT ... FORMAT} clause is input data rather than SQL and must be passed to the server unchanged.
+     */
+    private static int parameterScanEnd(String query) {
+        int len = query.length();
+        int depth = 0;
+        boolean insert = false;
+        boolean into = false;
+        boolean target = false;
+        boolean qualifiedTarget = false;
+        for (int i = 0; i < len; i++) {
+            char ch = query.charAt(i);
+            if (ClickHouseUtils.isQuote(ch)) {
+                i = ClickHouseUtils.skipQuotedString(query, i, len, ch) - 1;
+                if (insert && into && depth == 0 && !target) {
+                    target = true;
+                } else if (qualifiedTarget) {
+                    qualifiedTarget = false;
+                }
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth = Math.max(0, depth - 1);
+            } else if (isWordChar(ch)) {
+                int end = skipIdentifier(query, i, len);
+                if (depth == 0) {
+                    if (!insert) {
+                        if (!matchesWord(query, i, end, "INSERT")) {
+                            return len;
+                        }
+                        insert = true;
+                    } else if (!into) {
+                        into = matchesWord(query, i, end, "INTO");
+                    } else if (!target) {
+                        if (!matchesWord(query, i, end, "TABLE") && !matchesWord(query, i, end, "FUNCTION")) {
+                            target = true;
+                        }
+                    } else if (qualifiedTarget) {
+                        qualifiedTarget = false;
+                    } else if (matchesWord(query, i, end, "SELECT") || matchesWord(query, i, end, "VALUES")) {
+                        return len;
+                    } else if (matchesWord(query, i, end, "FORMAT")) {
+                        int formatStart = skipWhitespaceAndComments(query, end, len);
+                        int formatEnd = formatStart < len && isWordChar(query.charAt(formatStart))
+                                ? skipIdentifier(query, formatStart, len) : formatStart;
+                        if (formatEnd > formatStart) {
+                            return matchesWord(query, formatStart, formatEnd, "Values")
+                                    ? len : formatEnd;
+                        }
+                    }
+                }
+                i = end - 1;
+            } else if (ch == '.' && insert && into && target && depth == 0) {
+                qualifiedTarget = true;
+            } else if (i + 1 < len) {
+                char nextCh = query.charAt(i + 1);
+                if (ch == '-' && nextCh == ch) {
+                    i = ClickHouseUtils.skipSingleLineComment(query, i + 2, len) - 1;
+                } else if (ch == '/' && nextCh == '*') {
+                    i = ClickHouseUtils.skipMultiLineComment(query, i + 2, len) - 1;
+                }
+            }
+        }
+        return len;
+    }
+
+    private static int skipWhitespaceAndComments(String query, int startIndex, int len) {
+        int index = startIndex;
+        while (index < len) {
+            char ch = query.charAt(index);
+            if (Character.isWhitespace(ch)) {
+                index++;
+            } else if (index + 1 < len) {
+                char nextCh = query.charAt(index + 1);
+                if (ch == '-' && nextCh == ch) {
+                    index = ClickHouseUtils.skipSingleLineComment(query, index + 2, len);
+                } else if (ch == '/' && nextCh == '*') {
+                    index = ClickHouseUtils.skipMultiLineComment(query, index + 2, len);
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        return index;
+    }
+
+    private static boolean matchesWord(String query, int startIndex, int endIndex, String word) {
+        return endIndex - startIndex == word.length()
+                && query.regionMatches(true, startIndex, word, 0, word.length());
+    }
+
+    private static int skipIdentifier(String query, int startIndex, int len) {
+        int index = startIndex + 1;
+        while (index < len && isWordChar(query.charAt(index))) {
+            index++;
+        }
+        return index;
+    }
+
+    private static boolean isWordChar(char ch) {
+        return ch == '_' || Character.isLetterOrDigit(ch);
     }
 
     /**
