@@ -159,6 +159,24 @@ public class ArrayResultSetTest {
     }
 
     @Test
+    void testGetObjectPrimitiveBooleanClass() throws SQLException {
+        // Regression test for #3759: boolean.class must resolve like Boolean.class
+        // for non-Bool elements, as the other primitive class tokens already do.
+        ArrayResultSet rs = new ArrayResultSet(new Integer[]{1, 0},
+                ClickHouseColumn.parse("v Array(Int32)").get(0));
+        assertTrue(rs.next());
+        assertEquals(rs.getObject(2, Boolean.class), Boolean.TRUE);
+        assertEquals(rs.getObject(2, boolean.class), Boolean.TRUE);
+        assertTrue(rs.next());
+        assertEquals(rs.getObject(2, boolean.class), Boolean.FALSE);
+
+        ArrayResultSet stringRs = new ArrayResultSet(new String[]{"true"},
+                ClickHouseColumn.parse("v Array(String)").get(0));
+        assertTrue(stringRs.next());
+        assertEquals(stringRs.getObject(2, boolean.class), Boolean.TRUE);
+    }
+
+    @Test
     void testIndexReadClearsWasNull() throws Throwable {
         String[] array = {null, "b", "c"};
         ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Nullable(String))").get(0));

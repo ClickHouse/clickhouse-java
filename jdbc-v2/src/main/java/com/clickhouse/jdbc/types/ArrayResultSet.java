@@ -145,7 +145,9 @@ public class ArrayResultSet implements ResultSet {
             return value;
         }
 
-        Function<Object, Object> converter = valueConverterMap.get(targetType);
+        // Converters are keyed by wrapper classes (e.g. Boolean.class); a primitive class
+        // token such as boolean.class must resolve to the same converter, as in JdbcUtils.
+        Function<Object, Object> converter = valueConverterMap.get(wrapperClass(targetType));
         if (converter != null) {
             try {
                 return converter.apply(value);
@@ -156,6 +158,29 @@ public class ArrayResultSet implements ResultSet {
         } else {
             throw new SQLException("Value of " + value.getClass() + " cannot be converted to " + targetType);
         }
+    }
+
+    private static Class<?> wrapperClass(Class<?> type) {
+        if (type == null || !type.isPrimitive()) {
+            return type;
+        } else if (type == boolean.class) {
+            return Boolean.class;
+        } else if (type == byte.class) {
+            return Byte.class;
+        } else if (type == short.class) {
+            return Short.class;
+        } else if (type == int.class) {
+            return Integer.class;
+        } else if (type == long.class) {
+            return Long.class;
+        } else if (type == float.class) {
+            return Float.class;
+        } else if (type == double.class) {
+            return Double.class;
+        } else if (type == char.class) {
+            return Character.class;
+        }
+        return type;
     }
 
     private Object getValueAsObject(int columnIndex, Class<?> type, Object defaultValue) throws SQLException {
