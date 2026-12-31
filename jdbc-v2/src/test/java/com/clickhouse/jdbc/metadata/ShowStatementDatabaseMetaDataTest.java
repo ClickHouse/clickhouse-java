@@ -248,6 +248,33 @@ public class ShowStatementDatabaseMetaDataTest extends DatabaseMetaDataTest {
         }
     }
 
+    @Test(groups = {"integration"}, dataProvider = "showStatementsFlagValues")
+    public void testGetColumnsSkipsParameterizedView(String flag, String ignoredRemarks) throws Exception {
+        final String prefix = "metadata_show_statements_pv_";
+        Properties props = new Properties();
+        if (flag != null) {
+            props.setProperty(DriverProperties.METADATA_USE_SHOW_STATEMENTS.getKey(), flag);
+        }
+        try (Connection conn = flag == null ? getJdbcConnectionWithDefaultFlag() : getJdbcConnection(props)) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.executeUpdate("DROP TABLE IF EXISTS " + prefix + "a_parameterized");
+                stmt.executeUpdate("DROP TABLE IF EXISTS " + prefix + "b_view");
+                stmt.executeUpdate("DROP TABLE IF EXISTS " + prefix + "c_table");
+                stmt.executeUpdate("CREATE TABLE " + prefix + "c_table (id Int32) ORDER BY id");
+                stmt.executeUpdate("CREATE VIEW " + prefix + "b_view AS SELECT id FROM " + prefix + "c_table");
+                stmt.executeUpdate("CREATE VIEW " + prefix + "a_parameterized AS SELECT id FROM " + prefix + "c_table " +
+                        "WHERE id < {max_id:Int32}");
+            }
+            List<String> columns = new ArrayList<>();
+            try (ResultSet rs = conn.getMetaData().getColumns(null, getDatabase(), prefix + "%", null)) {
+                while (rs.next()) {
+                    columns.add(rs.getString("TABLE_NAME") + "." + rs.getString("COLUMN_NAME"));
+                }
+            }
+            assertEquals(columns, Arrays.asList(prefix + "b_view.id", prefix + "c_table.id"));
+        }
+    }
+
     @DataProvider(name = "columnNameLikePatterns")
     public Object[][] columnNameLikePatterns() {
         return new Object[][] {
