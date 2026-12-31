@@ -7,14 +7,14 @@ It is important to make all changes safe and swiftly. There we ask all contribut
 quadruples value of your contribution.
 
 This document covers main important things related to the contributing. Here is very brief overview of them:
-- (Contribution Process)[#contribution-process] - describes how contribution is handled and what steps we expect. Specially pay attention if you want to implement 
+- [Contribution Process](#contribution-process) - describes how contribution is handled and what steps we expect. Specially pay attention if you want to implement 
 any feature or do big change. 
-- (Testing Expectations)[#testing-expectations] - test is requirement for mostly any change and tests have their quality measure, too. We value failure scenario tests
+- [Testing Expectations](#testing-expectations) - test is requirement for mostly any change and tests have their quality measure, too. We value failure scenario tests
 and when tests cover veriaty of data. Here is where help mostly needed because every use-case or domain specific data examples significantly increase test quality.
-- (Pull Request Checklist)[#pull-request-checklist] - helps to prepare PR for review and make whole process faster. It is very important to run tests locally - we skip 
+- [Pull Request Checklist](#pull-request-checklist) - helps to prepare PR for review and make whole process faster. It is very important to run tests locally - we skip 
 PRs if CI is failing and will leave according comment.
-- (Restricted Changes)[#restricted-changes] - currently we restrict only changes in CI workflows and everything related to it.
-- (Technical Verification)[#technical-verification] - all kinds of instractions to run tests, examples and verifications. 
+- [Restricted Changes](#restricted-changes) - currently we restrict only changes in CI workflows and everything related to it.
+- [Technical Verification](#technical-verification) - all kinds of instractions to run tests, examples and verifications. 
 
 
 ## Contribution Process
@@ -33,7 +33,7 @@ Feature work and big changes must be discussed through an issue, and the impleme
 - what tests will prove the behavior
 - whether documentation, new file about change in `/history/latest`, or `docs/features.md` needs to change
 
-Please review our (AI Policy)[AI_POLICY.MD] if you are using AI tools. Special attention should be paid to tests because they are the main guardrails for code changes. 
+Please review our [AI Policy](AI_POLICY.md) if you are using AI tools. Special attention should be paid to tests because they are the main guardrails for code changes. 
 
 Some good ideas need time to design and implement. We are open to discussion and welcome collaboration in issues, even when the final implementation is not ready yet.
 
