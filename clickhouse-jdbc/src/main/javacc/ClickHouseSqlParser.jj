@@ -339,7 +339,11 @@ SKIP: {
         | "\u2000" | "\u200a" | "\u200b" | "\u200c" | "\u200d" 
         | "\u2028" | "\u2029" | "\u202f" | "\u205f" | "\u2060" | "\u3000" | "\ufeff">
     { append(image); }
-    | <JDBC_LITERAL: ("{d" | "{t" | "{ts" | "{tt") (~["}"])* "}"> {
+    // {d:Int64}, {date_from:Date} and {ts : Int64} are query parameters, not JDBC escapes
+    | <JDBC_LITERAL: ("{d" | "{t" | "{ts" | "{tt") (
+            ~["a"-"z", "A"-"Z", "0"-"9", "_", ":", " ", "\t", "\r", "\n", "}"] (~["}"])*
+            | ([" ", "\t", "\r", "\n"])+ (~[":", " ", "\t", "\r", "\n", "}"] (~["}"])*)?
+        )? "}"> {
         int startIndex = image.indexOf("\'");
         int endIndex = image.lastIndexOf("\'");
         if (startIndex < 0 || endIndex < 0 || endIndex <= startIndex) {
