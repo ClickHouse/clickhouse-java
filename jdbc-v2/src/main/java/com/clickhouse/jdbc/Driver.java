@@ -2,12 +2,13 @@ package com.clickhouse.jdbc;
 
 
 import com.clickhouse.client.api.ClientConfigProperties;
-import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.JdbcConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
@@ -61,8 +62,10 @@ public class Driver implements java.sql.Driver {
 
     public static final String DRIVER_CLIENT_NAME = "jdbc-v2/";
 
+    static final String UNKNOWN_VERSION = "unknown";
+
     static {
-        driverVersion = ClickHouseClientOption.readVersionFromResource("jdbc-v2-version.properties");
+        driverVersion = readVersion("jdbc-v2-version.properties");
 
         int[] versions = parseVersion(driverVersion);
 
@@ -154,6 +157,36 @@ public class Driver implements java.sql.Driver {
     }
 
     private static final Driver INSTANCE = new Driver();
+
+    /**
+     * Reads the {@code version} property of a properties file: first with the class loader of the current
+     * thread, then with the class loader of the driver.
+     *
+     * @param resource name of the properties file
+     * @return the version, or {@link #UNKNOWN_VERSION} when the first file found has no version, or no
+     *         class loader has the file
+     */
+    static String readVersion(String resource) {
+        for (ClassLoader loader : new ClassLoader[] {Thread.currentThread().getContextClassLoader(),
+                Driver.class.getClassLoader()}) {
+            if (loader == null) {
+                continue;
+            }
+            try (InputStream in = loader.getResourceAsStream(resource)) {
+                if (in == null) {
+                    continue;
+                }
+                Properties properties = new Properties();
+                properties.load(in);
+                String version = properties.getProperty("version");
+                return version == null || version.isEmpty() || version.equals("${revision}") ? UNKNOWN_VERSION
+                        : version;
+            } catch (IOException | IllegalArgumentException e) {
+                log.debug("Failed to read the driver version", e);
+            }
+        }
+        return UNKNOWN_VERSION;
+    }
 
     public static int[] parseVersion(String version) {
         if (version != null) {

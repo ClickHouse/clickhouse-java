@@ -115,15 +115,14 @@ public abstract class JdbcIntegrationTest extends BaseIntegrationTest {
     }
 
     /**
-     * Uses a client-v2 {@link Client} for the replica check. The v1 {@link com.clickhouse.client.ClickHouseClient}
-     * implementation is not on this module's classpath.
+     * Runs the replica check with a client-v2 {@link Client}.
      */
     protected static void waitForAllReplicas(String table, String condition, int expectedRows) {
         if (!isCluster()) {
             return;
         }
         ClickHouseNode node = ClickHouseServerForTest.getClickHouseNode(ClickHouseProtocol.HTTP,
-                ClickHouseServerForTest.isCloud(), ClickHouseNode.builder().build());
+                ClickHouseServerForTest.isCloud());
         try (Client client = new Client.Builder()
                 .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), ClickHouseServerForTest.isCloud())
                 .setUsername(ClickHouseServerForTest.getUsername())

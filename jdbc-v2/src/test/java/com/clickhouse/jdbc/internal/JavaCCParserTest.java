@@ -31,4 +31,22 @@ public class JavaCCParserTest extends BaseSqlParserFacadeTest {
                 {"ALTER TABLE t ON CLUSTER $tag$c$tag$ DELETE WHERE 1", "c"},
         };
     }
+
+    @Test(dataProvider = "insertFromInfileDP")
+    public void testInsertFromInfileFormat(String sql, String expectedSql, String expectedFormat) {
+        ClickHouseSqlStatement stmt = ClickHouseSqlParser.parse(sql, JdbcParseHandler.getInstance())[0];
+        Assert.assertEquals(stmt.getSQL(), expectedSql, "SQL mismatch for: " + sql);
+        Assert.assertEquals(stmt.getFormat(), expectedFormat, "Format mismatch for: " + sql);
+    }
+
+    @DataProvider
+    public static Object[][] insertFromInfileDP() {
+        return new Object[][] {
+                // The file extension gives the format
+                {"INSERT INTO t FROM INFILE 'data.csv'", "INSERT INTO t FORMAT CSV", "CSV"},
+                // An unknown extension gives the default format
+                {"INSERT INTO t FROM INFILE 'data.unknown'", "INSERT INTO t FORMAT TabSeparated", "TabSeparated"},
+                {"INSERT INTO t FROM INFILE 'data'", "INSERT INTO t FORMAT TabSeparated", "TabSeparated"},
+        };
+    }
 }

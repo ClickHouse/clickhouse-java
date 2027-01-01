@@ -7,6 +7,11 @@ import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
@@ -131,6 +136,38 @@ public class DriverTest extends JdbcIntegrationTest {
                 {"5000.20.1", 0x13880014, 1},
                 {"2.1.1", 0x020001, 1},
                 {"2.1.1.0", 0x020001, 1},
+        };
+    }
+
+    @Test(groups = {"integration"}, dataProvider = "testReadVersionDP")
+    public void testReadVersion(String content, String expectedVersion) throws Exception {
+        String resource = "test-driver-version.properties";
+        Path dir = Files.createTempDirectory("jdbc-v2-version");
+        Path file = dir.resolve(resource);
+        ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {dir.toUri().toURL()}, null)) {
+            if (content != null) {
+                Files.write(file, content.getBytes(StandardCharsets.UTF_8));
+            }
+            Thread.currentThread().setContextClassLoader(loader);
+            assertEquals(Driver.readVersion(resource), expectedVersion);
+        } finally {
+            Thread.currentThread().setContextClassLoader(contextLoader);
+            Files.deleteIfExists(file);
+            Files.delete(dir);
+        }
+    }
+
+    @DataProvider(name = "testReadVersionDP")
+    public static Object[][] testReadVersionDP() {
+        return new Object[][]{
+                {"version=1.2.3\n", "1.2.3"},
+                // not filtered by the build
+                {"version=${revision}\n", Driver.UNKNOWN_VERSION},
+                {"version=\n", Driver.UNKNOWN_VERSION},
+                {"name=jdbc-v2\n", Driver.UNKNOWN_VERSION},
+                // no resource
+                {null, Driver.UNKNOWN_VERSION},
         };
     }
 

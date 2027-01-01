@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 #
 # Generates a test data set for every type supported by GenerateTestDataSet into
-# clickhouse-client/src/test/resources/datasets, one file per type:
+# clickhouse-test-support/src/main/resources/datasets, one file per type:
 #   <type>.sql  - SET statements for required settings, CREATE TABLE and INSERT (storable types)
 #   <type>.txt  - rows as SQL tuples only (Interval and Nothing types, which cannot be stored in a table)
 #   <type>.tsv  - the same rows in the TabSeparated format, exactly as ClickHouse writes them, for example
 #                 the output of `SELECT * FROM test_data ORDER BY id FORMAT TSV`
 #   index.tsv   - tab-separated index (name, type, clickhouse_type, kind) of the generated data sets
 #
-# Usage: clickhouse-client/scripts/generate-datasets.sh [--skip-build] [--seed <long>]
-#   --skip-build  do not run `mvn test-compile`, use already compiled test classes
+# Usage: clickhouse-test-support/scripts/generate-datasets.sh [--skip-build] [--seed <long>]
+#   --skip-build  do not run `mvn compile`, use already compiled classes
 #   --seed        random seed passed to the generator, its default seed otherwise
 
 set -euo pipefail
 
 MODULE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "${MODULE_DIR}/.." && pwd)"
-OUTPUT_DIR="${MODULE_DIR}/src/test/resources/datasets"
-CLASSES_DIR="${MODULE_DIR}/target/test-classes"
+OUTPUT_DIR="${MODULE_DIR}/src/main/resources/datasets"
+CLASSES_DIR="${MODULE_DIR}/target/classes"
 MAIN_CLASS="com.clickhouse.client.testdata.GenerateTestDataSet"
 
 SKIP_BUILD=false
@@ -39,7 +39,7 @@ generate() {
 }
 
 if [[ "${SKIP_BUILD}" == false ]]; then
-    (cd "${ROOT_DIR}" && mvn -q -pl clickhouse-client test-compile)
+    (cd "${ROOT_DIR}" && mvn -q -pl clickhouse-test-support compile)
 fi
 
 mkdir -p "${OUTPUT_DIR}"

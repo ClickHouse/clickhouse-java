@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Makes the TLS test certificates and keys in clickhouse-client/src/test/resources again.
-# See README.md in that directory. It needs OpenSSL 3 and keytool.
+# Makes the TLS test certificates and keys in clickhouse-client/src/test/resources again, and copies
+# the files that the client-v2 and jdbc-v2 tests use to clickhouse-test-support/src/main/resources.
+# See README.md in clickhouse-client/src/test/resources. It needs OpenSSL 3 and keytool.
 # The private keys are test material only: they are public in this repository.
 set -euo pipefail
 cd "$(dirname "$0")/../src/test/resources"
@@ -57,4 +58,9 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out pkey4test.pem
 chmod 644 "$CERTS"/marsnet_ca.* "$CERTS"/localhost.* "$CERTS/KeyStore.jks" some_user.* client.* pkey4test.pem
 
 openssl verify -CAfile "$CERTS/marsnet_ca.crt" "$CERTS/localhost.crt" some_user.crt client.crt
+
+# clickhouse-test-support has copies of the files that the client-v2 and jdbc-v2 tests use.
+SUPPORT=../../../../clickhouse-test-support/src/main/resources
+cp -p "$CERTS"/marsnet_ca.* "$CERTS"/localhost.* "$CERTS/KeyStore.jks" "$SUPPORT/$CERTS/"
+cp -p some_user.* client.* "$SUPPORT/"
 echo "Valid until: $(openssl x509 -in "$CERTS/marsnet_ca.crt" -noout -enddate)"

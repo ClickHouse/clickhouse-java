@@ -34,7 +34,6 @@ import com.clickhouse.client.api.transport.Endpoint;
 import com.clickhouse.client.api.transport.HttpEndpoint;
 import com.clickhouse.client.api.transport.internal.TransportRequest;
 import com.clickhouse.client.api.transport.internal.TransportResponse;
-import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -257,7 +256,7 @@ public class HttpTransportTests extends BaseIntegrationTest {
                 .setPassword(getPassword())
                 .retryOnFailures(ClientFaultCause.None)
                 .setMaxConnections(1)
-                .setOption(ClickHouseClientOption.ASYNC.getKey(), "true")
+                .setOption(ClientConfigProperties.ASYNC_OPERATIONS.getKey(), "true")
                 .setSocketTimeout(10000, ChronoUnit.MILLIS)
                 .setConnectionRequestTimeout(5, ChronoUnit.MILLIS);
 

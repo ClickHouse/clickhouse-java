@@ -38,8 +38,8 @@ import java.util.regex.Pattern;
  * to see all options and supported types:
  *
  * <pre>
- * mvn -pl clickhouse-client test-compile
- * java -cp clickhouse-client/target/test-classes com.clickhouse.client.testdata.GenerateTestDataSet \
+ * mvn -pl clickhouse-test-support compile
+ * java -cp clickhouse-test-support/target/classes com.clickhouse.client.testdata.GenerateTestDataSet \
  *     -o data.sql Int32 "s Nullable(String)" "dt DateTime64(3, 'UTC')"
  * </pre>
  */

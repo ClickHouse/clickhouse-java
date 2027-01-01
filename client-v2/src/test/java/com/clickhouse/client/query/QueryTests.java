@@ -2,7 +2,6 @@ package com.clickhouse.client.query;
 
 
 import com.clickhouse.client.BaseIntegrationTest;
-import com.clickhouse.client.ClickHouseException;
 import com.clickhouse.client.ClickHouseNode;
 import com.clickhouse.client.ClickHouseProtocol;
 import com.clickhouse.client.ClickHouseServerForTest;
@@ -1990,8 +1989,7 @@ public class QueryTests extends BaseIntegrationTest {
                 ServerException se = (ServerException) e.getCause().getCause();
                 Assert.assertEquals(se.getCode(), ServerException.TABLE_NOT_FOUND);
             } else {
-                Assert.assertEquals(((ClickHouseException) e.getCause().getCause().getCause()).getErrorCode(),
-                        ServerException.TABLE_NOT_FOUND);
+                Assert.fail("Unexpected exception", e);
             }
         }
     }

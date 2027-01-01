@@ -80,9 +80,8 @@
 <!--        Test dependencies -->
         <dependency>
             <groupId>${project.parent.groupId}</groupId>
-            <artifactId>clickhouse-client</artifactId>
+            <artifactId>clickhouse-test-support</artifactId>
             <version>${revision}</version>
-            <type>test-jar</type>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -139,6 +138,29 @@
             </resource>
         </resources>
         <plugins>
+            <plugin>
+                <!-- jdbc-v2 must not depend on the V1 client, in any scope -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>no-client-v1</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>${project.groupId}:clickhouse-client</exclude>
+                                        <exclude>${project.groupId}:clickhouse-http-client</exclude>
+                                    </excludes>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>

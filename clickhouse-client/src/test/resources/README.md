@@ -1,11 +1,12 @@
 # TLS test certificates
 
-The tests of `clickhouse-client`, `clickhouse-http-client`, `client-v2`, `jdbc-v2`, `clickhouse-jdbc` and
-`clickhouse-r2dbc` use these files from the test jar of `clickhouse-client`. The private keys are test
-material only: they are public in this repository. Never use them outside the tests.
+The tests of `clickhouse-client`, `clickhouse-http-client`, `clickhouse-jdbc` and `clickhouse-r2dbc` use
+these files from the test jar of `clickhouse-client`. The tests of `client-v2` and `jdbc-v2` use copies in
+`clickhouse-test-support/src/main/resources`. The private keys are test material only: they are public in
+this repository. Never use them outside the tests.
 
-All certificates are valid until December 2036. To make all of them again, run this from the root of the
-repository (it needs OpenSSL 3 and `keytool`):
+All certificates are valid until December 2036. To make all of them again, and the copies in
+`clickhouse-test-support`, run this from the root of the repository (it needs OpenSSL 3 and `keytool`):
 
 ```bash
 clickhouse-client/scripts/generate-test-certs.sh
