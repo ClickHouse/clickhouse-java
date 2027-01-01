@@ -47,6 +47,30 @@ public class ClickHouseTestEnvironmentTest {
         ClickHouseTestEnvironment.rejectRemovedOptions(null);
     }
 
+    @DataProvider(name = "blankClickHouseVersions")
+    public static Object[][] blankClickHouseVersions() {
+        return new Object[][] { { "" }, { " " }, { " \t " } };
+    }
+
+    @Test(dataProvider = "blankClickHouseVersions", groups = { "unit" })
+    public void testBlankClickHouseVersionPropertyIsAllowed(String value) {
+        Properties properties = new Properties();
+        properties.setProperty(ClickHouseTestEnvironment.REMOVED_VERSION_PROPERTY, value);
+        ClickHouseTestEnvironment.rejectRemovedOptions(properties);
+    }
+
+    @Test(groups = { "unit" })
+    public void testRejectedClickHouseVersionIsTrimmedInMessage() {
+        Properties properties = new Properties();
+        properties.setProperty(ClickHouseTestEnvironment.REMOVED_VERSION_PROPERTY, " 24.8 ");
+        try {
+            ClickHouseTestEnvironment.rejectRemovedOptions(properties);
+            Assert.fail("clickhouseVersion must be rejected");
+        } catch (IllegalArgumentException expected) {
+            Assert.assertTrue(expected.getMessage().contains("(was '24.8')"), expected.getMessage());
+        }
+    }
+
     @Test(groups = { "unit" })
     public void testRejectsUnknownContainerMode() {
         try {

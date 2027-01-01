@@ -23,14 +23,17 @@ public abstract class BaseIntegrationTest {
         ClickHouseServerForTest.afterSuite();
     }
 
+    // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
     protected ClickHouseNode getSecureServer(ClickHouseProtocol protocol) {
         return ClickHouseServerForTest.getClickHouseNode(protocol, true);
     }
 
+    // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
     protected ClickHouseNode getServer(ClickHouseProtocol protocol) {
         return ClickHouseServerForTest.getClickHouseNode(protocol, isCloud());
     }
 
+    // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
     protected String getIpAddress(ClickHouseNode server) {
         String ipAddress = server.getHost();
         try {

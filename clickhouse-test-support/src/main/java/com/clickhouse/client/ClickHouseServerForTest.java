@@ -93,14 +93,17 @@ public class ClickHouseServerForTest {
         return endpoint.host + ":" + endpoint.port;
     }
 
+    // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
     public static ClickHouseNode getClickHouseNode(ClickHouseProtocol protocol, boolean useSecurePort) {
         if (isCloud()) {
             Endpoint endpoint = cloudHttpEndpoint();
+            // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
             return ClickHouseNode.of(endpoint.host, endpoint.port, true);
         }
 
         int port = useSecurePort ? protocol.getDefaultSecurePort() : protocol.getDefaultPort();
         Endpoint endpoint = resolve(protocol, port, true);
+        // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
         return ClickHouseNode.of(endpoint.host, endpoint.port, useSecurePort);
     }
 
@@ -208,6 +211,7 @@ public class ClickHouseServerForTest {
 
     public static boolean runQuery(String sql) {
         LOGGER.info("runQuery: (\"{}\")", sql);
+        // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
         ClickHouseNode server = getClickHouseNode(ClickHouseProtocol.HTTP, isCloud());
         String uri = server.getBaseUri();
 

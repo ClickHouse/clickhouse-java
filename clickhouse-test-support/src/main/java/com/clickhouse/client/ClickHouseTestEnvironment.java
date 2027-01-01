@@ -10,7 +10,11 @@ import java.util.UUID;
 
 /**
  * Integration-test target read from {@code TEST_*} environment variables.
+ * <p>
+ * It uses the deprecated {@link ClickHouseVersion} of {@code clickhouse-data} on purpose: the version rules stay the
+ * same as in the V1 test helper that this class copies.
  */
+@SuppressWarnings("deprecation")
 final class ClickHouseTestEnvironment {
     static final String CONTAINER = "TEST_CLICKHOUSE_CONTAINER";
     static final String IMAGE = "TEST_CLICKHOUSE_IMAGE";
@@ -88,9 +92,10 @@ final class ClickHouseTestEnvironment {
             return;
         }
         String version = properties.getProperty(REMOVED_VERSION_PROPERTY);
-        if (version != null && !version.trim().isEmpty()) {
+        String trimmed = version == null ? "" : version.trim();
+        if (!trimmed.isEmpty()) {
             throw new IllegalArgumentException("System property clickhouseVersion is no longer supported"
-                    + " (was '" + version.trim() + "'). Set TEST_CLICKHOUSE_IMAGE_VERSION to select the"
+                    + " (was '" + trimmed + "'). Set TEST_CLICKHOUSE_IMAGE_VERSION to select the"
                     + " container image.");
         }
     }

@@ -4,6 +4,10 @@ import java.net.InetSocketAddress;
 
 /**
  * Address of the ClickHouse server that the tests use.
+ * <p>
+ * The class has the name of the deprecated V1 class {@code com.clickhouse.client.ClickHouseNode}, so the V2 tests
+ * keep their code. The review-lint check of pull requests finds classes by name, so each use of this class in
+ * {@code src/main} has the comment {@code review-lint: allow-deprecated} until the V1 modules are removed.
  */
 public class ClickHouseNode {
     private final String host;
