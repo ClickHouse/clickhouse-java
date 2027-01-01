@@ -6,8 +6,8 @@ import java.util.Locale;
 /**
  * Address of the ClickHouse server that the tests use.
  * <p>
- * The class has the name of the deprecated V1 class {@code com.clickhouse.client.ClickHouseNode}, so the V2 tests did
- * not have to change. The check "Diff and lint" of pull requests finds deprecated classes by name. So until the V1
+ * The class has the name of the deprecated V1 class {@code com.clickhouse.client.ClickHouseNode}, so the V2 tests keep
+ * their imports and types. The check "Diff and lint" of pull requests finds deprecated classes by name. So until the V1
  * modules are removed, the uses of this class in the other files of {@code src/main} have the comment
  * {@code review-lint: allow-deprecated}.
  */
