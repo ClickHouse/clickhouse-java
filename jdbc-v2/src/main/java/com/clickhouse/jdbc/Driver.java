@@ -2,12 +2,14 @@ package com.clickhouse.jdbc;
 
 
 import com.clickhouse.client.api.ClientConfigProperties;
-import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.JdbcConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
@@ -61,8 +63,10 @@ public class Driver implements java.sql.Driver {
 
     public static final String DRIVER_CLIENT_NAME = "jdbc-v2/";
 
+    static final String UNKNOWN_VERSION = "unknown";
+
     static {
-        driverVersion = ClickHouseClientOption.readVersionFromResource("jdbc-v2-version.properties");
+        driverVersion = readVersion("jdbc-v2-version.properties");
 
         int[] versions = parseVersion(driverVersion);
 
@@ -154,6 +158,50 @@ public class Driver implements java.sql.Driver {
     }
 
     private static final Driver INSTANCE = new Driver();
+
+    /**
+     * Reads the {@code version} property of a properties file with the class loader of the current thread. When
+     * that fails (no class loader, no such file, or an exception), it reads the file with the class loader of the
+     * driver, and that version replaces the first result only when it is usable. The static initializer calls this
+     * method, so it never throws an {@link Exception}: that would make the driver class unusable.
+     *
+     * @param resource name of the properties file
+     * @return the version, or {@link #UNKNOWN_VERSION} when no file that was read has a usable version
+     */
+    static String readVersion(String resource) {
+        String version = UNKNOWN_VERSION;
+        try (InputStream in = openResource(Thread.currentThread().getContextClassLoader(), resource)) {
+            version = readVersion(in, version);
+        } catch (Exception e) {
+            // a class loader can throw the same exception again: do not add it to the next one as suppressed
+            log.debug("Failed to read the driver version with the context class loader", e);
+            try (InputStream in = openResource(Driver.class.getClassLoader(), resource)) {
+                version = readVersion(in, version);
+            } catch (Exception fallbackException) {
+                log.debug("Failed to read the driver version with the class loader of the driver", fallbackException);
+            }
+        }
+        return version;
+    }
+
+    private static InputStream openResource(ClassLoader loader, String resource) throws IOException {
+        InputStream in = loader == null ? null : loader.getResourceAsStream(resource);
+        if (in == null) {
+            throw new FileNotFoundException(resource);
+        }
+        return in;
+    }
+
+    /**
+     * @return the {@code version} property of the properties file, or {@code defaultVersion} when it is missing,
+     *         empty, or not filtered by the build
+     */
+    private static String readVersion(InputStream in, String defaultVersion) throws IOException {
+        Properties properties = new Properties();
+        properties.load(in);
+        String version = properties.getProperty("version");
+        return version == null || version.isEmpty() || version.equals("${revision}") ? defaultVersion : version;
+    }
 
     public static int[] parseVersion(String version) {
         if (version != null) {

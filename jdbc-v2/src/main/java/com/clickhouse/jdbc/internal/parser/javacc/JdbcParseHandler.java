@@ -1,6 +1,5 @@
 package com.clickhouse.jdbc.internal.parser.javacc;
 
-import com.clickhouse.client.config.ClickHouseDefaults;
 import com.clickhouse.data.ClickHouseChecker;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseUtils;
@@ -108,7 +107,7 @@ public class JdbcParseHandler extends ParseHandler {
         } else {
             ClickHouseFormat f = ClickHouseFormat.fromFileName(ClickHouseUtils.unescape(file));
             if (f == null) {
-                f = (ClickHouseFormat) ClickHouseDefaults.FORMAT.getDefaultValue();
+                f = ClickHouseFormat.TabSeparated;
             }
             format = f.name();
             builder.append("FORMAT ").append(format);

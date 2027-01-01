@@ -48,6 +48,8 @@
         <module>clickhouse-http-client</module>
         <!-- build tools (not published) -->
         <module>clickhouse-annotation-processor</module>
+        <!-- test server and test data of client-v2 and jdbc-v2 (not published) -->
+        <module>clickhouse-test-support</module>
         <!-- client v2 -->
         <module>client-v2</module>
         <!-- driver -->
@@ -983,6 +985,8 @@
                             <excludeArtifacts>
                                 <!-- build-time tool of client-v2 and jdbc-v2, not a library -->
                                 <excludeArtifact>clickhouse-annotation-processor</excludeArtifact>
+                                <!-- test helpers of client-v2 and jdbc-v2, not a library -->
+                                <excludeArtifact>clickhouse-test-support</excludeArtifact>
                             </excludeArtifacts>
                         </configuration>
                     </plugin>

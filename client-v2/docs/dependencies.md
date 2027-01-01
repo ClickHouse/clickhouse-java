@@ -6,6 +6,12 @@ the document keeps historical information about the dependencies.
 
 ## Dependencies
 
+### 0.12.0
+
+ - `com.clickhouse:clickhouse-client` is not a dependency any more. client-v2 uses no class of client-v1. An application that uses client-v1 classes, for example `ClickHouseNode` or `ClickHouseClientOption`, must add `com.clickhouse:clickhouse-client` as its own dependency, and set `clickhouse-data` to the version of client-v2 (see `docs/releases/0_12_0.md`).
+ - `com.clickhouse:clickhouse-test-support` (test scope) - the test server and the test data of the tests. This module of the repository is not published.
+ - The build fails when client-v2 depends on `clickhouse-client` or `clickhouse-http-client` in any scope (`maven-enforcer-plugin`, rule `bannedDependencies`).
+
 ### 0.7.1-patch1
 
  - `com.clickhouse:clickhouse-data:jar:0.7.1-patch1-SNAPSHOT:compile` - Required for reading custom data types. When client-v1 required classes should be moved to client-v2 module this dependency will be removed.

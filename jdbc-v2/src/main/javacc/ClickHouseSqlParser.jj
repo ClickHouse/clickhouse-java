@@ -40,8 +40,6 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.Collection;
 
-import com.clickhouse.client.ClickHouseConfig;
-
 public class ClickHouseSqlParser {
     private static final boolean DEBUG = false;
 

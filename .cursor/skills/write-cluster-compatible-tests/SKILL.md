@@ -68,7 +68,7 @@ waitForAllReplicas("users", "name = '" + user + "'", 1,
         sql -> client.queryAll(sql).stream().mapToLong(r -> r.getLong("matching_rows")).toArray());
 ```
 
-(In `clickhouse-client` / `jdbc-v2` tests with `HttpURLConnection`/v1 client on classpath, the 3-arg `BaseIntegrationTest.waitForAllReplicas(table, condition, expectedRows)` also works.)
+(In the tests of `clickhouse-http-client`, `clickhouse-jdbc` and `clickhouse-r2dbc`, which have the V1 HTTP client on their test classpath, the 3-arg `BaseIntegrationTest.waitForAllReplicas(table, condition, expectedRows)` of the `clickhouse-client` test jar also works. `jdbc-v2` tests have their own 3-arg `JdbcIntegrationTest.waitForAllReplicas`.)
 
 ## `SYSTEM` Commands and System Tables
 
@@ -95,8 +95,8 @@ Skip tests with `if (isCloud() || isCluster())` when they depend on hitting the 
 Run targeted integration tests against the cluster setup before finishing:
 
 ```bash
-# If clickhouse-client test helpers (e.g. TestDataSet, BaseIntegrationTest) changed:
-mvn -q --no-transfer-progress --batch-mode -pl clickhouse-client -DskipTests install
+# If clickhouse-test-support test helpers (e.g. TestDataSet, BaseIntegrationTest) changed:
+mvn -q --no-transfer-progress --batch-mode -pl clickhouse-test-support -DskipTests install
 
 # Run targeted cluster integration tests:
 TEST_CLICKHOUSE_CONTAINER=cluster TEST_CLICKHOUSE_IMAGE_VERSION=25.8 \

@@ -1,0 +1,100 @@
+<clickhouse>
+    <http_port>18123</http_port>
+    <https_port>8443</https_port>
+    <tcp_port>9000</tcp_port>
+    <tcp_port_secure>9440</tcp_port_secure>
+    <mysql_port>9004</mysql_port>
+    <postgresql_port>9005</postgresql_port>
+    <interserver_http_port>9009</interserver_http_port>
+    <grpc_port>9100</grpc_port>
+    <!-- grpc>
+        <enable_ssl>true</enable_ssl>
+        <ssl_cert_file>/etc/clickhouse-server/certs/server.crt</ssl_cert_file>
+        <ssl_key_file>/etc/clickhouse-server/certs/server.key</ssl_key_file>
+        <ssl_require_client_auth>false</ssl_require_client_auth>
+        <ssl_ca_cert_file>/etc/clickhouse-server/certs/myCA.crt</ssl_ca_cert_file>
+    </grpc -->
+    <kerberos />
+    <openSSL replace="1">
+        <server>
+            <certificateFile>/etc/clickhouse-server/certs/localhost.crt</certificateFile>
+            <privateKeyFile>/etc/clickhouse-server/certs/localhost.key</privateKeyFile>
+            <verificationMode>relaxed</verificationMode>
+            <caConfig>/etc/clickhouse-server/certs/marsnet_ca.crt</caConfig>
+            <cacheSessions>true</cacheSessions>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+            <preferServerCiphers>true</preferServerCiphers>
+        </server>
+        <client>
+            <loadDefaultCAFile>false</loadDefaultCAFile>
+            <caConfig>/etc/clickhouse-server/certs/marsnet_ca.crt</caConfig>
+            <cacheSessions>true</cacheSessions>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+            <preferServerCiphers>true</preferServerCiphers>
+            <verificationMode>relaxed</verificationMode>
+            <invalidCertificateHandler>
+                <name>RejectCertificateHandler</name>
+            </invalidCertificateHandler>
+        </client>
+    </openSSL>
+
+    <custom_settings_prefixes>custom_</custom_settings_prefixes>
+
+    <!-- single node cluster: single_node_cluster_localhost -->
+    <keeper_server>
+        <force_recovery>1</force_recovery>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <enable_ipv6>false</enable_ipv6> <!-- disable ipv6 for docker environment -->
+
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+
+        <coordination_settings>
+            <force_sync>false</force_sync>
+            <heart_beat_interval_ms>0</heart_beat_interval_ms>
+            <election_timeout_lower_bound_ms>0</election_timeout_lower_bound_ms>
+            <election_timeout_upper_bound_ms>0</election_timeout_upper_bound_ms>
+        </coordination_settings>
+
+        <raft_configuration>
+            <server>
+                <id>1</id>
+                <hostname>localhost</hostname>
+                <port>9234</port>
+            </server>
+        </raft_configuration>
+    </keeper_server>
+
+    <remote_servers>
+        <single_node_cluster_localhost>
+            <shard>
+                <replica>
+                    <host>localhost</host>
+                    <port>9000</port>
+                </replica>
+            </shard>
+        </single_node_cluster_localhost>
+    </remote_servers>
+
+    <distributed_ddl>
+        <path>/clickhouse/task_queue/ddl</path>
+    </distributed_ddl>
+
+    <format_schema_path>/var/lib/clickhouse/format_schemas/</format_schema_path>
+
+    <macros>
+        <cluster>single_node_cluster_localhost</cluster>
+        <replica>r1</replica>
+        <shard>s1</shard>
+    </macros>
+
+    <zookeeper>
+        <node>
+            <host>localhost</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+
+    <allow_experimental_transactions>42</allow_experimental_transactions>
+</clickhouse>

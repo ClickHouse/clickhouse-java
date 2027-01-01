@@ -23,7 +23,6 @@ import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.client.api.query.QuerySettings;
 import com.clickhouse.client.api.query.Records;
-import com.clickhouse.client.config.ClickHouseClientOption;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.data.ClickHouseVersion;
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -84,14 +83,6 @@ public class ClientTests extends BaseIntegrationTest {
             Assert.assertTrue(genericRecord.isPresent());
         } catch (ClientException e) {
             e.printStackTrace();
-            if (e.getCause().getCause() instanceof ClickHouseException) {
-                Exception cause = (Exception) e.getCause().getCause().getCause();
-                Assert.assertTrue(cause instanceof ConnectException);
-                // TODO: correct when SSL support is fully implemented.
-                Assert.assertTrue(cause.getMessage()
-                        .startsWith("HTTP request failed: PKIX path building failed"));
-                return;
-            }
             Assert.fail(e.getMessage());
         } finally {
             client.close();
@@ -100,10 +91,7 @@ public class ClientTests extends BaseIntegrationTest {
 
     @DataProvider(name = "secureClientProvider")
     public static Object[][] secureClientProvider() throws Exception {
-        ClickHouseNode node = ClickHouseServerForTest.getClickHouseNode(ClickHouseProtocol.HTTP,
-                true, ClickHouseNode.builder()
-                                .addOption(ClickHouseClientOption.SSL_MODE.getKey(), "none")
-                        .addOption(ClickHouseClientOption.SSL.getKey(), "true").build());
+        ClickHouseNode node = ClickHouseServerForTest.getClickHouseNode(ClickHouseProtocol.HTTP, true);
 
         Client client1;
         Client client2;
@@ -287,11 +275,11 @@ public class ClientTests extends BaseIntegrationTest {
     public void testSetOptions() {
         Map<String, String> options = new HashMap<>();
         String productName = "my product_name (version 1.0)";
-        options.put(ClickHouseClientOption.PRODUCT_NAME.getKey(), productName);
+        options.put("product_name", productName);
         try (Client client = newClient()
                 .setOptions(options).build()) {
 
-            Assert.assertEquals(client.getConfiguration().get(ClickHouseClientOption.PRODUCT_NAME.getKey()), productName);
+            Assert.assertEquals(client.getConfiguration().get("product_name"), productName);
         }
     }
 
