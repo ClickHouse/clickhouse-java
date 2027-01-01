@@ -7,12 +7,10 @@ import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
@@ -140,57 +138,72 @@ public class DriverTest extends JdbcIntegrationTest {
         };
     }
 
+    // The class loader of the driver has this file with version 4.5.6 (src/test/resources).
+    private static final String DRIVER_VERSION_FILE = "test-driver-version.properties";
+    private static final String MISSING_VERSION_FILE = "test-missing-driver-version.properties";
+
     @Test(groups = {"integration"}, dataProvider = "testReadVersionDP")
-    public void testReadVersion(String contextLoader, String content, String expectedVersion) throws Exception {
-        // The class loader of the driver has this file with version 4.5.6 (src/test/resources).
-        String resource = "test-driver-version.properties";
-        Path dir = Files.createTempDirectory("jdbc-v2-version");
-        Path file = dir.resolve(resource);
+    public void testReadVersion(String contextLoader, String resource, String content, String expectedVersion) {
         ClassLoader savedLoader = Thread.currentThread().getContextClassLoader();
-        try (URLClassLoader fileLoader = new URLClassLoader(new URL[] {dir.toUri().toURL()}, null)) {
-            if (content != null) {
-                Files.write(file, content.getBytes(StandardCharsets.UTF_8));
-            }
-            ClassLoader loader;
-            switch (contextLoader) {
-                case "none":
-                    loader = null;
-                    break;
-                case "failing":
-                    loader = new ClassLoader(null) {
-                        @Override
-                        public InputStream getResourceAsStream(String name) {
-                            throw new IllegalStateException("class loader is stopped");
-                        }
-                    };
-                    break;
-                default:
-                    loader = fileLoader;
-            }
-            Thread.currentThread().setContextClassLoader(loader);
+        try {
+            Thread.currentThread().setContextClassLoader(contextLoader(contextLoader, resource, content));
             assertEquals(Driver.readVersion(resource), expectedVersion);
         } finally {
             Thread.currentThread().setContextClassLoader(savedLoader);
-            Files.deleteIfExists(file);
-            Files.delete(dir);
         }
     }
 
     @DataProvider(name = "testReadVersionDP")
     public static Object[][] testReadVersionDP() {
-        // context class loader, content of its file (null: no file), expected version
+        // context class loader, resource, content of the file of the context class loader (null: no file),
+        // expected version
         return new Object[][]{
-                {"file", "version=1.2.3\n", "1.2.3"},
-                // the first file found has no usable version: the driver's file is not read
-                {"file", "version=${revision}\n", Driver.UNKNOWN_VERSION},
-                {"file", "version=\n", Driver.UNKNOWN_VERSION},
-                {"file", "name=jdbc-v2\n", Driver.UNKNOWN_VERSION},
-                // the context class loader gives nothing: the driver's file is read
-                {"file", null, "4.5.6"},
-                {"file", "version=\\u12zz\n", "4.5.6"},
-                {"none", null, "4.5.6"},
-                {"failing", null, "4.5.6"},
+                {"file", DRIVER_VERSION_FILE, "version=1.2.3\n", "1.2.3"},
+                // the file of the context class loader has no usable version: the driver's file is not read
+                {"file", DRIVER_VERSION_FILE, "version=${revision}\n", Driver.UNKNOWN_VERSION},
+                {"file", DRIVER_VERSION_FILE, "version=\n", Driver.UNKNOWN_VERSION},
+                {"file", DRIVER_VERSION_FILE, "name=jdbc-v2\n", Driver.UNKNOWN_VERSION},
+                // reading with the context class loader fails: the driver's file is read
+                {"file", DRIVER_VERSION_FILE, null, "4.5.6"},
+                {"file", DRIVER_VERSION_FILE, "version=\\u12zz\n", "4.5.6"},
+                {"none", DRIVER_VERSION_FILE, null, "4.5.6"},
+                {"failing", DRIVER_VERSION_FILE, null, "4.5.6"},
+                {"failing-close", DRIVER_VERSION_FILE, "version=1.2.3\n", "4.5.6"},
+                // the driver has no such file: the version read before the failing close stays
+                {"failing-close", MISSING_VERSION_FILE, "version=1.2.3\n", "1.2.3"},
+                {"file", MISSING_VERSION_FILE, null, Driver.UNKNOWN_VERSION},
         };
+    }
+
+    private static ClassLoader contextLoader(String kind, String resource, String content) {
+        switch (kind) {
+            case "none":
+                return null;
+            case "failing":
+                return new ClassLoader(null) {
+                    @Override
+                    public InputStream getResourceAsStream(String name) {
+                        throw new IllegalStateException("class loader is stopped");
+                    }
+                };
+            default:
+                return new ClassLoader(null) {
+                    @Override
+                    public InputStream getResourceAsStream(String name) {
+                        if (content == null || !name.equals(resource)) {
+                            return null;
+                        }
+                        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+                        return !kind.equals("failing-close") ? new ByteArrayInputStream(bytes)
+                                : new ByteArrayInputStream(bytes) {
+                                    @Override
+                                    public void close() throws IOException {
+                                        throw new IOException("close failed");
+                                    }
+                                };
+                    }
+                };
+        }
     }
 
     @Test(groups = { "integration" })

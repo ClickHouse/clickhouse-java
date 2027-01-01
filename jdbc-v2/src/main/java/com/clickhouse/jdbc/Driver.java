@@ -7,6 +7,8 @@ import com.clickhouse.jdbc.internal.JdbcConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -18,7 +20,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -159,51 +160,45 @@ public class Driver implements java.sql.Driver {
     private static final Driver INSTANCE = new Driver();
 
     /**
-     * Reads the {@code version} property of a properties file: first with the class loader of the current
-     * thread, then with the class loader of the driver. A class loader that has no such file, or whose file
-     * cannot be read, is skipped.
+     * Reads the {@code version} property of a properties file with the class loader of the current thread. When
+     * that fails (no class loader, no such file, or an exception), it reads the file with the class loader of the
+     * driver, and that version replaces the first result only when it is usable. The static initializer calls this
+     * method, so it never throws an {@link Exception}: that would make the driver class unusable.
      *
      * @param resource name of the properties file
-     * @return the version, or {@link #UNKNOWN_VERSION} when the first file read has no version, or no
-     *         class loader has a file that can be read
+     * @return the version, or {@link #UNKNOWN_VERSION} when no file that was read has a usable version
      */
     static String readVersion(String resource) {
-        String version = readVersion(resource, () -> Thread.currentThread().getContextClassLoader());
-        if (version == null) {
-            version = readVersion(resource, Driver.class::getClassLoader);
+        String version = UNKNOWN_VERSION;
+        try (InputStream in = openResource(Thread.currentThread().getContextClassLoader(), resource)) {
+            version = readVersion(in, version);
+        } catch (Exception e) {
+            try (InputStream in = openResource(Driver.class.getClassLoader(), resource)) {
+                version = readVersion(in, version);
+            } catch (Exception fallbackException) {
+                log.debug("Failed to read the driver version", fallbackException);
+            }
         }
-        return version == null ? UNKNOWN_VERSION : version;
+        return version;
+    }
+
+    private static InputStream openResource(ClassLoader loader, String resource) throws IOException {
+        InputStream in = loader == null ? null : loader.getResourceAsStream(resource);
+        if (in == null) {
+            throw new FileNotFoundException(resource);
+        }
+        return in;
     }
 
     /**
-     * Reads the {@code version} property of a properties file with one class loader.
-     *
-     * @param resource name of the properties file
-     * @param loader gives the class loader; it can give {@code null}
-     * @return the version, {@link #UNKNOWN_VERSION} when the file has no version, or {@code null} when there is
-     *         no class loader, the class loader has no such file, or reading the file fails
+     * @return the {@code version} property of the properties file, or {@code defaultVersion} when it is missing,
+     *         empty, or not filtered by the build
      */
-    private static String readVersion(String resource, Supplier<ClassLoader> loader) {
-        try {
-            ClassLoader classLoader = loader.get();
-            if (classLoader == null) {
-                return null;
-            }
-            try (InputStream in = classLoader.getResourceAsStream(resource)) {
-                if (in == null) {
-                    return null;
-                }
-                Properties properties = new Properties();
-                properties.load(in);
-                String version = properties.getProperty("version");
-                return version == null || version.isEmpty() || version.equals("${revision}") ? UNKNOWN_VERSION
-                        : version;
-            }
-        } catch (Exception e) {
-            // a static initializer calls this method: an exception here would make the driver class unusable
-            log.debug("Failed to read the driver version", e);
-            return null;
-        }
+    private static String readVersion(InputStream in, String defaultVersion) throws IOException {
+        Properties properties = new Properties();
+        properties.load(in);
+        String version = properties.getProperty("version");
+        return version == null || version.isEmpty() || version.equals("${revision}") ? defaultVersion : version;
     }
 
     public static int[] parseVersion(String version) {

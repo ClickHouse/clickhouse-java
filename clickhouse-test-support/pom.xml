@@ -19,7 +19,7 @@
     <properties>
         <!-- Test helpers: client-v2 and jdbc-v2 use it only in their tests. See also excludeArtifacts in the release profile. -->
         <maven.deploy.skip>true</maven.deploy.skip>
-        <!-- test code, as it was in the test jar of clickhouse-client: not analyzed as product code -->
+        <!-- test code, not product code: Sonar does not analyze this module -->
         <sonar.skip>true</sonar.skip>
     </properties>
 
