@@ -176,6 +176,7 @@ public class Driver implements java.sql.Driver {
             try (InputStream in = openResource(Driver.class.getClassLoader(), resource)) {
                 version = readVersion(in, version);
             } catch (Exception fallbackException) {
+                fallbackException.addSuppressed(e);
                 log.debug("Failed to read the driver version", fallbackException);
             }
         }

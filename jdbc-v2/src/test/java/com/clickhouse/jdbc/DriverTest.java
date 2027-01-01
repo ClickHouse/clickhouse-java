@@ -138,8 +138,11 @@ public class DriverTest extends JdbcIntegrationTest {
         };
     }
 
-    // The class loader of the driver has this file with version 4.5.6 (src/test/resources).
+    // The class loader of the driver has these files (src/test/resources): version 4.5.6, version ${revision}, and
+    // a malformed file. It has no MISSING_VERSION_FILE.
     private static final String DRIVER_VERSION_FILE = "test-driver-version.properties";
+    private static final String UNUSABLE_VERSION_FILE = "test-unusable-driver-version.properties";
+    private static final String MALFORMED_VERSION_FILE = "test-malformed-driver-version.properties";
     private static final String MISSING_VERSION_FILE = "test-missing-driver-version.properties";
 
     @Test(groups = {"integration"}, dataProvider = "testReadVersionDP")
@@ -169,9 +172,13 @@ public class DriverTest extends JdbcIntegrationTest {
                 {"none", DRIVER_VERSION_FILE, null, "4.5.6"},
                 {"failing", DRIVER_VERSION_FILE, null, "4.5.6"},
                 {"failing-close", DRIVER_VERSION_FILE, "version=1.2.3\n", "4.5.6"},
-                // the driver has no such file: the version read before the failing close stays
+                // the driver has no usable file: the version read before the failing close stays
                 {"failing-close", MISSING_VERSION_FILE, "version=1.2.3\n", "1.2.3"},
+                {"failing-close", UNUSABLE_VERSION_FILE, "version=1.2.3\n", "1.2.3"},
+                {"failing-close", MALFORMED_VERSION_FILE, "version=1.2.3\n", "1.2.3"},
                 {"file", MISSING_VERSION_FILE, null, Driver.UNKNOWN_VERSION},
+                {"file", UNUSABLE_VERSION_FILE, null, Driver.UNKNOWN_VERSION},
+                {"file", MALFORMED_VERSION_FILE, null, Driver.UNKNOWN_VERSION},
         };
     }
 
