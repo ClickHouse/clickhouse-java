@@ -7,7 +7,6 @@ import com.clickhouse.jdbc.internal.JdbcConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -19,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -160,32 +160,50 @@ public class Driver implements java.sql.Driver {
 
     /**
      * Reads the {@code version} property of a properties file: first with the class loader of the current
-     * thread, then with the class loader of the driver.
+     * thread, then with the class loader of the driver. A class loader that has no such file, or whose file
+     * cannot be read, is skipped.
      *
      * @param resource name of the properties file
-     * @return the version, or {@link #UNKNOWN_VERSION} when the first file found has no version, or no
-     *         class loader has the file
+     * @return the version, or {@link #UNKNOWN_VERSION} when the first file read has no version, or no
+     *         class loader has a file that can be read
      */
     static String readVersion(String resource) {
-        for (ClassLoader loader : new ClassLoader[] {Thread.currentThread().getContextClassLoader(),
-                Driver.class.getClassLoader()}) {
-            if (loader == null) {
-                continue;
+        String version = readVersion(resource, () -> Thread.currentThread().getContextClassLoader());
+        if (version == null) {
+            version = readVersion(resource, Driver.class::getClassLoader);
+        }
+        return version == null ? UNKNOWN_VERSION : version;
+    }
+
+    /**
+     * Reads the {@code version} property of a properties file with one class loader.
+     *
+     * @param resource name of the properties file
+     * @param loader gives the class loader; it can give {@code null}
+     * @return the version, {@link #UNKNOWN_VERSION} when the file has no version, or {@code null} when there is
+     *         no class loader, the class loader has no such file, or reading the file fails
+     */
+    private static String readVersion(String resource, Supplier<ClassLoader> loader) {
+        try {
+            ClassLoader classLoader = loader.get();
+            if (classLoader == null) {
+                return null;
             }
-            try (InputStream in = loader.getResourceAsStream(resource)) {
+            try (InputStream in = classLoader.getResourceAsStream(resource)) {
                 if (in == null) {
-                    continue;
+                    return null;
                 }
                 Properties properties = new Properties();
                 properties.load(in);
                 String version = properties.getProperty("version");
                 return version == null || version.isEmpty() || version.equals("${revision}") ? UNKNOWN_VERSION
                         : version;
-            } catch (IOException | IllegalArgumentException e) {
-                log.debug("Failed to read the driver version", e);
             }
+        } catch (Exception e) {
+            // a static initializer calls this method: an exception here would make the driver class unusable
+            log.debug("Failed to read the driver version", e);
+            return null;
         }
-        return UNKNOWN_VERSION;
     }
 
     public static int[] parseVersion(String version) {

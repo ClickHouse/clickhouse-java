@@ -6,8 +6,8 @@ Test code that the `client-v2` and `jdbc-v2` tests share. The module is internal
   ClickHouse server of the integration tests, or connect to the server that the system properties name.
   The server configuration is in `src/main/resources/containers`.
 - `com.clickhouse.client.testdata` generates test data sets, see below.
-- `src/main/resources` also has the TLS test certificates and keys of the server and the client. They are copies of
-  the files in `clickhouse-client/src/test/resources`; `clickhouse-client/scripts/generate-test-certs.sh` writes both.
+- `src/main/resources` also has the TLS test certificates and keys that the server and the tests use. They are copies
+  of files in `clickhouse-client/src/test/resources`; `clickhouse-client/scripts/generate-test-certs.sh` writes both.
 
 The V1 modules (`clickhouse-client`, `clickhouse-http-client`, `clickhouse-jdbc`, `clickhouse-r2dbc`) use the test jar
 of `clickhouse-client` instead. Both have classes with the same names, so a module uses only one of them.

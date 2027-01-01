@@ -7,6 +7,7 @@ import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -140,19 +141,36 @@ public class DriverTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = {"integration"}, dataProvider = "testReadVersionDP")
-    public void testReadVersion(String content, String expectedVersion) throws Exception {
+    public void testReadVersion(String contextLoader, String content, String expectedVersion) throws Exception {
+        // The class loader of the driver has this file with version 4.5.6 (src/test/resources).
         String resource = "test-driver-version.properties";
         Path dir = Files.createTempDirectory("jdbc-v2-version");
         Path file = dir.resolve(resource);
-        ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {dir.toUri().toURL()}, null)) {
+        ClassLoader savedLoader = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader fileLoader = new URLClassLoader(new URL[] {dir.toUri().toURL()}, null)) {
             if (content != null) {
                 Files.write(file, content.getBytes(StandardCharsets.UTF_8));
+            }
+            ClassLoader loader;
+            switch (contextLoader) {
+                case "none":
+                    loader = null;
+                    break;
+                case "failing":
+                    loader = new ClassLoader(null) {
+                        @Override
+                        public InputStream getResourceAsStream(String name) {
+                            throw new IllegalStateException("class loader is stopped");
+                        }
+                    };
+                    break;
+                default:
+                    loader = fileLoader;
             }
             Thread.currentThread().setContextClassLoader(loader);
             assertEquals(Driver.readVersion(resource), expectedVersion);
         } finally {
-            Thread.currentThread().setContextClassLoader(contextLoader);
+            Thread.currentThread().setContextClassLoader(savedLoader);
             Files.deleteIfExists(file);
             Files.delete(dir);
         }
@@ -160,14 +178,18 @@ public class DriverTest extends JdbcIntegrationTest {
 
     @DataProvider(name = "testReadVersionDP")
     public static Object[][] testReadVersionDP() {
+        // context class loader, content of its file (null: no file), expected version
         return new Object[][]{
-                {"version=1.2.3\n", "1.2.3"},
-                // not filtered by the build
-                {"version=${revision}\n", Driver.UNKNOWN_VERSION},
-                {"version=\n", Driver.UNKNOWN_VERSION},
-                {"name=jdbc-v2\n", Driver.UNKNOWN_VERSION},
-                // no resource
-                {null, Driver.UNKNOWN_VERSION},
+                {"file", "version=1.2.3\n", "1.2.3"},
+                // the first file found has no usable version: the driver's file is not read
+                {"file", "version=${revision}\n", Driver.UNKNOWN_VERSION},
+                {"file", "version=\n", Driver.UNKNOWN_VERSION},
+                {"file", "name=jdbc-v2\n", Driver.UNKNOWN_VERSION},
+                // the context class loader gives nothing: the driver's file is read
+                {"file", null, "4.5.6"},
+                {"file", "version=\\u12zz\n", "4.5.6"},
+                {"none", null, "4.5.6"},
+                {"failing", null, "4.5.6"},
         };
     }
 

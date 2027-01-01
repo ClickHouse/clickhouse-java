@@ -61,6 +61,6 @@ openssl verify -CAfile "$CERTS/marsnet_ca.crt" "$CERTS/localhost.crt" some_user.
 
 # clickhouse-test-support has copies of the files that the client-v2 and jdbc-v2 tests use.
 SUPPORT=../../../../clickhouse-test-support/src/main/resources
-cp -p "$CERTS"/marsnet_ca.* "$CERTS"/localhost.* "$CERTS/KeyStore.jks" "$SUPPORT/$CERTS/"
-cp -p some_user.* client.* "$SUPPORT/"
+cp -p "$CERTS/marsnet_ca.crt" "$CERTS"/localhost.* "$CERTS/KeyStore.jks" "$SUPPORT/$CERTS/"
+cp -p some_user.* "$SUPPORT/"
 echo "Valid until: $(openssl x509 -in "$CERTS/marsnet_ca.crt" -noout -enddate)"
