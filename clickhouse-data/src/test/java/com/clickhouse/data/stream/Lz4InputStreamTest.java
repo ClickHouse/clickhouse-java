@@ -1,5 +1,7 @@
 package com.clickhouse.data.stream;
 
+import com.clickhouse.data.ClickHouseByteUtils;
+import com.clickhouse.data.ClickHouseCityHash;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
@@ -9,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StreamCorruptedException;
 import java.nio.charset.StandardCharsets;
 
 public class Lz4InputStreamTest {
@@ -190,6 +193,39 @@ public class Lz4InputStreamTest {
             int read = is.read(buf);
             // System.out.println(read);
             Assert.assertEquals(new String(buf, 0, read), sb.toString());
+        }
+    }
+
+    @DataProvider
+    public Object[][] mismatchedBlockLengths() {
+        return new Object[][] { { -1, "LZ4 decompression failed" }, { 1, "LZ4 decompressed size mismatch" } };
+    }
+
+    @Test(dataProvider = "mismatchedBlockLengths", groups = { "unit" })
+    public void rejectsMismatchedDecompressedSize(int lengthAdjustment, String expectedMessage) throws IOException {
+        byte[] first = "The first block has a larger payload".getBytes(StandardCharsets.US_ASCII);
+        byte[] second = "The second block".getBytes(StandardCharsets.US_ASCII);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int secondBlockOffset;
+        try (Lz4OutputStream out = new Lz4OutputStream(bytes, 1024, null)) {
+            out.write(first);
+            out.flush();
+            secondBlockOffset = bytes.size();
+            out.write(second);
+        }
+
+        byte[] blocks = bytes.toByteArray();
+        ClickHouseByteUtils.setInt32(blocks, secondBlockOffset + 21, second.length + lengthAdjustment);
+        int compressedSize = ClickHouseByteUtils.getInt32(blocks, secondBlockOffset + 17);
+        long[] checksum = ClickHouseCityHash.cityHash128(blocks, secondBlockOffset + 16, compressedSize);
+        ClickHouseByteUtils.setInt64(blocks, secondBlockOffset, checksum[0]);
+        ClickHouseByteUtils.setInt64(blocks, secondBlockOffset + 8, checksum[1]);
+
+        try (Lz4InputStream in = new Lz4InputStream(new ByteArrayInputStream(blocks))) {
+            Assert.assertEquals(in.readBytes(first.length), first);
+            StreamCorruptedException failure = Assert.expectThrows(StreamCorruptedException.class, in::read);
+            Assert.assertTrue(failure.getMessage().contains(expectedMessage), failure.getMessage());
+            Assert.assertEquals(in.read(), -1);
         }
     }
 }
