@@ -149,9 +149,10 @@ jobs:
     needs: compile
     strategy:
       matrix:
-        # most recent LTS releases as well as latest stable builds
+        # most recent LTS releases. Not `latest`: the test setup of this branch starts the server with
+        # /bin/sh, and the image has no shell since 26.12.
         # https://github.com/ClickHouse/ClickHouse/pulls?q=is%3Aopen+is%3Apr+label%3Arelease
-        clickhouse: ["25.8", "26.3", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         project: ["clickhouse-http-client", "client-v2"]
       fail-fast: false
     timeout-minutes: 15
@@ -206,6 +207,8 @@ jobs:
           retention-days: 5
 
   test-with-cloud:
+    # Not on pull requests, as on main: start the workflow by hand to test against Cloud.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: compile
     strategy:
@@ -257,7 +260,9 @@ jobs:
         run: mvn --also-make --batch-mode --no-transfer-progress -DskipTests=true -Dmaven.javadoc.skip=true install
       - name: Generate Database Name
         run: |
-          RANDOM_DB="clickhouse_java_test_${GITHUB_RUN_ID}_${RANDOM}"
+          # cloud-cleanup.yml on main runs every hour. It drops a test database that is older than
+          # 60 minutes, or that has no creation time (epoch ms) in its name.
+          RANDOM_DB="clickhouse_java_test_${GITHUB_RUN_ID}_${RANDOM}_$(date +%s%3N)"
           echo "TEST_DB_NAME=$RANDOM_DB" >> $GITHUB_ENV
           echo "Generated database name: $RANDOM_DB"
       - name: Create Temporary Database
@@ -311,7 +316,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         # here http, http_client and apache_http_client represent different value of http_connection_provider
 #        protocol: ["http", "http_client", "apache_http_client"]
         protocol: ["apache_http_client"]
@@ -371,7 +376,7 @@ jobs:
     needs: test-jdbc-driver
     strategy:
       matrix:
-        clickhouse: ["25.8", "26.3", "26.8", "latest"]
+        clickhouse: ["25.8", "26.3", "26.8"]
         # grpc is not fully supported, and http_client and apache_http_client do not work in CI environment(due to limited threads?)
         protocol: ["http"]
         r2dbc: ["1.0.0.RELEASE"]
