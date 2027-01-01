@@ -50,4 +50,9 @@ public class ClickHouseNode {
     public InetSocketAddress getAddress() {
         return new InetSocketAddress(host, port);
     }
+
+    @Override
+    public String toString() {
+        return getBaseUri();
+    }
 }

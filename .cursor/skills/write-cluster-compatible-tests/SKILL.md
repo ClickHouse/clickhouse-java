@@ -68,7 +68,7 @@ waitForAllReplicas("users", "name = '" + user + "'", 1,
         sql -> client.queryAll(sql).stream().mapToLong(r -> r.getLong("matching_rows")).toArray());
 ```
 
-(In the tests of `clickhouse-http-client` and `clickhouse-jdbc`, which have the V1 HTTP client on their test classpath, the 3-arg `BaseIntegrationTest.waitForAllReplicas(table, condition, expectedRows)` of the `clickhouse-client` test jar also works.)
+(In the tests of `clickhouse-http-client`, `clickhouse-jdbc` and `clickhouse-r2dbc`, which have the V1 HTTP client on their test classpath, the 3-arg `BaseIntegrationTest.waitForAllReplicas(table, condition, expectedRows)` of the `clickhouse-client` test jar also works. `jdbc-v2` tests have their own 3-arg `JdbcIntegrationTest.waitForAllReplicas`.)
 
 ## `SYSTEM` Commands and System Tables
 
