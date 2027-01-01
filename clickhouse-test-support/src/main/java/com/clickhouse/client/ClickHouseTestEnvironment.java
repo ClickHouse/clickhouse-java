@@ -1,7 +1,5 @@
 package com.clickhouse.client;
 
-import com.clickhouse.data.ClickHouseVersion;
-
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -10,11 +8,7 @@ import java.util.UUID;
 
 /**
  * Integration-test target read from {@code TEST_*} environment variables.
- * <p>
- * It uses the deprecated {@link ClickHouseVersion} of {@code clickhouse-data} on purpose: the version rules stay the
- * same as in the V1 test helper that this class copies.
  */
-@SuppressWarnings("deprecation")
 final class ClickHouseTestEnvironment {
     static final String CONTAINER = "TEST_CLICKHOUSE_CONTAINER";
     static final String IMAGE = "TEST_CLICKHOUSE_IMAGE";
@@ -100,6 +94,17 @@ final class ClickHouseTestEnvironment {
         }
     }
 
+    /**
+     * Reads the test target from the environment.
+     * <p>
+     * The version rules use the deprecated {@code ClickHouseVersion} of {@code clickhouse-data}, as the V2 tests do.
+     * The V1 test helper used {@code ClickHouseVersionUtils} of the V1 client, which has the same code. This module
+     * does not depend on the V1 client.
+     *
+     * @param env environment variables
+     * @return the test target
+     */
+    @SuppressWarnings("deprecation")
     static ClickHouseTestEnvironment from(Map<String, String> env) {
         Map<String, String> source = new HashMap<String, String>();
         if (env != null) {
@@ -131,12 +136,13 @@ final class ClickHouseTestEnvironment {
             clickHouseVersion = "";
             imageRef = imageName;
         } else {
-            clickHouseVersion = ClickHouseVersion.of(requestedVersion).getYear() == 0 ? "" : requestedVersion;
+            clickHouseVersion = com.clickhouse.data.ClickHouseVersion.of(requestedVersion).getYear() == 0 ? ""
+                    : requestedVersion;
             imageRef = imageName + ":" + requestedVersion;
         }
 
         String additionalPackages = value(source, ADDITIONAL_PACKAGES);
-        if (ClickHouseVersion.check(clickHouseVersion, "(,21.3]")) {
+        if (com.clickhouse.data.ClickHouseVersion.check(clickHouseVersion, "(,21.3]")) {
             if (additionalPackages == null) {
                 additionalPackages = "tzdata";
             } else if (!additionalPackages.contains("tzdata")) {

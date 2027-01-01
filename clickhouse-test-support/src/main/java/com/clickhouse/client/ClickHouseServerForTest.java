@@ -98,13 +98,13 @@ public class ClickHouseServerForTest {
         if (isCloud()) {
             Endpoint endpoint = cloudHttpEndpoint();
             // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
-            return ClickHouseNode.of(endpoint.host, endpoint.port, true);
+            return ClickHouseNode.of(ClickHouseProtocol.HTTP, endpoint.host, endpoint.port, true);
         }
 
         int port = useSecurePort ? protocol.getDefaultSecurePort() : protocol.getDefaultPort();
         Endpoint endpoint = resolve(protocol, port, true);
         // review-lint: allow-deprecated (the ClickHouseNode of this module, not the V1 class)
-        return ClickHouseNode.of(endpoint.host, endpoint.port, useSecurePort);
+        return ClickHouseNode.of(protocol, endpoint.host, endpoint.port, useSecurePort);
     }
 
     public static boolean hasProxyAddress() {
