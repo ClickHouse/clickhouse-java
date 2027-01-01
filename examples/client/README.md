@@ -61,7 +61,7 @@ To run:
 mvn exec:java -Dexec.mainClass="com.clickhouse.examples.formats.ProtobufMain"
 ```
 
-To run with a snapshot version of ClickHouse Java client (replace `0.6.0` with the actual version and use repository `https://oss.sonatype.org/content/repositories/snapshots`)
+To run with a snapshot version of ClickHouse Java client (replace `0.6.0` with the actual version and use repository `https://central.sonatype.com/repository/maven-snapshots/`)
 ```shell
 mvn exec:java -Dclickhouse-java.version=0.6.0-SNAPSHOT -Dexec.mainClass="com.clickhouse.examples.formats.ProtobufMain"
 ```

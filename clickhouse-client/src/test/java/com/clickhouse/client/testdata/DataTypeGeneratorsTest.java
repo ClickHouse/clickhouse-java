@@ -66,6 +66,11 @@ public class DataTypeGeneratorsTest {
                 {tuple(bool(), uuid()), Arrays.asList(true, new UUID(0, 1)),
                         "(true, '00000000-0000-0000-0000-000000000001')"},
                 {map(string(), array(uint8())), mapValue, "map('k', [1, 2])"},
+                {variant(int8(), string()), new VariantValue(string(), "a"), "'a'"},
+                {variant(int8(), string()), null, "NULL"},
+                {qbit(int8(), 3), Arrays.asList((byte) 1, (byte) -2, (byte) 3), "[1, -2, 3]"},
+                {qbit(bfloat16(), 2), Arrays.asList(1f, -0f),
+                        "[reinterpretAsFloat32(toUInt32(1065353216)), reinterpretAsFloat32(toUInt32(2147483648))]"},
         };
     }
 
@@ -129,6 +134,15 @@ public class DataTypeGeneratorsTest {
                 {tuple(bool(), date()), Arrays.asList(true, LocalDate.of(2020, 1, 1)), "(true,'2020-01-01')",
                         "(true,'2020-01-01')"},
                 {map(string(), array(uint8())), mapValue, "{'k':[1,2]}", "{'k':[1,2]}"},
+                {variant(int8(), string()), new VariantValue(string(), "a\t"), "a\\t", "'a\\t'"},
+                {variant(int8(), date()), new VariantValue(date(), LocalDate.of(2020, 1, 1)), "2020-01-01",
+                        "'2020-01-01'"},
+                {ambiguousVariant(int8(), int16()), new VariantValue(int8(), (byte) -1), "-1", "-1"},
+                {variant(int8(), string()), null, "\\N", "NULL"},
+                {qbit(float64(), 3), Arrays.asList(1.5, -0d, Double.NaN), "[1.5,-0,nan]", "[1.5,-0,nan]"},
+                {qbit(bfloat16(), 2), Arrays.asList(Float.intBitsToFloat(0x7F7F0000), 3.140625f),
+                        "[3.3895314e38,3.140625]", "[3.3895314e38,3.140625]"},
+                {nullable(qbit(float32(), 2)), null, "\\N", "NULL"},
         };
     }
 
@@ -154,6 +168,11 @@ public class DataTypeGeneratorsTest {
                 {array(array(nothing())), "Array(Array(Nullable(Nothing)))"},
                 {namedTuple(fields), "Tuple(`a.b` Int32, `we\\`ird` LowCardinality(String))"},
                 {nested(fields), "Nested(`a.b` Int32, `we\\`ird` LowCardinality(String))"},
+                {variant(uuid(), array(string())), "Variant(UUID, Array(String))"},
+                {ambiguousVariant(int32(), lowCardinality(string()), string()),
+                        "Variant(Int32, LowCardinality(String), String)"},
+                {qbit(float32(), 16, 8), "QBit(Float32, 16, 8)"},
+                {array(nullable(qbit(bfloat16(), 4))), "Array(Nullable(QBit(BFloat16, 4)))"},
         };
     }
 
@@ -199,6 +218,10 @@ public class DataTypeGeneratorsTest {
                 {enumNearMax16(), new Object[] {"v-32768", "v-129", "v-128", "v127", "v128", "v32767"}},
                 {array(int8()), new Object[] {Collections.emptyList(), Collections.singletonList(Byte.MIN_VALUE)}},
                 {nothing(), new Object[] {null}},
+                {bfloat16(), new Object[] {Float.NaN, -0f, Float.POSITIVE_INFINITY, Float.intBitsToFloat(0x7F7F0000),
+                        Float.intBitsToFloat(0x00010000), Float.intBitsToFloat(0x80010000)}},
+                {qbit(int8(), 5), new Object[] {Arrays.asList((byte) -128, (byte) -127, (byte) -126, (byte) -125,
+                        (byte) -124), Arrays.asList((byte) 127, (byte) -128, (byte) -127, (byte) -126, (byte) -125)}},
         };
     }
 
@@ -273,6 +296,49 @@ public class DataTypeGeneratorsTest {
     }
 
     @Test(groups = {"unit"})
+    public void testVariantValues() {
+        DataTypeGenerator variant = variant(bool(), int8());
+        List<Object> values = variant.generate(new Random(1));
+
+        Assert.assertEquals(values.subList(0, 7), Arrays.asList(null, new VariantValue(bool(), true),
+                new VariantValue(int8(), Byte.MIN_VALUE), new VariantValue(bool(), false),
+                new VariantValue(int8(), (byte) -127), new VariantValue(int8(), (byte) -126), null));
+        Assert.assertEquals(values.size(), 2 + 256 + (2 + 256 + NULL_FREQUENCY - 1) / NULL_FREQUENCY);
+        Set<Object> int8Values = new HashSet<>();
+        for (Object value : values) {
+            if (value != null && ((VariantValue) value).getAlternative().getType().equals("Int8")) {
+                int8Values.add(((VariantValue) value).getValue());
+            }
+        }
+        Assert.assertEquals(int8Values, new HashSet<>(int8().generate(new Random(1))));
+        Assert.assertEquals(variant.getInsertType(values.get(1)), "Bool");
+        Assert.assertEquals(variant.getInsertType(null), "Nullable(Nothing)");
+        Assert.assertEquals(variant.getRequiredSettings().get("cast_string_to_variant_use_inference"), "0");
+        Assert.assertTrue(variant.getRequiredSettings().containsKey("max_query_size"));
+        Assert.assertFalse(variant.getRequiredSettings().containsKey("allow_suspicious_variant_types"));
+        Assert.assertEquals(ambiguousVariant(int8(), int16()).getRequiredSettings().get("allow_suspicious_variant_types"),
+                "1");
+        Assert.assertEquals(variant(int8(), time()).getRequiredSettings().get("enable_time_time64_type"), "1");
+    }
+
+    @Test(groups = {"unit"})
+    public void testVariantDataSetSql() {
+        TestDataSet dataSet = TestDataSet.of(variant(bool(), enum8Single()));
+        String cast = "CAST(`value`, 'Variant(Bool, Enum8(\\'only\\' = 42))')";
+
+        Assert.assertEquals(dataSet.getInsertSql("t"), "INSERT INTO t (id, `value`) "
+                + "SELECT id, " + cast + " FROM format(Values, 'id Int32, `value` Nullable(Nothing)', '(0, NULL)')\n"
+                + "UNION ALL\n"
+                + "SELECT id, " + cast + " FROM format(Values, 'id Int32, `value` Bool', '(1, true), (3, false)')\n"
+                + "UNION ALL\n"
+                + "SELECT id, " + cast + " FROM format(Values, 'id Int32, `value` Enum8(\\'only\\' = 42)', "
+                + "'(2, \\'only\\')')");
+        Assert.assertEquals(dataSet.getTsv(), "0\t\\N\n1\ttrue\n2\tonly\n3\tfalse\n");
+        Assert.assertEquals(TestDataSet.of(int8()).getInsertSql("t").substring(0, 46),
+                "INSERT INTO t (id, `value`) VALUES (0, -128),\n");
+    }
+
+    @Test(groups = {"unit"})
     public void testDataSetIsReproducible() {
         TestDataSet dataSet = TestDataSet.builder().seed(7).column("v", float64()).column("s", string()).build();
 
@@ -301,6 +367,12 @@ public class DataTypeGeneratorsTest {
         Assert.expectThrows(IllegalArgumentException.class, () -> decimal(10, 11));
         Assert.expectThrows(IllegalArgumentException.class, () -> dateTime64(10, "UTC"));
         Assert.expectThrows(IllegalArgumentException.class, () -> interval("Century"));
+        Assert.expectThrows(IllegalArgumentException.class, DataTypeGenerators::variant);
+        Assert.expectThrows(IllegalArgumentException.class, () -> variant(nullable(int8())));
+        Assert.expectThrows(IllegalArgumentException.class, () -> array(variant(int8(), string())));
+        Assert.expectThrows(IllegalArgumentException.class, () -> variant(variant(int8(), string())));
+        Assert.expectThrows(IllegalArgumentException.class, () -> variant(lowCardinality(nullable(string()))));
+        Assert.expectThrows(IllegalArgumentException.class, () -> variant(int8(), string(), int8()));
     }
 
     @Test(groups = {"unit"})

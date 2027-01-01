@@ -1,5 +1,12 @@
 package com.clickhouse.client.api;
 
+/**
+ * Error returned in an HTTP error response from ClickHouse (or from an HTTP intermediary when no ClickHouse error
+ * header is present, with {@link #getCode()} set to {@link #CODE_UNKNOWN}).
+ * <p>
+ * Created by the transport error-response reader with the server error code, HTTP status code, and {@code queryId}.
+ * Do not throw {@code ServerException} for client-side validation, stream-decoding, or local I/O errors.
+ */
 public class ServerException extends ClickHouseException {
 
     public static final int CODE_UNKNOWN = 0;

@@ -1,6 +1,8 @@
 package com.clickhouse.jdbc.internal;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.Date;
@@ -13,17 +15,21 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 
 import com.clickhouse.client.ClickHouseConfig;
 import com.clickhouse.client.ClickHouseRequest;
 import com.clickhouse.data.ClickHouseColumn;
 import com.clickhouse.data.ClickHouseDataProcessor;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseDataStreamFactory;
+import com.clickhouse.data.ClickHouseOutputStream;
 import com.clickhouse.data.ClickHousePipedOutputStream;
 import com.clickhouse.data.ClickHouseUtils;
 import com.clickhouse.data.ClickHouseValue;
@@ -37,6 +43,8 @@ import com.clickhouse.jdbc.SqlExceptionUtils;
 public class InputBasedPreparedStatement extends AbstractPreparedStatement implements ClickHousePreparedStatement {
     private static final Logger log = LoggerFactory.getLogger(InputBasedPreparedStatement.class);
 
+    private static final String SQL_STATE_CLIENT_ERROR = "HY000";
+
     private final Calendar defaultCalendar;
     private final ZoneId timeZoneForDate;
     private final ZoneId timeZoneForTs;
@@ -45,9 +53,12 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
     private final ClickHouseValue[] values;
     private final ClickHouseParameterMetaData paramMetaData;
     private final boolean[] flags;
+    private final boolean bufferRows;
 
     private int counter;
     private ClickHousePipedOutputStream stream;
+    private RowBuffer rowBytes;
+    private ClickHouseOutputStream rowOutput;
 
     protected InputBasedPreparedStatement(ClickHouseConnectionImpl connection, ClickHouseRequest<?> request,
             List<ClickHouseColumn> columns, int resultSetType, int resultSetConcurrency, int resultSetHoldability)
@@ -78,10 +89,37 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 connection.getTypeMap());
         flags = new boolean[size];
 
+        boolean hasFixedString = false;
+        for (ClickHouseColumn col : this.columns) {
+            if (hasFixedString(col)) {
+                hasFixedString = true;
+                break;
+            }
+        }
+        // the serializer rejects a FixedString value that is too long, but each value that the processor
+        // writes stays in the stream: write such rows to a buffer first, so that a rejected row is not
+        // written in part
+        bufferRows = hasFixedString;
+
         counter = 0;
         // it's important to make sure the queue has unlimited length
         stream = ClickHouseDataStreamFactory.getInstance().createPipedOutputStream(config.getWriteBufferSize(), 0,
                 config.getSocketTimeout());
+    }
+
+    private static boolean hasFixedString(ClickHouseColumn column) {
+        Deque<ClickHouseColumn> stack = new ArrayDeque<>();
+        stack.push(column);
+        while (!stack.isEmpty()) {
+            ClickHouseColumn c = stack.pop();
+            if (c.getDataType() == ClickHouseDataType.FixedString) {
+                return true;
+            }
+            for (ClickHouseColumn nested : c.getNestedColumns()) {
+                stack.push(nested);
+            }
+        }
+        return false;
     }
 
     protected void ensureParams() throws SQLException {
@@ -325,7 +363,7 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
     public void addBatch() throws SQLException {
         ensureOpen();
 
-        ClickHouseDataProcessor processor = getDataProcessor(stream, null, columns);
+        ClickHouseDataProcessor processor = getDataProcessor(bufferRows ? getRowOutput() : stream, null, columns);
         int nullAsDefault = getNullAsDefault();
         // validate the values before the actual write into the processor
         for (int i = 0, len = values.length; i < len; i++) {
@@ -344,6 +382,12 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
                 }
             }
         }
+        if (bufferRows) {
+            writeBufferedRow(processor);
+            counter++;
+            clearParameters();
+            return;
+        }
         // the actual write to the processor
         for (int i = 0, len = values.length; i < len; i++) {
             ClickHouseValue val = values[i];
@@ -356,6 +400,77 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
         }
         counter++;
         clearParameters();
+    }
+
+    private ClickHouseOutputStream getRowOutput() {
+        if (rowOutput == null) {
+            rowBytes = new RowBuffer(getConfig().getWriteBufferSize());
+            rowOutput = ClickHouseOutputStream.of(rowBytes);
+        }
+        return rowOutput;
+    }
+
+    private void writeBufferedRow(ClickHouseDataProcessor processor) throws SQLException {
+        try {
+            // makes the serializers of all columns
+            processor.getColumns();
+        } catch (RuntimeException e) {
+            resetDataProcessor();
+            throw new SQLException(e.getMessage(), SQL_STATE_CLIENT_ERROR, e);
+        }
+
+        boolean copying = false;
+        boolean written = false;
+        int i = 0;
+        try {
+            for (int len = values.length; i < len; i++) {
+                processor.write(values[i]);
+            }
+            rowOutput.flush();
+            copying = true;
+            rowBytes.moveTo(stream);
+            written = true;
+        } catch (IOException | RuntimeException e) {
+            if (i < values.length) {
+                throw new SQLException(ClickHouseUtils.format("Invalid value for parameter #%d [%s]: %s", i + 1,
+                        columns[i], e.getMessage()), SQL_STATE_CLIENT_ERROR, e);
+            }
+            throw new SQLException(copying ? "Failed to add the row to the batch, so the batch is cleared"
+                    : "Failed to add the row to the batch", SQL_STATE_CLIENT_ERROR, e);
+        } finally {
+            if (!written) {
+                // the processor can have read a value only once (for example an Enumeration in a Tuple), so all
+                // parameters must be set again
+                Arrays.fill(flags, false);
+            }
+            if (copying && !written) {
+                // part of the row can be in the stream already
+                clearBatch();
+            } else if (!written) {
+                // the row is not in the stream: drop the part of it that was written, and the processor
+                rowOutput = null;
+                rowBytes = null;
+                resetDataProcessor();
+            }
+        }
+    }
+
+    private static final class RowBuffer extends ByteArrayOutputStream {
+        private final int maxRetained;
+
+        RowBuffer(int maxRetained) {
+            this.maxRetained = maxRetained;
+        }
+
+        // writes the row to the output and empties the buffer; a buffer that grew for large rows is dropped after
+        // the next row that fits, so that it is not kept for the rest of the batch
+        void moveTo(OutputStream output) throws IOException {
+            output.write(buf, 0, count);
+            if (buf.length > maxRetained && count <= maxRetained) {
+                buf = new byte[32];
+            }
+            count = 0;
+        }
     }
 
     @Override
@@ -373,6 +488,8 @@ public class InputBasedPreparedStatement extends AbstractPreparedStatement imple
         ClickHouseConfig config = getConfig();
         stream = ClickHouseDataStreamFactory.getInstance().createPipedOutputStream(config.getWriteBufferSize(), 0,
                 config.getSocketTimeout());
+        rowOutput = null;
+        rowBytes = null;
         resetDataProcessor();
     }
 

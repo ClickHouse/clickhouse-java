@@ -43,6 +43,14 @@ interface Backend extends AutoCloseable {
             return null;
         }
 
+        /**
+         * True when the client gives the text of a {@code FixedString(N)} column without its trailing zero bytes
+         * (jdbc-v2, {@code docs/features.md}). Then the renderer writes the zero bytes from the column type.
+         */
+        default boolean trimsFixedString() {
+            return false;
+        }
+
         @Override
         void close() throws Exception;
     }

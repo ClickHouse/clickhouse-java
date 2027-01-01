@@ -216,17 +216,19 @@ public class NativeFormatReader extends AbstractBinaryFormatReader {
             List<Object> values;
             if (isNativeDecodableQBit(column)) {
                 // Decode the Native bit-plane layout (docs/qbit-encoding.md).
-                values = binaryStreamReader.readQBitNative(column, nRows);
+                values = readQBitColumn(column, nRows);
+            } else if (column.isArray() && column.getArrayNestedLevel() == 1
+                    && isNativeDecodableQBit(column.getNestedColumns().get(0))) {
+                values = readQBitArrayColumn(column, nRows);
             } else if (containsQBit(column)) {
-                // Any other QBit shape (non-float element, strided, Nullable/LowCardinality, or nested)
-                // uses a Native layout this reader does not decode; fail loudly rather than misread the
-                // block and desynchronize the columns that follow (docs/qbit-encoding.md).
+                // Any other QBit shape uses a Native layout this reader does not decode; fail loudly rather
+                // than misread the block and desynchronize the columns that follow (docs/qbit-encoding.md).
                 throw new ClientException("Reading column '" + column.getColumnName() + "' ("
                         + column.getOriginalTypeName() + ") from the Native format is not supported: "
-                        + "this reader decodes only a plain top-level QBit column with a Float32, Float64 "
-                        + "or BFloat16 element type. A QBit whose element type is none of those, or that is "
-                        + "strided, wrapped in Nullable/LowCardinality, or nested inside another type "
-                        + "(e.g. Array/Tuple/Map), is not decoded. Use a RowBinary format "
+                        + "this reader decodes a QBit column with an Int8, BFloat16, Float32 or Float64 element "
+                        + "type, also when it is strided, Nullable, or the element of a one-level Array. "
+                        + "A QBit with another element type, in LowCardinality, or inside a Tuple, Map, "
+                        + "Variant, multi-level Array or another container is not decoded. Use a RowBinary format "
                         + "(e.g. RowBinaryWithNamesAndTypes) to read such QBit values");
             } else if (isGeo(column)) {
                 // Native writes a geo column column-major: a Point as the two Float64 sub-columns of its
@@ -291,29 +293,219 @@ public class NativeFormatReader extends AbstractBinaryFormatReader {
     }
 
     /**
-     * Returns {@code true} for a plain top-level {@code QBit(Float32|Float64|BFloat16, dimension)} the
-     * reader can decode from the Native bit-plane layout — not {@code Nullable}/{@code LowCardinality},
-     * not strided, not nested. Other QBit shapes are caught by {@link #containsQBit} and rejected in
-     * {@link #readBlock} (see {@code docs/qbit-encoding.md}).
+     * Returns {@code true} for a {@code QBit(Int8|BFloat16|Float32|Float64, dimension[, stride])} column, also
+     * {@code Nullable}, that the reader can decode from the Native bit-plane layout. Other QBit shapes are caught
+     * by {@link #containsQBit} and rejected in {@link #readBlock} (see {@code docs/qbit-encoding.md}).
      */
     private static boolean isNativeDecodableQBit(ClickHouseColumn column) {
-        if (column.getDataType() != ClickHouseDataType.QBit
-                || column.isNullable() || column.isLowCardinality()
+        if (column.getDataType() != ClickHouseDataType.QBit || column.isLowCardinality()
                 || column.getNestedColumns().isEmpty()) {
             return false;
         }
-        // A strided QBit has a third parameter (stride) and a plane count this decoder does not handle.
-        if (column.getParameters().size() > 2) {
-            return false;
-        }
         switch (column.getNestedColumns().get(0).getDataType()) {
+            case Int8:
+            case BFloat16:
             case Float32:
             case Float64:
-            case BFloat16:
                 return true;
             default:
                 return false;
         }
+    }
+
+    /**
+     * Reads {@code count} values of a QBit column accepted by {@link #isNativeDecodableQBit}. A {@code Nullable}
+     * column starts with a null map of {@code count} bytes; a null row still has a placeholder vector after it.
+     */
+    private List<Object> readQBitColumn(ClickHouseColumn column, int count) throws IOException {
+        // Reject a stride that ClickHouse does not allow before the null map and the bit planes are read.
+        qbitStride(column, column.getColumnName());
+        boolean[] nulls = null;
+        if (column.isNullable()) {
+            nulls = new boolean[count];
+            for (int j = 0; j < count; j++) {
+                nulls[j] = binaryStreamReader.readByte() == 1;
+            }
+        }
+        List<Object> values = readQBitBitPlanes(column, count);
+        if (nulls != null) {
+            for (int j = 0; j < count; j++) {
+                if (nulls[j]) {
+                    values.set(j, null);
+                }
+            }
+        }
+        return values;
+    }
+
+    /**
+     * Returns the stride of a {@code QBit(element_type, dimension[, stride])} column: its third parameter, or the
+     * dimension when the type has no stride. Reads no bytes, so the reader can check a QBit column before it reads the
+     * payload of the column.
+     *
+     * @param column     QBit column information
+     * @param columnName name of the result column for the error message (the element of an {@code Array} column has
+     *                   no name of its own)
+     * @return the stride
+     * @throws ClientException when ClickHouse does not allow the dimension or the stride: the dimension must be
+     *         positive, and the stride must divide the dimension and be a multiple of 8 when it is smaller than the
+     *         dimension
+     */
+    private static int qbitStride(ClickHouseColumn column, String columnName) {
+        final int dimension = column.getPrecision();
+        if (dimension <= 0) {
+            throw new ClientException("Failed to read QBit column '" + columnName
+                    + "' from the Native format: ClickHouse requires a positive QBit dimension. Got dimension "
+                    + dimension);
+        }
+        final List<String> parameters = column.getParameters();
+        final int stride = parameters.size() > 2 ? Integer.parseInt(parameters.get(2).trim()) : dimension;
+        if (stride <= 0 || dimension % stride != 0 || (stride < dimension && stride % 8 != 0)) {
+            throw new ClientException("Failed to read QBit column '" + columnName
+                    + "' from the Native format: ClickHouse requires a QBit stride that divides the dimension "
+                    + dimension + " and, when it is smaller than the dimension, is a multiple of 8. Got stride "
+                    + stride);
+        }
+        return stride;
+    }
+
+    /**
+     * Reads the bit planes of {@code nRows} values of a QBit column accepted by {@link #isNativeDecodableQBit}, and
+     * reverses the server's bit-plane transpose into one vector per value. Values match the RowBinary path
+     * ({@link BinaryStreamReader#readValue}), so a {@code QBit} round-trips equally through either format. The caller
+     * reads the null map of a {@code Nullable(QBit)} column. See {@code docs/qbit-encoding.md} for the wire layout and
+     * the transpose math.
+     *
+     * @param column QBit column information (element type in the nested column, dimension in precision,
+     *               optional stride in the third parameter)
+     * @param nRows  number of QBit values to read
+     * @return one materialized vector per value, in order
+     * @throws IOException when an IO error occurs
+     */
+    private List<Object> readQBitBitPlanes(ClickHouseColumn column, int nRows) throws IOException {
+        final ClickHouseDataType elementType = column.getNestedColumns().get(0).getDataType();
+        final int elementBits = elementType.getByteLength() * 8; // 8, 16, 32 or 64 bit planes per stride group
+        final int dimension = column.getPrecision();
+        final int stride = qbitStride(column, column.getColumnName());
+        if (nRows == 0) {
+            // No values: read no bytes, and allocate no bit planes (a strided type can have thousands).
+            return new ArrayList<>();
+        }
+        final int groups = dimension / stride;
+        final int bytesPerPlane = (stride + 7) / 8;
+        final int totalBits = bytesPerPlane * 8;
+
+        // Planes are column-major: each holds nRows * bytesPerPlane bytes (docs/qbit-encoding.md).
+        // Size it in a long and guard against int overflow, since both factors come off the wire.
+        final long planeBytesLong = (long) nRows * bytesPerPlane;
+        if (planeBytesLong > Integer.MAX_VALUE) {
+            throw new ClientException("QBit Native block too large to decode: " + nRows + " rows x "
+                    + bytesPerPlane + " bytes per bit plane exceeds the maximum array size ("
+                    + Integer.MAX_VALUE + ")");
+        }
+        final int planeBytes = (int) planeBytesLong;
+        // Group-major: the elementBits planes of stride group 0, then those of group 1, and so on.
+        byte[][] planes = new byte[groups * elementBits][];
+        for (int p = 0; p < planes.length; p++) {
+            planes[p] = BinaryStreamReader.readNBytes(input, planeBytes);
+        }
+
+        // Per-element byte offset and bit mask within a plane row of a stride group (docs/qbit-encoding.md).
+        int[] elementByte = new int[stride];
+        int[] elementMask = new int[stride];
+        for (int j = 0; j < stride; j++) {
+            int bitIndex = (totalBits - 1) - (j ^ 7);
+            elementByte[j] = bitIndex >> 3;
+            elementMask[j] = 1 << (bitIndex & 7);
+        }
+
+        List<Object> values = new ArrayList<>(nRows);
+        for (int r = 0; r < nRows; r++) {
+            final int rowBase = r * bytesPerPlane;
+            long[] bits = new long[dimension];
+            for (int g = 0; g < groups; g++) {
+                final int firstElement = g * stride;
+                for (int p = 0; p < elementBits; p++) {
+                    final byte[] plane = planes[g * elementBits + p];
+                    final long planeBit = 1L << (elementBits - 1 - p);
+                    for (int j = 0; j < stride; j++) {
+                        if ((plane[rowBase + elementByte[j]] & elementMask[j]) != 0) {
+                            bits[firstElement + j] |= planeBit;
+                        }
+                    }
+                }
+            }
+
+            BinaryStreamReader.ArrayValue vector;
+            if (elementType == ClickHouseDataType.Float64) {
+                vector = new BinaryStreamReader.ArrayValue(double.class, dimension);
+                for (int j = 0; j < dimension; j++) {
+                    vector.set(j, Double.longBitsToDouble(bits[j]));
+                }
+            } else if (elementType == ClickHouseDataType.Int8) {
+                vector = new BinaryStreamReader.ArrayValue(byte.class, dimension);
+                for (int j = 0; j < dimension; j++) {
+                    vector.set(j, (byte) bits[j]);
+                }
+            } else {
+                final boolean isBFloat16 = elementType == ClickHouseDataType.BFloat16;
+                vector = new BinaryStreamReader.ArrayValue(float.class, dimension);
+                for (int j = 0; j < dimension; j++) {
+                    // BFloat16 carries the high 16 bits of a Float32; widen it the same way readBFloat16LE does.
+                    int intBits = isBFloat16 ? ((int) bits[j] << 16) : (int) bits[j];
+                    vector.set(j, Float.intBitsToFloat(intBits));
+                }
+            }
+            values.add(binaryStreamReader.convertArrayWithDefaultTypeHint(vector));
+        }
+        return values;
+    }
+
+    /**
+     * Reads an {@code Array(QBit(...))} or {@code Array(Nullable(QBit(...)))} column: {@code nRows} cumulative
+     * offsets, then the QBit column of all elements. Each row is an {@code ArrayValue} with the item class that
+     * {@link BinaryStreamReader#readArray} gives for the same column over RowBinary.
+     */
+    private List<Object> readQBitArrayColumn(ClickHouseColumn column, int nRows) throws IOException {
+        ClickHouseColumn elementColumn = column.getNestedColumns().get(0);
+        // Reject a stride that ClickHouse does not allow before any byte of the column is read.
+        qbitStride(elementColumn, column.getColumnName());
+        // Check each offset when it is read: the last offset is the element count of the QBit column that follows,
+        // so an offset that decreases must fail before the elements are read and indexed.
+        long[] offsets = new long[nRows];
+        long previous = 0;
+        for (int j = 0; j < nRows; j++) {
+            offsets[j] = binaryStreamReader.readLongLE();
+            if (offsets[j] < previous) {
+                throw new ClientException("Failed to read column '" + column.getColumnName()
+                        + "': its array offsets decrease at row " + j);
+            }
+            previous = offsets[j];
+        }
+        List<Object> elements = readQBitColumn(elementColumn, nRows == 0 ? 0 : Math.toIntExact(offsets[nRows - 1]));
+
+        List<Object> values = new ArrayList<>(nRows);
+        int start = 0;
+        for (int j = 0; j < nRows; j++) {
+            int end = (int) offsets[j];
+            int len = end - start;
+            BinaryStreamReader.ArrayValue array;
+            if (len == 0) {
+                // Reads no bytes; gives the same empty array as the RowBinary read.
+                array = binaryStreamReader.readArray(column, 0);
+            } else {
+                Object first = elements.get(start);
+                Class<?> itemClass = elementColumn.isNullable() ? Object.class
+                        : first instanceof List ? List.class : first.getClass();
+                array = new BinaryStreamReader.ArrayValue(itemClass, len);
+                for (int k = 0; k < len; k++) {
+                    array.set(k, elements.get(start + k));
+                }
+            }
+            values.add(array);
+            start = end;
+        }
+        return values;
     }
 
     /**
@@ -340,9 +532,9 @@ public class NativeFormatReader extends AbstractBinaryFormatReader {
 
     /**
      * Returns {@code true} if {@code column} is or contains a {@code QBit} anywhere in its nested type
-     * tree (e.g. {@code Array}/{@code Tuple}/{@code Map(String, QBit(...))}). Used by {@link #readBlock}
-     * to reject the QBit shapes {@link #isNativeDecodableQBit} does not decode. {@code Nullable}/
-     * {@code LowCardinality} are column flags, so a wrapped {@code QBit} still reports
+     * tree (e.g. {@code Tuple}/{@code Map(String, QBit(...))}). Used by {@link #readBlock} to reject the
+     * QBit shapes that {@link #isNativeDecodableQBit} and {@link #readQBitArrayColumn} do not decode.
+     * {@code Nullable}/{@code LowCardinality} are column flags, so a wrapped {@code QBit} still reports
      * {@code dataType == QBit} here.
      */
     private static boolean containsQBit(ClickHouseColumn column) {

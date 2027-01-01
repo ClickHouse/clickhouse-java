@@ -28,6 +28,7 @@ import java.util.GregorianCalendar;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
@@ -155,6 +156,77 @@ public class ArrayResultSetTest {
         assertEquals(rs.getInt(2), 0);
         assertTrue(rs.wasNull());
         assertTrue(rs.wasNull());
+    }
+
+    @Test
+    void testIndexReadClearsWasNull() throws Throwable {
+        String[] array = {null, "b", "c"};
+        ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Nullable(String))").get(0));
+        assertTrue(rs.next());
+
+        Assert.ThrowingRunnable[] indexReads = new Assert.ThrowingRunnable[]{
+                () -> assertEquals(rs.getByte(1), (byte) 1),
+                () -> assertEquals(rs.getShort(1), (short) 1),
+                () -> assertEquals(rs.getInt(1), 1),
+                () -> assertEquals(rs.getLong(1), 1L),
+                () -> assertEquals(rs.getFloat(1), 1.0f),
+                () -> assertEquals(rs.getDouble(1), 1.0d),
+                () -> assertEquals(rs.getBigDecimal(1, 0), BigDecimal.valueOf(1)),
+                () -> assertEquals(rs.getString(1), "1"),
+                () -> assertEquals(rs.getNString(1), "1"),
+                () -> assertEquals(rs.getObject(1), 1),
+                () -> assertEquals(rs.getObject(1, String.class), "1"),
+                () -> assertEquals(rs.getByte("INDEX"), (byte) 1),
+                () -> assertEquals(rs.getShort("INDEX"), (short) 1),
+                () -> assertEquals(rs.getInt("INDEX"), 1),
+                () -> assertEquals(rs.getLong("INDEX"), 1L),
+                () -> assertEquals(rs.getFloat("INDEX"), 1.0f),
+                () -> assertEquals(rs.getDouble("INDEX"), 1.0d),
+                () -> assertEquals(rs.getBigDecimal("INDEX", 0), BigDecimal.valueOf(1)),
+                () -> assertEquals(rs.getString("INDEX"), "1"),
+                () -> assertEquals(rs.getNString("INDEX"), "1"),
+                () -> assertEquals(rs.getObject("INDEX"), 1),
+                () -> assertEquals(rs.getObject("INDEX", Integer.class), 1),
+        };
+
+        for (Assert.ThrowingRunnable indexRead : indexReads) {
+            assertNull(rs.getString(2));
+            assertTrue(rs.wasNull());
+            indexRead.run();
+            assertFalse(rs.wasNull(), "wasNull() must be false after an INDEX read");
+        }
+    }
+
+    @Test
+    void testWasNullTracksIndexAndValueReads() throws SQLException {
+        String[] array = {null, "b", "c"};
+        ArrayResultSet rs = new ArrayResultSet(array, ClickHouseColumn.parse("v Array(Nullable(String))").get(0));
+
+        while (rs.next()) {
+            int index = rs.getInt("INDEX");
+            assertFalse(rs.wasNull());
+            assertEquals(index, rs.getRow());
+            assertEquals(rs.getString("VALUE"), array[index - 1]);
+            if (array[index - 1] == null) {
+                assertTrue(rs.wasNull());
+            } else {
+                assertFalse(rs.wasNull());
+            }
+        }
+
+        rs.absolute(1);
+        assertNull(rs.getObject(2));
+        assertTrue(rs.wasNull());
+        assertEquals(rs.getInt(1), 1);
+        assertFalse(rs.wasNull());
+        assertEquals(rs.getObject(1), 1);
+        assertFalse(rs.wasNull());
+
+        assertTrue(rs.next());
+        assertEquals(rs.getInt(1), 2);
+        assertFalse(rs.wasNull());
+        assertEquals(rs.getString("VALUE"), "b");
+        assertFalse(rs.wasNull());
     }
 
     @Test(dataProvider = "testPrimitiveValues")

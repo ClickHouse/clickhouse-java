@@ -102,6 +102,7 @@ For each change:
 - If the property affects connection, retry, timeout, compression, SQL rendering, or authentication behavior, treat it as compatibility-sensitive and add focused tests.
 - If the property becomes user-visible in `client-v2` or `jdbc-v2`, consider whether `docs/features.md` should be updated.
 - A new `ClientConfigProperties` or `DriverProperties` constant has a short, useful `@ConfigDescription` annotation. `Driver#getPropertyInfo` returns this description. The build fails when a constant has no description.
+- A new `ClientConfigProperties` constant whose value can be a secret (a password, a token, a private key) is in the `SENSITIVE` set of the enum, so that `isSensitive()` returns `true`. A new `@Deprecated` constant is also in the `DEPRECATED` set; a unit test checks it.
 
 # Existing configuration property changed
 

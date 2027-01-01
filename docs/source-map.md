@@ -72,7 +72,7 @@ parser areas (v1 and v2) also have a detail label: `jdbc-metadata` and `sql-pars
   `ClientException`, `ServerException`, `ClickHouseException`, `ClientFaultCause`,
   `DataTransferException`; jdbc `SqlExceptionUtils` (v1); data `ClickHouseChecker`.
 - **JDBC insert** — `jdbc-v2/.../jdbc/` `PreparedStatementImpl`,
-  `WriterStatementImpl`. v1: `clickhouse-jdbc/.../jdbc/ClickHousePreparedStatement`.
+  `StreamingPreparedStatementImpl`, `WriterStatementImpl`. v1: `clickhouse-jdbc/.../jdbc/ClickHousePreparedStatement`.
 - **JDBC read** — `jdbc-v2/.../jdbc/` `ResultSetImpl`, `StatementImpl`.
   v1: `ClickHouseResultSet`, `ClickHouseStatement`.
 - **JDBC metadata** — `jdbc-v2/.../jdbc/metadata/` (`DatabaseMetaDataImpl`,

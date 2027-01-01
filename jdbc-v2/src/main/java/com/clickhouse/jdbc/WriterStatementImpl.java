@@ -7,6 +7,7 @@ import com.clickhouse.client.api.insert.InsertResponse;
 import com.clickhouse.client.api.insert.InsertSettings;
 import com.clickhouse.client.api.metadata.TableSchema;
 import com.clickhouse.data.ClickHouseColumn;
+import com.clickhouse.data.ClickHouseDataType;
 import com.clickhouse.data.ClickHouseFormat;
 import com.clickhouse.jdbc.internal.ExceptionUtils;
 import com.clickhouse.jdbc.internal.ParsedPreparedStatement;
@@ -18,6 +19,9 @@ import java.io.InputStream;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.Clob;
@@ -31,10 +35,13 @@ import java.sql.SQLType;
 import java.sql.SQLXML;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
@@ -49,14 +56,38 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
     private static final Logger LOG = LoggerFactory.getLogger(WriterStatementImpl.class);
 
+    /**
+     * Column types that take a {@code String} value: text types, and types that hold a {@code String} as it is.
+     */
+    private static final Set<ClickHouseDataType> STRING_VALUE_TYPES = EnumSet.of(
+            ClickHouseDataType.String, ClickHouseDataType.FixedString, ClickHouseDataType.Enum8,
+            ClickHouseDataType.Enum16, ClickHouseDataType.JSON, ClickHouseDataType.Dynamic, ClickHouseDataType.Variant);
+
     private ByteArrayOutputStream out;
     private ClickHouseBinaryFormatWriter writer;
     private final TableSchema tableSchema;
+    private final int streamBufferSize;
 
     public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
                                ParsedPreparedStatement parsedStatement)
             throws SQLException {
+        this(connection, originalSql, tableSchema, parsedStatement, DEFAULT_STREAM_BUFFER_SIZE);
+    }
+
+    /**
+     * @param streamBufferSize maximum size of one read of the stream setters, in bytes for an
+     *                         {@code InputStream} and in characters for a {@code Reader}. It is also the first
+     *                         size of the value array when the length is unknown or larger.
+     * @throws IllegalArgumentException when {@code streamBufferSize} is not positive
+     */
+    public WriterStatementImpl(ConnectionImpl connection, String originalSql, TableSchema tableSchema,
+                               ParsedPreparedStatement parsedStatement, int streamBufferSize)
+            throws SQLException {
         super(connection, originalSql, parsedStatement);
+        if (streamBufferSize <= 0) {
+            throw new IllegalArgumentException("Stream buffer size must be positive: " + streamBufferSize);
+        }
+        this.streamBufferSize = streamBufferSize;
 
         if (parsedStatement.getInsertColumns() != null) {
             List<ClickHouseColumn> insertColumns = new ArrayList<>();
@@ -83,6 +114,24 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
         out = new ByteArrayOutputStream();
         writer = new RowBinaryFormatWriter(out, tableSchema, tableSchema.hasDefaults() ?
                 ClickHouseFormat.RowBinaryWithDefaults : ClickHouseFormat.RowBinary);
+    }
+
+    /**
+     * The writer knows the column types, so it does not cast a {@code String} to another type: a {@code String} is
+     * written only to a column of a type in {@link #STRING_VALUE_TYPES}. Values of a matching type are the
+     * responsibility of the application.
+     */
+    private void checkValueType(int parameterIndex, Object value) throws SQLException {
+        List<ClickHouseColumn> columns = tableSchema.getColumns();
+        if (value instanceof String && parameterIndex >= 1 && parameterIndex <= columns.size()) {
+            ClickHouseColumn column = columns.get(parameterIndex - 1);
+            // The value type of an AggregateFunction is the type of its argument, but its value is a state.
+            if (column.isAggregateFunction() || !STRING_VALUE_TYPES.contains(column.getValueDataType())) {
+                throw new SQLException("Cannot convert a String value to " + column.getOriginalTypeName()
+                        + " for column '" + column.getColumnName() + "' (parameter " + parameterIndex + ")",
+                        ExceptionUtils.SQL_STATE_DATA_EXCEPTION);
+            }
+        }
     }
 
     @Override
@@ -198,13 +247,16 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setString(int parameterIndex, String x) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, x);
         writer.setString(parameterIndex, x);
     }
 
     @Override
     public void setBytes(int parameterIndex, byte[] x) throws SQLException {
         ensureOpen();
-
+        // the writer keeps the value until the row is committed, so a later change of the caller's array must not
+        // change it
+        writer.setValue(parameterIndex, x == null ? null : x.clone());
     }
 
     @Override
@@ -224,69 +276,115 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, int length) throws SQLException {
-        ensureOpen();
+        setAsciiStream(parameterIndex, x, (long) length);
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, null)));
     }
 
     @Override
     public void setAsciiStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, length)));
     }
 
     @Override
     public void setUnicodeStream(int parameterIndex, InputStream x, int length) throws SQLException {
         ensureOpen();
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, (long) length)));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, int length) throws SQLException {
-        ensureOpen();
+        setBinaryStream(parameterIndex, x, (long) length);
     }
-
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, null));
     }
 
     @Override
     public void setBinaryStream(int parameterIndex, InputStream x, long length) throws SQLException {
         ensureOpen();
-
+        writer.setValue(parameterIndex, readStream(parameterIndex, x, length));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, int length) throws SQLException {
-        ensureOpen();
+        setCharacterStream(parameterIndex, x, (long) length);
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
         ensureOpen();
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, length)));
     }
 
     @Override
     public void setCharacterStream(int parameterIndex, Reader x) throws SQLException {
         ensureOpen();
+        writer.setValue(parameterIndex, textValue(parameterIndex, readStream(parameterIndex, x, null)));
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x) throws SQLException {
-        ensureOpen();
-
+        setCharacterStream(parameterIndex, x);
     }
 
     @Override
     public void setNCharacterStream(int parameterIndex, Reader x, long length) throws SQLException {
-        ensureOpen();
+        setCharacterStream(parameterIndex, x, length);
+    }
 
+    /**
+     * @return {@code true} for a {@code String} or {@code FixedString} column (also inside
+     *         {@code SimpleAggregateFunction}), for which the writer sends the bytes of a value as they are
+     */
+    private boolean isStringColumn(int parameterIndex) {
+        ClickHouseColumn column = tableSchema.getColumnByIndex(parameterIndex);
+        if (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+            column = column.getNestedColumns().get(0);
+        }
+        switch (column.getDataType()) {
+            case String:
+            case FixedString:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Returns the value of a character stream parameter for the writer: the UTF-8 bytes for a {@code String} or
+     * {@code FixedString} column, and a {@code String} for a column that the writer converts from text.
+     */
+    private Object textValue(int parameterIndex, char[] chars) {
+        if (chars == null || !isStringColumn(parameterIndex)) {
+            return chars == null ? null : new String(chars);
+        }
+        ByteBuffer utf8 = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
+        byte[] bytes = new byte[utf8.remaining()];
+        utf8.get(bytes);
+        return bytes;
+    }
+
+    /**
+     * Returns the value of an ASCII or Unicode stream parameter (UTF-8 text) for the writer: the bytes for a
+     * {@code String} or {@code FixedString} column, and a {@code String} for a column that the writer converts from
+     * text.
+     */
+    private Object textValue(int parameterIndex, byte[] utf8) {
+        return utf8 == null || isStringColumn(parameterIndex) ? utf8 : new String(utf8, StandardCharsets.UTF_8);
+    }
+
+    @Override
+    int getStreamBufferSize() {
+        return streamBufferSize;
     }
 
     @Override
@@ -315,7 +413,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setClob(int parameterIndex, Clob x) throws SQLException {
         ensureOpen();
-        setClob(parameterIndex, x.getCharacterStream());
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            setClob(parameterIndex, x.getCharacterStream());
+        }
     }
 
     @Override
@@ -333,7 +435,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setBlob(int parameterIndex, Blob x) throws SQLException {
         ensureOpen();
-        setBlob(parameterIndex, x.getBinaryStream(), x.length());
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            setBlob(parameterIndex, x.getBinaryStream(), x.length());
+        }
     }
 
     @Override
@@ -357,7 +463,11 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNClob(int parameterIndex, NClob x) throws SQLException {
         ensureOpen();
-        setNClob(parameterIndex, x.getCharacterStream(), x.length());
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            setNClob(parameterIndex, x.getCharacterStream(), x.length());
+        }
     }
 
     @Override
@@ -369,13 +479,17 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setSQLXML(int parameterIndex, SQLXML x) throws SQLException {
         ensureOpen();
-        writer.setReader(parameterIndex, x.getCharacterStream(), -1);
+        if (x == null) {
+            writer.setValue(parameterIndex, null);
+        } else {
+            writer.setReader(parameterIndex, x.getCharacterStream(), -1);
+        }
     }
 
     @Override
     public void setArray(int parameterIndex, Array x) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, x.getArray());
+        writer.setValue(parameterIndex, x == null ? null : x.getArray());
     }
 
     @Override
@@ -387,7 +501,50 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setTime(int parameterIndex, Time x, Calendar cal) throws SQLException {
         ensureOpen();
-        writer.setValue(parameterIndex, DataTypeUtils.toLocalTime(x, cal.getTimeZone()));
+        LocalTime value = DataTypeUtils.toLocalTime(x, cal.getTimeZone());
+        ClickHouseColumn column = timeColumn(parameterIndex);
+        writer.setValue(parameterIndex, column == null ? value : timeTicks(column, value));
+    }
+
+    private boolean hasColumn(int parameterIndex) {
+        return parameterIndex >= 1 && parameterIndex <= tableSchema.getColumns().size();
+    }
+
+    /**
+     * @return the column of the parameter (inside {@code SimpleAggregateFunction}) when its type is {@code Time} or
+     *         {@code Time64}, or {@code null}
+     */
+    private ClickHouseColumn timeColumn(int parameterIndex) {
+        if (!hasColumn(parameterIndex)) {
+            return null;
+        }
+        ClickHouseColumn column = tableSchema.getColumns().get(parameterIndex - 1);
+        while (column.getDataType() == ClickHouseDataType.SimpleAggregateFunction) {
+            column = column.getNestedColumns().get(0);
+        }
+        switch (column.getDataType()) {
+            case Time:
+            case Time64:
+                return column;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Returns a time of day as the value that the writer stores for a {@code Time} or {@code Time64} column: the
+     * number of seconds, or the number of ticks of the column scale. The digits below the scale are dropped, as the
+     * server does in a cast.
+     */
+    private static Object timeTicks(ClickHouseColumn column, LocalTime value) {
+        if (column.getDataType() == ClickHouseDataType.Time) {
+            return value.toSecondOfDay();
+        }
+        long ticks = value.toNanoOfDay();
+        for (int scale = column.getScale(); scale < 9; scale++) {
+            ticks /= 10;
+        }
+        return ticks;
     }
 
     @Override
@@ -405,7 +562,7 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setURL(int parameterIndex, URL x) throws SQLException {
         ensureOpen();
-
+        writer.setString(parameterIndex, x == null ? null : x.toString());
     }
 
     @Override
@@ -417,37 +574,57 @@ public class WriterStatementImpl extends PreparedStatementImpl implements Prepar
     @Override
     public void setNString(int parameterIndex, String value) throws SQLException {
         ensureOpen();
+        checkValueType(parameterIndex, value);
         writer.setString(parameterIndex, value);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType);
+        setObject(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, int targetSqlType) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType);
+        setObject(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x) throws SQLException {
         ensureOpen();
+        // a String column stores the text of a java.sql.Array, as before
+        if (x instanceof Array && !(hasColumn(parameterIndex) && isStringColumn(parameterIndex))) {
+            setArray(parameterIndex, (Array) x);
+            return;
+        }
+        if (x instanceof Time || x instanceof LocalTime) {
+            ClickHouseColumn column = timeColumn(parameterIndex);
+            if (column != null) {
+                // the same conversion as the SQL path
+                LocalTime value = x instanceof Time ? ((Time) x).toLocalTime() : (LocalTime) x;
+                writer.setValue(parameterIndex, timeTicks(column, value));
+                return;
+            }
+        }
+        checkValueType(parameterIndex, x);
         writer.setValue(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
+        setObject(parameterIndex, x);
     }
 
     @Override
     public void setObject(int parameterIndex, Object x, SQLType targetSqlType, int scaleOrLength) throws SQLException {
         ensureOpen();
-        throw new SQLException("This form of setObject is not supported yet", ExceptionUtils.SQL_STATE_FEATURE_NOT_SUPPORTED);
+        isValidForTargetType(x, targetSqlType.getVendorTypeNumber());
+        setObject(parameterIndex, x);
     }
 
     @Override

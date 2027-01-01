@@ -22,6 +22,7 @@ assignees: ''
      - environment
      - documentation
      - tests
+     - ci
      - other
 
     Detail Labels:
@@ -30,6 +31,7 @@ assignees: ''
 
     Other Labels:
      - performance
+     - flaky-test
 -->
 ## Description
 

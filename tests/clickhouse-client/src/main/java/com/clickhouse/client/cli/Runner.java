@@ -141,7 +141,7 @@ final class Runner {
         List<String> types = rs.types();
         List<TsvRenderer> renderers = new ArrayList<>(types.size());
         for (String t : types) {
-            renderers.add(new TsvRenderer(t));
+            renderers.add(new TsvRenderer(t, rs.trimsFixedString()));
         }
         if (!discard && format.names) {
             writeHeader(names, format.raw);

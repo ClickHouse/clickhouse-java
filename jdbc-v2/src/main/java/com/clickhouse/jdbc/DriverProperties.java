@@ -221,6 +221,15 @@ public enum DriverProperties {
             + "array level. Set to false to return the innermost type that is not an array.")
     MULTI_DIMENSIONAL_ARRAY_ELEMENT_TYPE("jdbc_multi_dimensional_array_element_type", String.valueOf(Boolean.TRUE)),
 
+    /**
+     * Uses the streaming {@link java.sql.PreparedStatement} implementation ({@link StreamingPreparedStatementImpl}) for
+     * parameterized SQL statements instead of building full SQL strings in memory.
+     * Default: true
+     */
+    @ConfigDescription("Uses the streaming PreparedStatement implementation for parameterized queries and writes, "
+            + "serializing parameters directly to UTF-8 bytes instead of building large SQL strings in memory.")
+    STREAMING_PREPARED_STATEMENT("jdbc_streaming_prepared_statement", String.valueOf(Boolean.TRUE)),
+
     ;
 
 
