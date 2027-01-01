@@ -8,15 +8,20 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -180,6 +185,36 @@ public class DriverTest extends JdbcIntegrationTest {
                 {"file", UNUSABLE_VERSION_FILE, null, Driver.UNKNOWN_VERSION},
                 {"file", MALFORMED_VERSION_FILE, null, Driver.UNKNOWN_VERSION},
         };
+    }
+
+    @Test(groups = {"integration"})
+    public void testDriverInitializesWhenClassLoaderFails() throws Exception {
+        // The driver and its dependencies in a class loader that throws the same exception for each read of the
+        // version file: the static initializer reads it with the context class loader and the driver's one.
+        List<URL> urls = new ArrayList<>();
+        String classPath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        for (String path : classPath.split(File.pathSeparator)) {
+            urls.add(new File(path).toURI().toURL());
+        }
+        IllegalStateException stopped = new IllegalStateException("class loader is stopped");
+        ClassLoader savedLoader = Thread.currentThread().getContextClassLoader();
+        try (URLClassLoader loader = new URLClassLoader(urls.toArray(new URL[0]),
+                ClassLoader.getSystemClassLoader().getParent()) {
+            @Override
+            public InputStream getResourceAsStream(String name) {
+                if (name.equals("jdbc-v2-version.properties")) {
+                    throw stopped;
+                }
+                return super.getResourceAsStream(name);
+            }
+        }) {
+            Thread.currentThread().setContextClassLoader(loader);
+            Class<?> driverClass = Class.forName(Driver.class.getName(), true, loader);
+            Assert.assertNotSame(driverClass, Driver.class);
+            assertEquals(driverClass.getMethod("getLibraryVersion").invoke(null), Driver.UNKNOWN_VERSION);
+        } finally {
+            Thread.currentThread().setContextClassLoader(savedLoader);
+        }
     }
 
     private static ClassLoader contextLoader(String kind, String resource, String content) {

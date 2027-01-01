@@ -3,8 +3,10 @@
 Test code that the `client-v2` and `jdbc-v2` tests share. The module is internal: it is not published.
 
 - `com.clickhouse.client.ClickHouseServerForTest`, `BaseIntegrationTest` and the container starters start the
-  ClickHouse server of the integration tests, or connect to the server that the system properties name.
-  The server configuration is in `src/main/resources/containers`.
+  ClickHouse server of the integration tests, or connect to an existing server. The environment variables
+  `TEST_CLICKHOUSE_CONTAINER`, `TEST_CLICKHOUSE_HOST` and the others of
+  [CONTRIBUTING.md](../CONTRIBUTING.md#4-run-unit-and-integration-tests) select it. The server configuration is in
+  `src/main/resources/containers`.
 - `com.clickhouse.client.testdata` generates test data sets, see below.
 - `src/main/resources` also has the TLS test certificates and keys that the server and the tests use. They are copies
   of files in `clickhouse-client/src/test/resources`; `clickhouse-client/scripts/generate-test-certs.sh` writes both.

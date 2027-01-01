@@ -96,12 +96,12 @@ public class ClickHouseServerForTest {
     public static ClickHouseNode getClickHouseNode(ClickHouseProtocol protocol, boolean useSecurePort) {
         if (isCloud()) {
             Endpoint endpoint = cloudHttpEndpoint();
-            return new ClickHouseNode(endpoint.host, endpoint.port, true);
+            return ClickHouseNode.of(endpoint.host, endpoint.port, true);
         }
 
         int port = useSecurePort ? protocol.getDefaultSecurePort() : protocol.getDefaultPort();
         Endpoint endpoint = resolve(protocol, port, true);
-        return new ClickHouseNode(endpoint.host, endpoint.port, useSecurePort);
+        return ClickHouseNode.of(endpoint.host, endpoint.port, useSecurePort);
     }
 
     public static boolean hasProxyAddress() {

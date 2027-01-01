@@ -173,11 +173,12 @@ public class Driver implements java.sql.Driver {
         try (InputStream in = openResource(Thread.currentThread().getContextClassLoader(), resource)) {
             version = readVersion(in, version);
         } catch (Exception e) {
+            // a class loader can throw the same exception again: do not add it to the next one as suppressed
+            log.debug("Failed to read the driver version with the context class loader", e);
             try (InputStream in = openResource(Driver.class.getClassLoader(), resource)) {
                 version = readVersion(in, version);
             } catch (Exception fallbackException) {
-                fallbackException.addSuppressed(e);
-                log.debug("Failed to read the driver version", fallbackException);
+                log.debug("Failed to read the driver version with the class loader of the driver", fallbackException);
             }
         }
         return version;
