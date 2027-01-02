@@ -1,0 +1,399 @@
+0	\N
+1	0
+2	\0
+3	1900-01-01 00:00:00.000
+4	[]
+5	[]
+6	\N
+7	1
+8	a
+9	1900-01-01 00:00:00.001
+10	[[]]
+11	['']
+12	\N
+13	18446744073709551614
+14	C
+15	1900-01-01 00:00:00.002
+16	[[[]],[[(0,0)],[(-180,-90),(180,90)]]]
+17	['a',' ']
+18	\N
+19	18446744073709551615
+20	c
+21	1900-01-01 00:00:00.003
+22	[[[(-0,0),(1.7976931348623157e308,-1.7976931348623157e308),(5e-324,-5e-324)],[(-26.249078700363555,-36.15266836047723),(25.84795475126188,-44.09528145906822),(-34.18704282162108,-19.346836996337714),(-121.13136971590899,-39.07169347527143),(-139.240562107396,75.93965117395308)],[(14.895506632589615,-15.75425540257018),(-100.85343400150049,-45.26472072132133),(-26.61073932414388,80.9090599826801),(-130.98538508735174,-73.59258344717621),(5.663163882073917,-29.22747457659017),(128.6689252433223,69.12837975688186),(-43.619795914365454,-77.88033511970322),(176.13045757960543,31.4532105764696)]],[[(-129.27341176295735,-20.826431595371673),(-163.40019545217973,16.881437601371957),(146.047207892919,45.03652727887902),(128.2239897255676,66.90389103363216),(-71.2014053667944,50.29642684559522),(-68.3492235521432,-49.21047424854138),(-124.00446980996912,9.353718611483558),(90.3002269601431,-53.753722363644286),(-165.10246015504518,51.46421836741035),(-174.02109435539958,34.09365248006365),(-34.49796633999961,-28.44063189551536),(8.407250454349423,-7.7861582828479925),(177.48095103750717,77.09703421557808)],[(107.42595770323237,79.30197998631886)],[(36.518246803622844,31.51227215112516),(23.09251703493456,87.31507088902708)],[(-5.424190792301687,-7.7210573085663015),(111.57457468453867,-6.976995318087646),(-45.56436349832438,-7.840567767404437)],[(-76.30834472519541,73.69409302661671),(70.93663024602245,-4.088830108037527),(8.152603692603037,-10.29872686413016),(-0.3556681250328211,81.53502444042618),(82.98107370819395,-62.28578566533576)]],[[(8.262648626156476,-14.907944975611017),(-173.68322897266418,-57.853625390030615),(-133.08345925400704,-8.818470369910841),(121.72560671637501,-20.345032067971644),(-169.49471331230052,47.364480156409684),(173.34703008213324,-18.254262789180842),(-80.35404500874077,-69.86642043732837),(-77.3476608598785,-46.086681670277265)],[(56.29728693800931,-47.52866990579355),(131.28279981528328,6.251884101211942),(-64.02567023833973,58.6052091724855),(143.3820577880702,-9.900345559002758),(20.53458036829622,60.25962994603867)]]]
+23	[' padded ','\'','\'\'']
+24	\N
+25	127
+26	o
+27	1900-01-01 00:00:00.004
+28	['\\','\\\'','"','`','\t\n\r']
+29	128
+30	\N
+31	e
+32	1900-01-01 00:00:00.005
+33	['\0','a\0b','NULL','null','Привет, мир','😀😂👍','Привет 😀','ClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClickClick']
+34	255
+35	H
+36	\N
+37	1900-01-01 00:00:00.006
+38	['HouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouseHouse','HouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClick','ClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouseClickHouse','пЕЫвэЖЖкГЩПВтЙЮояюжрУфЁФуяЛСЗ','ииЗеЭРцуяЙЬЩСОзмя','👍😎😁😍🔥😉😂😍😉🔥😊😉','🎉🎉😂👍🎉🔥😉🔥😍😉🔥😎😀😁😂','👍🙏👎😎🙂🙏😎🙂🙏🎉👎👎🎉🙏😂🎉😀','😂😀😍😊😀👍🔥👍😀😉','😍😀👎🙂👍👎😊🙏😍😀🎉🔥😁👎🙏👎🙂😊👍😍🙂🔥👍👍😂😀😊🎉😂🎉🔥','🙂😁😀🎉👍😁🔥🙏🙏','ЁёПГЪжыЫчзЧЁШмвбтК','елХщьЯХГЗЁпИРЕоШцШофдЖЬфяыУЭхЩщ']
+39	256
+40	u
+41	1900-01-01 00:00:00.007
+42	\N
+43	['ИЖГгМЫЗуЛсоэП']
+44	32767
+45	l
+46	1900-01-01 00:00:00.008
+47	['😉😉🙏🔥😀👍😂🔥🎉🙂😍😎🔥😉👎😍😊😊👎👍👎😊🎉😂🙏👎','🔥🙂🎉🔥😎🎉😁👍']
+48	\N
+49	32768
+50	k
+51	1900-01-01 00:00:00.009
+52	['😊👍😎👎🔥🔥🙂🔥🎉😉🙏🙏😀😀👎🎉🙂😂😎🙂🙏😉😀','🙏😁🙏😀🔥😁🔥👍😀😊👎','😀👍😉😀😉😊🙂😎😀😎👍👍😍😂😎😁😍😉😍🔥😁😁😀👎🔥😉👎']
+53	65535
+54	\N
+55	i
+56	1900-01-01 00:00:00.010
+57	['нЦфйКШгЕЬСэНпшхг','🙏😀','🔥😀👎😁🔥😂😉👍🙂👎😀🔥👎🙂','оцЭеиЛёессЦЁыв','😎😊🎉🙏🔥😍😁😍']
+58	65536
+59	s
+60	\N
+61	1900-01-01 00:00:00.011
+62	['🙏👍😍😍😊😊🎉👍🙏🎉😍😁😊😍👎😎😂😂👎🔥🎉🙏😍🔥👎👍😉','😀😎🔥🔥😍','🔥🎉🙂🙂🙏👎😊🙏👍🎉👎😀😀😁😊😎🙏😎😎🙂👍😉👎👍','😍🙂😁🙏👎😂🔥😁😂😍😉😍🔥😁🙏😁😉🎉😊😍😎🎉😊😂😀🙏','👎😂😉😁🎉😊👎🎉','😁😂😁🔥👎😊😁','🎉🙏🔥🙏😊👍🙏🔥','еЦтрХучщХАЬоечйХцьхчЪ']
+63	2147483647
+64	1900-01-01 00:00:00.012
+65	['🔥👎😀😂🙂','ГЫСХфячъхооРЁАВФ','😍👎😂🔥🙂😁😂😉🙂😍😂👎😀😊🙏🔥🙏😀😁🔥🙏😍🎉👍😍😎😍🙏😎','🎉😁😁🎉🔥👎👍🔥😊🔥👍','😍😂😊😊😎👍👍😎😂🎉🙏😎🎉🎉😎😀🙏😉😉😂😍😁😉🙂🙂😉😍🙂👎','ЮсУбчПэдынгзыЪлБэАеГЯ','👍😁🔥😁😁😊🙏🔥😀😂🙂😉😁👎🙏','дЖФАзЦГ','😁😍👍😀😎🎉😀😀😉😍','😉🙂😊🔥👎😍🙏😉👍😉😎🎉😊😂🙏','оХГъФччПбФмЬСкЫлАЮдэГйТЫяя','ыЫёЖыкыаёТРЩМЧЭеФлУЁЩЦепНшисХ','😀😊']
+66	\N
+67	2147483648
+68	1900-01-01 00:00:00.013
+69	['😉😊😊🎉👍😍👍😀😎😉😂😎😂🙂👎😊🙂😊']
+70	4294967295
+71	1900-01-01 00:00:00.014
+72	\N
+73	['НлсЫщГЧьогАлЙЕёфАшуъа','йрХЛжлоЮкЁЖ']
+74	4294967296
+75	1900-01-01 00:00:00.015
+76	['🔥😎😍😀👍😎👍😁🙏😀😎😉👎🙂🙏👍😎🙂👎','😍👎😁😊😂🙏😀👍😎👎😎😉🙏😊','🙂🔥😊😊😁🙏🎉']
+77	9223372036854775807
+78	\N
+79	1900-01-01 00:00:00.016
+80	['🙏🔥👎🙏😎👍🔥🙏😊😉🙏😁🔥🙏🎉🙏','ЫГЖСХсЭрщляЪЁшоММ']
+81	9223372036854775808
+82	1900-01-01 00:00:00.017
+83	1942791496423606992
+84	\N
+85	1900-01-01 00:00:00.018
+86	8201177446135097275
+87	1900-01-01 00:00:00.019
+88	11239891931827850672
+89	1900-01-01 00:00:00.020
+90	\N
+91	4708323553725742164
+92	1900-01-01 00:00:00.021
+93	9522463772821062445
+94	1900-01-01 00:00:00.022
+95	4985344890374927913
+96	\N
+97	1900-01-01 00:00:00.023
+98	13556230772368300864
+99	1900-01-01 00:00:00.024
+100	17377552279755376220
+101	1900-01-01 00:00:00.025
+102	\N
+103	15553155158973696730
+104	1900-01-01 00:00:00.026
+105	1831942916193538427
+106	1900-01-01 00:00:00.027
+107	15002041805894323412
+108	\N
+109	1900-01-01 00:00:00.028
+110	14392025054760108487
+111	1900-01-01 00:00:00.029
+112	17717749659579652168
+113	1900-01-01 00:00:00.030
+114	\N
+115	5638797059400692879
+116	1900-01-01 00:00:00.031
+117	2481267053808511493
+118	1900-01-01 00:00:00.032
+119	11395326787079823473
+120	\N
+121	1900-01-01 00:00:00.033
+122	3594076597995416895
+123	1900-01-01 00:00:00.034
+124	15742175771434493773
+125	1900-01-01 00:00:00.035
+126	\N
+127	12744814772404872286
+128	1900-01-01 00:00:00.036
+129	2839121337652058658
+130	1900-01-01 00:00:00.037
+131	15357679801162750105
+132	\N
+133	1900-01-01 00:00:00.038
+134	14386105992777002972
+135	1900-01-01 00:00:00.039
+136	12567971026655790615
+137	1900-01-01 00:00:00.040
+138	\N
+139	7316145664757539079
+140	1900-01-01 00:00:00.041
+141	11276451048874567756
+142	1900-01-01 00:00:00.042
+143	12771258511120536963
+144	\N
+145	1900-01-01 00:00:00.043
+146	132018630539295046
+147	1900-01-01 00:00:00.044
+148	3392833717457406869
+149	1900-01-01 00:00:00.045
+150	\N
+151	4101914128394579874
+152	1900-01-01 00:00:00.046
+153	5541736185784291502
+154	1900-01-01 00:00:00.047
+155	14229446946047164823
+156	\N
+157	1900-01-01 00:00:00.048
+158	12888672654321510565
+159	1900-01-01 00:00:00.049
+160	14837558862204317355
+161	1900-01-01 00:00:00.050
+162	\N
+163	15869741965311440858
+164	1900-01-01 00:00:00.051
+165	14474879264542807456
+166	1900-01-01 00:00:00.052
+167	17010310080935164164
+168	\N
+169	1900-01-01 00:00:00.053
+170	8411097158756934416
+171	1900-01-01 00:00:00.054
+172	13597986023513813740
+173	1900-01-01 00:00:00.055
+174	\N
+175	875346811959472378
+176	1900-01-01 00:00:00.056
+177	3648688635215736424
+178	1900-01-01 00:00:00.057
+179	13361936504759841713
+180	\N
+181	1900-01-01 00:00:00.058
+182	15565441428539183973
+183	1900-01-01 00:00:00.059
+184	5268458165888728400
+185	1969-12-31 23:59:59.970
+186	\N
+187	12393711364186875326
+188	1969-12-31 23:59:59.971
+189	2216978311868991884
+190	1969-12-31 23:59:59.972
+191	3651305216717462835
+192	\N
+193	1969-12-31 23:59:59.973
+194	7523368099938520767
+195	1969-12-31 23:59:59.974
+196	15138915854131667196
+197	1969-12-31 23:59:59.975
+198	\N
+199	10864346290007232716
+200	1969-12-31 23:59:59.976
+201	6987048520920994129
+202	1969-12-31 23:59:59.977
+203	1969-12-31 23:59:59.978
+204	\N
+205	1969-12-31 23:59:59.979
+206	1969-12-31 23:59:59.980
+207	1969-12-31 23:59:59.981
+208	1969-12-31 23:59:59.982
+209	1969-12-31 23:59:59.983
+210	\N
+211	1969-12-31 23:59:59.984
+212	1969-12-31 23:59:59.985
+213	1969-12-31 23:59:59.986
+214	1969-12-31 23:59:59.987
+215	1969-12-31 23:59:59.988
+216	\N
+217	1969-12-31 23:59:59.989
+218	1969-12-31 23:59:59.990
+219	1969-12-31 23:59:59.991
+220	1969-12-31 23:59:59.992
+221	1969-12-31 23:59:59.993
+222	\N
+223	1969-12-31 23:59:59.994
+224	1969-12-31 23:59:59.995
+225	1969-12-31 23:59:59.996
+226	1969-12-31 23:59:59.997
+227	1969-12-31 23:59:59.998
+228	\N
+229	1969-12-31 23:59:59.999
+230	1970-01-01 00:00:00.000
+231	1970-01-01 00:00:00.001
+232	1970-01-01 00:00:00.002
+233	1970-01-01 00:00:00.003
+234	\N
+235	1970-01-01 00:00:00.004
+236	1970-01-01 00:00:00.005
+237	1970-01-01 00:00:00.006
+238	1970-01-01 00:00:00.007
+239	1970-01-01 00:00:00.008
+240	\N
+241	1970-01-01 00:00:00.009
+242	1970-01-01 00:00:00.010
+243	1970-01-01 00:00:00.011
+244	1970-01-01 00:00:00.012
+245	1970-01-01 00:00:00.013
+246	\N
+247	1970-01-01 00:00:00.014
+248	1970-01-01 00:00:00.015
+249	1970-01-01 00:00:00.016
+250	1970-01-01 00:00:00.017
+251	1970-01-01 00:00:00.018
+252	\N
+253	1970-01-01 00:00:00.019
+254	1970-01-01 00:00:00.020
+255	1970-01-01 00:00:00.021
+256	1970-01-01 00:00:00.022
+257	1970-01-01 00:00:00.023
+258	\N
+259	1970-01-01 00:00:00.024
+260	1970-01-01 00:00:00.025
+261	1970-01-01 00:00:00.026
+262	1970-01-01 00:00:00.027
+263	1970-01-01 00:00:00.028
+264	\N
+265	1970-01-01 00:00:00.029
+266	1970-01-01 00:00:00.030
+267	2299-12-31 23:59:59.940
+268	2299-12-31 23:59:59.941
+269	2299-12-31 23:59:59.942
+270	\N
+271	2299-12-31 23:59:59.943
+272	2299-12-31 23:59:59.944
+273	2299-12-31 23:59:59.945
+274	2299-12-31 23:59:59.946
+275	2299-12-31 23:59:59.947
+276	\N
+277	2299-12-31 23:59:59.948
+278	2299-12-31 23:59:59.949
+279	2299-12-31 23:59:59.950
+280	2299-12-31 23:59:59.951
+281	2299-12-31 23:59:59.952
+282	\N
+283	2299-12-31 23:59:59.953
+284	2299-12-31 23:59:59.954
+285	2299-12-31 23:59:59.955
+286	2299-12-31 23:59:59.956
+287	2299-12-31 23:59:59.957
+288	\N
+289	2299-12-31 23:59:59.958
+290	2299-12-31 23:59:59.959
+291	2299-12-31 23:59:59.960
+292	2299-12-31 23:59:59.961
+293	2299-12-31 23:59:59.962
+294	\N
+295	2299-12-31 23:59:59.963
+296	2299-12-31 23:59:59.964
+297	2299-12-31 23:59:59.965
+298	2299-12-31 23:59:59.966
+299	2299-12-31 23:59:59.967
+300	\N
+301	2299-12-31 23:59:59.968
+302	2299-12-31 23:59:59.969
+303	2299-12-31 23:59:59.970
+304	2299-12-31 23:59:59.971
+305	2299-12-31 23:59:59.972
+306	\N
+307	2299-12-31 23:59:59.973
+308	2299-12-31 23:59:59.974
+309	2299-12-31 23:59:59.975
+310	2299-12-31 23:59:59.976
+311	2299-12-31 23:59:59.977
+312	\N
+313	2299-12-31 23:59:59.978
+314	2299-12-31 23:59:59.979
+315	2299-12-31 23:59:59.980
+316	2299-12-31 23:59:59.981
+317	2299-12-31 23:59:59.982
+318	\N
+319	2299-12-31 23:59:59.983
+320	2299-12-31 23:59:59.984
+321	2299-12-31 23:59:59.985
+322	2299-12-31 23:59:59.986
+323	2299-12-31 23:59:59.987
+324	\N
+325	2299-12-31 23:59:59.988
+326	2299-12-31 23:59:59.989
+327	2299-12-31 23:59:59.990
+328	2299-12-31 23:59:59.991
+329	2299-12-31 23:59:59.992
+330	\N
+331	2299-12-31 23:59:59.993
+332	2299-12-31 23:59:59.994
+333	2299-12-31 23:59:59.995
+334	2299-12-31 23:59:59.996
+335	2299-12-31 23:59:59.997
+336	\N
+337	2299-12-31 23:59:59.998
+338	2299-12-31 23:59:59.999
+339	1948-12-19 02:09:15.006
+340	2212-10-20 03:45:48.418
+341	2150-10-14 03:19:44.367
+342	\N
+343	1938-09-18 04:41:09.691
+344	2111-09-19 00:39:26.524
+345	2228-03-31 17:28:47.335
+346	2172-02-22 09:47:58.150
+347	2163-06-22 16:38:41.692
+348	\N
+349	2020-01-02 19:52:00.759
+350	1920-12-14 01:46:12.678
+351	2099-06-20 19:05:23.031
+352	2150-07-19 07:05:18.397
+353	2051-10-19 15:15:19.204
+354	\N
+355	2268-12-09 18:24:39.198
+356	2217-06-11 02:50:45.400
+357	2065-02-03 06:01:19.806
+358	2004-01-15 07:24:02.757
+359	2206-06-10 18:36:42.997
+360	\N
+361	2038-09-20 11:47:18.979
+362	2033-04-21 07:35:45.554
+363	1953-04-23 06:09:48.283
+364	2289-07-17 08:04:08.481
+365	2180-11-28 14:56:53.901
+366	\N
+367	2276-05-04 12:01:58.740
+368	2266-07-14 06:47:24.282
+369	2232-07-03 15:33:46.575
+370	2219-02-23 02:11:14.230
+371	2231-02-06 23:47:49.086
+372	\N
+373	2126-10-15 08:03:10.577
+374	1993-07-06 20:04:33.493
+375	2046-09-24 06:25:36.115
+376	2049-04-21 01:05:06.705
+377	2230-06-06 19:36:04.444
+378	\N
+379	2264-06-29 15:58:16.914
+380	2066-08-15 17:04:03.831
+381	1927-02-25 23:00:30.896
+382	1982-12-12 13:58:03.625
+383	1959-12-10 14:38:39.443
+384	\N
+385	2016-04-28 09:34:20.409
+386	2175-07-06 04:09:54.343
+387	1914-09-16 14:57:50.108
+388	2211-07-09 13:04:56.490
+389	2000-05-10 02:20:44.675
+390	\N
+391	1948-09-16 23:37:50.384
+392	1940-07-28 14:38:45.311
+393	2183-10-02 23:23:38.272
+394	2263-03-01 23:57:41.808
+395	2230-12-13 02:02:26.230
+396	\N
+397	2229-02-18 11:31:20.833
+398	2275-07-09 07:33:22.506

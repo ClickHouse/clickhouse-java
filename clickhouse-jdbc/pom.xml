@@ -107,6 +107,11 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 
@@ -300,6 +305,13 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- shaded jars of this build, made in the package phase -->
+                        <clickhouse.jdbc.allJar>${project.build.directory}/${project.artifactId}-${project.version}-all.jar</clickhouse.jdbc.allJar>
+                        <clickhouse.jdbc.allDependenciesJar>${project.build.directory}/bundle/${project.artifactId}-${project.version}-all-dependencies.jar</clickhouse.jdbc.allDependenciesJar>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -405,6 +417,10 @@
                                 <relocation>
                                     <pattern>com.google</pattern>
                                     <shadedPattern>${shade.base}.com.google</shadedPattern>
+                                    <excludes>
+                                        <!-- Gson is a provided dependency: the application adds it -->
+                                        <exclude>com.google.gson.**</exclude>
+                                    </excludes>
                                 </relocation>
 
                                 <relocation>
@@ -488,6 +504,10 @@
                                 <relocation>
                                     <pattern>com.google</pattern>
                                     <shadedPattern>${shade.base}.com.google</shadedPattern>
+                                    <excludes>
+                                        <!-- Gson is a provided dependency: the application adds it -->
+                                        <exclude>com.google.gson.**</exclude>
+                                    </excludes>
                                 </relocation>
 
                                 <relocation>

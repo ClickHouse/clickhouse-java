@@ -32,6 +32,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 @Test(groups = {"integration"})
 public class BaseReaderTests extends BaseIntegrationTest {
 
@@ -61,6 +63,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Dynamic"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '" + expectedDate + "'::Date)").get();
 
@@ -92,6 +95,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Dynamic"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '" + expectedDateTime + "'::DateTime64(3))").get();
 
@@ -125,6 +129,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
                 (CommandSettings) new CommandSettings()
                         .serverSetting("allow_experimental_dynamic_type", "1")
                         .serverSetting("allow_experimental_time_time64_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '14:30:45.123'::Time64(3))",
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_time_time64_type", "1")).get();
@@ -158,6 +163,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Dynamic"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '2025-07-15 14:30:45'::DateTime64(3, 'Europe/Berlin'))").get();
 
@@ -189,6 +195,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Dynamic"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '2025-07-15 12:30:45.123'::DateTime64(3, 'UTC'))").get();
 
@@ -220,6 +227,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Dynamic"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_dynamic_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '2025-07-15 14:30:45'::DateTime64(3, 'Europe/Berlin'))").get();
 
@@ -252,6 +260,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Variant(Date, String)"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '" + expectedDate + "'::Date)").get();
 
@@ -283,6 +292,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Variant(DateTime64(3), String)"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '" + expectedDateTime + "'::DateTime64(3))").get();
 
@@ -316,6 +326,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
                 (CommandSettings) new CommandSettings()
                         .serverSetting("allow_experimental_variant_type", "1")
                         .serverSetting("allow_experimental_time_time64_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '14:30:45.123'::Time64(3))", (CommandSettings) new CommandSettings()
                 .serverSetting("allow_experimental_time_time64_type", "1")).get();
@@ -350,6 +361,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute(tableDefinition(table, "id Int32", "field Variant(DateTime64(3, 'Europe/Berlin'), String)"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")
                         .serverSetting("allow_experimental_time_time64_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '2025-07-15 14:30:45'::DateTime64(3, 'Europe/Berlin'))").get();
 
@@ -381,6 +393,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Variant(DateTime64(3, 'UTC'), String)"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '2025-07-15 12:30:45.123'::DateTime64(3, 'UTC'))").get();
 
@@ -412,6 +425,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute(tableDefinition(table, "id Int32", "field Variant(DateTime64(3, 'Europe/Berlin'), String)"),
                 (CommandSettings) new CommandSettings().serverSetting("allow_experimental_variant_type", "1")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, '2025-07-15 14:30:45'::DateTime64(3, 'Europe/Berlin'))").get();
 
@@ -439,6 +453,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
                 "id Int32",
                 "arr_nullable Array(Nullable(Int32))",
                 "arr2d_nullable Array(Array(Nullable(Int32)))")).get();
+        waitForTableOnAllReplicas(client, table);
 
         client.execute("INSERT INTO " + table + " VALUES (1, [1, NULL, 2], [[1, NULL], [NULL, 3]])").get();
 
@@ -504,6 +519,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
                 "id Int32",
                 "arr Array(Int32)",
                 "arr2d Array(Array(Int32))")).get();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, [10, 20, 30], [[1, 2], [3]])").get();
 
         try (Client listClient = newClient()
@@ -582,6 +598,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table + " (id Int32, s String, fs FixedString(5), e FixedString(1)) ORDER BY id").get();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, 'hello', 'world', 'a'), (2, 'ClickHouse', 'Rocks', 'b')").get();
 
         Client customClient = newClient()
@@ -705,6 +722,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
         commandSettings.serverSetting("allow_experimental_json_type", "1");
         client.execute("DROP TABLE IF EXISTS " + table, commandSettings).get();
         client.execute("CREATE TABLE " + table + " (id Int32, json JSON) ORDER BY id", commandSettings).get();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, '{\"name\" : \"hello\"}')", commandSettings).get();
 
         Client customClient = newClient()
@@ -738,6 +756,7 @@ public class BaseReaderTests extends BaseIntegrationTest {
 
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table + " (id Int32, s String) ORDER BY id").get();
+        waitForTableOnAllReplicas(client, table);
         client.execute("INSERT INTO " + table + " VALUES (1, 'hello')").get();
 
         // The shared client keeps binary string support disabled (the default).

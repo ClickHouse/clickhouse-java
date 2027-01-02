@@ -191,7 +191,9 @@ Other options:
   - "reader" - Deserializer - deserialization-only logic benchmarks
   - "mixed" - MixedWorkload
   - "jq" - JDBCQuery - query operations using JDBC
+  - "jqp" - JDBCPreparedStatementQuery - parameterized PreparedStatement query operations using JDBC
   - "ji" - JDBCInsert - insert operation using JDBC
+  - "jis" - JDBCPreparedStatementInsert - SQL String vs Stream PreparedStatement insert operations using JDBC
   - "ws" - WriteStream - isolated V1/V2 HTTP request-body handoff
 
 `ws` uses throughput mode with a second time unit and must be selected by

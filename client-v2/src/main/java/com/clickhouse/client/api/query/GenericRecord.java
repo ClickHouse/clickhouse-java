@@ -229,7 +229,10 @@ public interface GenericRecord {
     long[] getLongArray(String colName);
 
     /**
-     * Reads column with name `colName` as a string.
+     * Reads column with name `colName` as a {@code float[]}. Suitable for 1D Array columns and for QBit columns. The
+     * elements of a QBit vector of any element type are converted: a {@code Float64} element is rounded to the
+     * nearest {@code float}, and a finite {@code Float64} element that rounds to an infinite {@code float} throws a
+     * {@link com.clickhouse.client.api.ClientException}.
      *
      * @param colName - column name
      * @return
@@ -237,7 +240,8 @@ public interface GenericRecord {
     float[] getFloatArray(String colName);
 
     /**
-     * Reads column with name `colName` as a string.
+     * Reads column with name `colName` as a {@code double[]}. Suitable for 1D Array columns and for QBit columns. The
+     * elements of a QBit vector of any element type are converted.
      *
      * @param colName - column name
      * @return
@@ -486,7 +490,10 @@ public interface GenericRecord {
     long[] getLongArray(int index);
 
     /**
-     * Reads column with name `colName` as a string.
+     * Reads column with name `colName` as a {@code float[]}. Suitable for 1D Array columns and for QBit columns. The
+     * elements of a QBit vector of any element type are converted: a {@code Float64} element is rounded to the
+     * nearest {@code float}, and a finite {@code Float64} element that rounds to an infinite {@code float} throws a
+     * {@link com.clickhouse.client.api.ClientException}.
      *
      * @param index - column name
      * @return
@@ -494,7 +501,8 @@ public interface GenericRecord {
     float[] getFloatArray(int index);
 
     /**
-     * Reads column with name `colName` as a string.
+     * Reads column with name `colName` as a {@code double[]}. Suitable for 1D Array columns and for QBit columns. The
+     * elements of a QBit vector of any element type are converted.
      *
      * @param index - column name
      * @return

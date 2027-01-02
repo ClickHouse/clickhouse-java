@@ -33,6 +33,7 @@ import org.testng.annotations.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,10 +42,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 /**
  * Writes every storable dataset from the catalog via {@link Client#insert(String, List)} using an on-the-fly
  * generated POJO registered on a fresh {@link Client} instance, then reads the rows back with a binary format
- * reader (non-POJO path) and verifies every value.
+ * reader (non-POJO path) and verifies every value. {@code Variant} data sets are left out: only the readers are
+ * tested with them.
  */
 public class PojoWriterDataSetTest extends BaseIntegrationTest {
 
@@ -59,6 +63,8 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
     ));
 
     private final Set<String> testedTypes = ConcurrentHashMap.newKeySet();
+    /** QBit types that the server version does not have: they count as tested for the known issue check */
+    private final Set<String> unsupportedQBitTypes = ConcurrentHashMap.newKeySet();
     private final Set<PojoKnownIssue> matchedIssues = ConcurrentHashMap.newKeySet();
 
     private ClickHouseVersion serverVersion;
@@ -73,7 +79,7 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
     @DataProvider
     public Object[][] dataSetEntries() {
         return GenerateTestDataSet.readDataSetIndex().stream()
-                .filter(DataSetEntry::isStorable)
+                .filter(PojoWriterDataSetTest::isWritten)
                 .map(entry -> new Object[] {entry})
                 .toArray(Object[][]::new);
     }
@@ -82,7 +88,7 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
     public Object[][] primitiveDataSetEntries() {
         List<Object[]> cases = new ArrayList<>();
         for (DataSetEntry entry : GenerateTestDataSet.readDataSetIndex()) {
-            if (!entry.isStorable()) {
+            if (!isWritten(entry)) {
                 continue;
             }
             Class<?> primitiveType = DataSetPojoGenerator.primitiveJavaTypeFor(entry);
@@ -105,7 +111,15 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
 
     @Test(groups = {"integration"}, dependsOnMethods = "testWriteDataSetWithPojo", alwaysRun = true)
     public void testKnownIssuesAreCurrent() {
-        if (!testedTypes.containsAll(GenerateTestDataSet.getStorableTypes())) {
+        List<String> writtenTypes = new ArrayList<>();
+        for (DataSetEntry entry : GenerateTestDataSet.readDataSetIndex()) {
+            if (isWritten(entry)) {
+                writtenTypes.add(entry.getType());
+            }
+        }
+        Set<String> coveredTypes = new HashSet<>(testedTypes);
+        coveredTypes.addAll(unsupportedQBitTypes);
+        if (!coveredTypes.containsAll(writtenTypes)) {
             throw new SkipException("Not all data sets were written, cannot tell whether known issues still happen");
         }
         List<String> fixed = new ArrayList<>();
@@ -119,9 +133,20 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
                         + String.join("\n  ", fixed));
     }
 
+    private static boolean isWritten(DataSetEntry entry) {
+        return entry.isStorable() && !entry.getClickHouseType().startsWith("Variant(");
+    }
+
     private void runPojoWriteTest(DataSetEntry entry, DataSetPojo pojo, boolean trackKnownIssues) throws Exception {
         if (TIME_TYPE.matcher(entry.getType()).find() && serverVersion.check("(,25.5]")) {
             throw new SkipException("Time and Time64 types require ClickHouse 25.6+");
+        }
+        String qbitVersion = GenerateTestDataSet.getQBitMinServerVersion(entry.getType());
+        if (qbitVersion != null && serverVersion.isOlderThan(qbitVersion)) {
+            if (trackKnownIssues) {
+                unsupportedQBitTypes.add(entry.getType());
+            }
+            throw new SkipException(entry.getType() + " requires ClickHouse " + qbitVersion + "+");
         }
 
         DataTypeGenerator generator = GenerateTestDataSet.parseType(entry.getType());
@@ -134,6 +159,7 @@ public class PojoWriterDataSetTest extends BaseIntegrationTest {
             dropTable(client, table);
             client.execute(dataSet.getCreateTableSql(table, null, isCluster()), commandSettings(settings))
                     .get(TIMEOUT_SECONDS, TimeUnit.SECONDS).close();
+            waitForTableOnAllReplicas(client, table);
             try {
                 TableSchema schema = client.getTableSchema(table);
                 client.register(pojo.getPojoClass(), schema);

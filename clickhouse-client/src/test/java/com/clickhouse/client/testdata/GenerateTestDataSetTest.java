@@ -43,6 +43,12 @@ public class GenerateTestDataSetTest {
                 {"Tuple(`a b` Int32, `c\\`` String)", "Tuple(`a b` Int32, `c\\`` String)"},
                 {"Nested(id UInt32, name LowCardinality(String))", "Nested(`id` UInt32, `name` LowCardinality(String))"},
                 {"MultiPolygon", "MultiPolygon"},
+                {"Variant(Int8, Array(String), Tuple(a Int32, b String))",
+                        "Variant(Int8, Array(String), Tuple(`a` Int32, `b` String))"},
+                {"AmbiguousVariant(Int32, Int64)", "Variant(Int32, Int64)"},
+                {"QBit(BFloat16,8)", "QBit(BFloat16, 8)"},
+                {"QBit(Int8, 16, 8)", "QBit(Int8, 16, 8)"},
+                {"Array(Nullable(QBit(Float64, 3)))", "Array(Nullable(QBit(Float64, 3)))"},
         };
     }
 
@@ -54,12 +60,54 @@ public class GenerateTestDataSetTest {
     @DataProvider
     public Object[][] invalidTypes() {
         return new Object[][] {{"Foo"}, {"Int8(1)"}, {"Array()"}, {"Array(Int8"}, {"Map(String)"},
-                {"Decimal(x)"}, {"DateTime(UTC)"}, {"Tuple(a Int8, Int8)"}, {"Enum8('a')"}, {"IntervalCentury"}};
+                {"Decimal(x)"}, {"DateTime(UTC)"}, {"Tuple(a Int8, Int8)"}, {"Enum8('a')"}, {"IntervalCentury"},
+                {"Variant()"}, {"Variant(Nullable(Int8))"}, {"Map(String, Variant(Int8, String))"},
+                {"QBit(Int16, 3)"}, {"QBit(Float32)"}, {"QBit(Float32, 0)"}, {"QBit(Float32, 16, 8, 1)"},
+                {"QBit(Float32, 4, 2)"}, {"QBit(Int8, 8, 0)"}, {"QBit(Float64, 24, 16)"}, {"QBit(Float32, 8, 16)"}};
     }
 
     @Test(dataProvider = "invalidTypes", expectedExceptions = IllegalArgumentException.class)
     public void testParseInvalidType(String expression) {
         GenerateTestDataSet.parseType(expression);
+    }
+
+    @DataProvider
+    public Object[][] datasetNames() {
+        return new Object[][] {
+                {"Array(Nullable(String))", "array_nullable_string"},
+                {"DateTime64(3, 'UTC')", "date_time64_3_utc"},
+                {"AmbiguousVariant(Int8, UInt8)", "ambiguous_variant_int8_uint8"},
+                {"Variant(Int8, Int16, Int32, Int64, Int128, Int256, UInt8, UInt16, UInt32, UInt64, UInt128, UInt256, "
+                        + "Float32, Float64)",
+                        "variant_int8_int16_int32_int64_int128_int256_uint8_uint16_uint32_uint64_uint128_uint256_flo_"
+                                + "5b834cbf"},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "datasetNames")
+    public void testDatasetName(String type, String expected) {
+        Assert.assertEquals(GenerateTestDataSet.datasetName(type), expected);
+        Assert.assertTrue(expected.length() <= 100, expected);
+    }
+
+    @DataProvider
+    public Object[][] qbitMinServerVersions() {
+        return new Object[][] {
+                {"Array(Int32)", null},
+                {"QBit(Float32, 8)", "25.10"},
+                {"Nullable(QBit(BFloat16, 16))", "25.10"},
+                {"QBit(Int8, 5)", "26.7"},
+                {"Array(QBit(Float32, 16, 8))", "26.7"},
+                {"Tuple(QBit(Float32, 3), QBit(Int8, 3))", "26.7"},
+                {"QBit(Int8,5)", "26.7"},
+                {"Map(String, QBit(BFloat16, 8, 8))", "26.7"},
+                {"Tuple(`QBit(Int8, 5)` String)", null},
+        };
+    }
+
+    @Test(groups = {"unit"}, dataProvider = "qbitMinServerVersions")
+    public void testGetQBitMinServerVersion(String type, String expected) {
+        Assert.assertEquals(GenerateTestDataSet.getQBitMinServerVersion(type), expected);
     }
 
     @Test

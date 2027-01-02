@@ -21,6 +21,8 @@ import org.testng.annotations.Test;
 import java.util.Collections;
 import java.util.concurrent.ExecutionException;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public class MetricsRecorderTest extends BaseIntegrationTest {
 
     private static final String TABLE = "metrics_recorder_test_table";
@@ -43,6 +45,7 @@ public class MetricsRecorderTest extends BaseIntegrationTest {
                 .build();
         client.execute("DROP TABLE IF EXISTS " + TABLE).get();
         client.execute("CREATE TABLE " + TABLE + " (value String) ORDER BY value").get();
+        waitForTableOnAllReplicas(client, TABLE);
         recorder.clear();
     }
 
