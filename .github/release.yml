@@ -1,0 +1,29 @@
+# Categories of the release notes that GitHub generates from the labels of merged pull requests.
+# Each category takes the plain label and the `triage:` label the PR triage workflow applies.
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
+    - title: Features
+      labels:
+        - enhancement
+        - triage:enhancement
+    - title: Bug Fixes
+      labels:
+        - bug
+        - triage:bug
+    - title: Performance
+      labels:
+        - performance
+        - triage:performance
+    - title: Dependencies
+      labels:
+        - dependencies
+        - triage:dependencies
+    - title: Other Changes
+      labels:
+        - "*"

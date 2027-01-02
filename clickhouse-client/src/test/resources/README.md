@@ -1,28 +1,30 @@
-### Root CA
+# TLS test certificates
+
+The tests of `clickhouse-client`, `clickhouse-http-client`, `client-v2`, `jdbc-v2`, `clickhouse-jdbc` and
+`clickhouse-r2dbc` use these files from the test jar of `clickhouse-client`. The private keys are test
+material only: they are public in this repository. Never use them outside the tests.
+
+All certificates are valid until December 2036. To make all of them again, run this from the root of the
+repository (it needs OpenSSL 3 and `keytool`):
 
 ```bash
-openssl genrsa -des3 -out myCA.key 4096
-openssl req -subj "/CN=localhost" -key myCA.key -days 36500 -nodes -x509 -keyout myCA.key -out myCA.crt
+clickhouse-client/scripts/generate-test-certs.sh
 ```
 
-### Server
+| File | What it is | Used by |
+|---|---|---|
+| `containers/clickhouse-server/certs/marsnet_ca.key`, `marsnet_ca.crt` | CA, EC P-384, `CN=localhost CA` | The test server: `caConfig` verifies client certificates. It signs all the certificates below. |
+| `containers/clickhouse-server/certs/localhost.key`, `localhost.crt` | Server certificate, EC P-384, `CN=localhost`, SAN `DNS:localhost` | The test server (`certificateFile`, `privateKeyFile`). The tests use `localhost.crt` as the root certificate. |
+| `containers/clickhouse-server/certs/KeyStore.jks` | PKCS12 trust store (password `iloveclickhouse`), alias `carrootalias` with `localhost.crt` | The trust store tests |
+| `some_user.key`, `some_user.crt` | Client certificate, RSA 3072, `CN=some_user` | mTLS and SSL authentication tests (`IDENTIFIED WITH ssl_certificate CN 'some_user'`) |
+| `client.key`, `client.crt` | Client certificate, RSA 3072, `CN=me` | Certificate parsing tests. Its name matches the `ssl_certificates` of the user `me` in `containers/clickhouse-server/users.d/users.xml`. |
+| `pkey4test.pem` | RSA 3072 private key | The PEM key parsing test |
 
-```bash
-openssl req -nodes -subj "/CN=localhost.localdomain" -new -newkey rsa:2048 -keyout server.key -out server.csr
-openssl x509 -req -in server.csr -CA myCA.crt -CAkey myCA.key -CAcreateserial -out server.crt -days 36500
-```
-
-### Client
-
-```bash
-openssl req -nodes -subj "/CN=me" -newkey rsa:2048 -keyout client.key -out client.csr
-openssl x509 -req -in client.csr -out client.crt -CAcreateserial -CA myCA.crt -CAkey myCA.key -days 36500
-```
-
-### Some_user
-
-```bash
-openssl req -nodes -subj "/CN=some_user" -newkey rsa:2048 -keyout some_user.key -out some_user.csr
-openssl x509 -req -in some_user.csr -out some_user.crt -CAcreateserial -CA marsnet_ca.crt -CAkey marsnet_ca.key -days 36500
-
-```
+Rules for the files:
+- The server certificate has no `IP:127.0.0.1` in its SAN: tests connect to `127.0.0.1` to get a host
+  name mismatch.
+- The client keys are RSA, in unencrypted PKCS#8 (`-----BEGIN PRIVATE KEY-----`), because the PEM key
+  loaders of the client read only RSA keys.
+- The test server does not accept SSL 3, TLS 1.0 and TLS 1.1 (`disableProtocols` in
+  `containers/clickhouse-server/config.d/custom_config.xml` and
+  `containers/clickhouse-cluster/config.d/custom_config.xml`).

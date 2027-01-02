@@ -17,6 +17,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -31,6 +32,11 @@ public class DataSetGenerator {
      * Formatter for the Date type.
      */
     public static DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    /**
+     * Formatter for the DateTime type with milliseconds.
+     */
+    public static DateTimeFormatter DATETIME_WITH_MILLIS_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     /**
      * Formatter for the DateTime type with nanoseconds.
@@ -115,9 +121,10 @@ public class DataSetGenerator {
 
             writer.write("DATA>>\n");
             Random rand = new Random();
+            LocalDateTime baseNow = LocalDateTime.now();
 
             for (int i = 0; i < rows; i++) {
-                List<String> row = generateRow(originalColumns, i, seriesStart, seriesInterval, useSeries, rand);
+                List<String> row = generateRow(originalColumns, i, baseNow, seriesStart, seriesInterval, useSeries, rand);
                 writer.write(String.join(",", row) + "\n");
             }
         } catch (IOException e) {
@@ -176,11 +183,21 @@ public class DataSetGenerator {
     }
 
 
-    private static List<String> generateRow(List<Column> columns, int rowIndex, LocalDateTime seriesStart,
-                                            Duration seriesInterval, boolean useSeries, Random rand) {
-        List<String> row = new ArrayList<>();
+    private static List<String> generateRow(List<Column> columns, int rowIndex, LocalDateTime baseNow,
+                                            LocalDateTime seriesStart, Duration seriesInterval,
+                                            boolean useSeries, Random rand) {
+        List<String> row = new ArrayList<>(columns.size());
         for (Column col : columns) {
-            String[] colDef = col.type.split("[\\s\\(\\)]+");
+            String effectiveType = col.type.trim();
+            if (effectiveType.startsWith("Nullable(") && effectiveType.endsWith(")")) {
+                if (rand.nextInt(10) == 0) {
+                    row.add("\\N");
+                    continue;
+                }
+                effectiveType = effectiveType.substring("Nullable(".length(), effectiveType.length() - 1).trim();
+            }
+
+            String[] colDef = effectiveType.split("[\\s\\(\\)]+");
 
             ClickHouseDataTypesShort chType;
             try {
@@ -190,20 +207,10 @@ public class DataSetGenerator {
                 chType = ClickHouseDataTypesShort.String; // Default to String if unknown
             }
 
-            if (chType.hasParameters()) {
-                // Handle types with parameters (e.g., Decimal, Array, etc.)
-                String param = colDef[1];
-                if (param.startsWith("(") && param.endsWith(")")) {
-                    param = param.substring(1, param.length() - 1);
-                }
-                String[] params = param.split(",");
-                if (params.length > 0) {
-                    // Use the first parameter for generating values
-                    col.type = chType.name() + "(" + params[0] + ")";
-                }
-            }
-
             switch (chType) {
+                case Bool:
+                    row.add(rand.nextBoolean() ? "true" : "false");
+                    break;
                 case Int8:
                     row.add(String.valueOf(rand.nextInt(256) - 128));
                     break;
@@ -220,7 +227,7 @@ public class DataSetGenerator {
                     row.add(String.valueOf(rand.nextInt()));
                     break;
                 case UInt32:
-                    row.add(String.valueOf(Math.abs(rand.nextLong())));
+                    row.add(String.valueOf(Integer.toUnsignedLong(rand.nextInt())));
                     break;
                 case Int64:
                     row.add(String.valueOf(rand.nextLong()));
@@ -237,16 +244,35 @@ public class DataSetGenerator {
                 case String:
                     row.add(randomString(10, rand));
                     break;
+                case UUID:
+                    row.add(new UUID(rand.nextLong(), rand.nextLong()).toString());
+                    break;
                 case DateTime:
                 case DateTime32:
                 case DateTime64:
                 case Date:
+                    LocalDateTime dateTime;
                     if (useSeries && seriesStart != null) {
-                        LocalDateTime dateTime = seriesStart.plus(seriesInterval.multipliedBy(rowIndex));
-                        row.add(dateTime.format(chType == ClickHouseDataTypesShort.Date ? DATE_FORMATTER : DATETIME_FORMATTER));
+                        dateTime = seriesStart.plus(seriesInterval.multipliedBy(rowIndex));
                     } else {
-                        LocalDateTime dateTime = LocalDateTime.now().minusDays(rand.nextInt(365));
-                        row.add(dateTime.format(chType == ClickHouseDataTypesShort.Date ? DATE_FORMATTER : DATETIME_FORMATTER));
+                        dateTime = baseNow.minusDays(rand.nextInt(365))
+                                .minusSeconds(rand.nextInt(86400))
+                                .withNano(rand.nextInt(1_000_000_000));
+                    }
+                    if (chType == ClickHouseDataTypesShort.Date) {
+                        row.add(dateTime.format(DATE_FORMATTER));
+                    } else if (chType == ClickHouseDataTypesShort.DateTime64) {
+                        int scale = 3;
+                        if (colDef.length > 1) {
+                            try {
+                                scale = Integer.parseInt(colDef[1].split(",")[0].trim());
+                            } catch (NumberFormatException ignored) {
+                                scale = 3;
+                            }
+                        }
+                        row.add(dateTime.format(scale <= 3 ? DATETIME_WITH_MILLIS_FORMATTER : DATETIME_WITH_NANOS_FORMATTER));
+                    } else {
+                        row.add(dateTime.format(DATETIME_FORMATTER));
                     }
                     break;
                 case Decimal:

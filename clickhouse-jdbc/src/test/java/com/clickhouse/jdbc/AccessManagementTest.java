@@ -226,14 +226,16 @@ public class AccessManagementTest extends JdbcIntegrationTest {
     }
 
     @Test(groups = "integration", dataProvider = "headerAuthDataProvider")
-    public void testSwitchingBasicAuthToClickHouseHeaders(String identifyWith, String identifyBy, boolean shouldFail) throws SQLException {
+    public void testSwitchingBasicAuthToClickHouseHeaders(String identifyWith, String identifyBy, String failsOnVersions) throws SQLException {
         if (isCloud()) return; // Doesn't allow to create users with specific passwords
         String url = String.format("jdbc:ch:%s", getEndpointString());
         Properties properties = new Properties();
         properties.put(ClickHouseHttpOption.USE_BASIC_AUTHENTICATION.getKey(), false);
         ClickHouseDataSource dataSource = new ClickHouseDataSource(url, addCustomSettings(properties));
 
+        boolean shouldFail = false;
         try (Connection connection = dataSource.getConnection("access_dba", "123")) {
+            shouldFail = ClickHouseVersion.of(getServerVersion(connection)).check(failsOnVersions);
             Statement st = connection.createStatement();
             st.execute("DROP USER IF EXISTS some_user");
             st.execute("CREATE USER some_user IDENTIFIED WITH " + identifyWith + " BY '" + identifyBy + "'");
@@ -249,24 +251,25 @@ public class AccessManagementTest extends JdbcIntegrationTest {
             if (shouldFail) {
                 Assert.fail("Expected authentication to fail");
             }
-        } catch (Exception e) {
+        } catch (SQLException e) {
             if (!shouldFail) {
                 Assert.fail("Failed to authenticate", e);
             }
+            Assert.assertEquals(e.getErrorCode(), 516, "Expected an authentication failure, got: " + e.getMessage());
         }
     }
 
     @DataProvider(name = "headerAuthDataProvider")
     private static Object[][] headerAuthDataProvider() {
         return new Object[][] {
-                { "plaintext_password", "password", false },
-                { "plaintext_password", "", false },
-                { "plaintext_password", "S3Cr=?t", true},
-                { "plaintext_password", "123§", true },
-                { "sha256_password", "password", false},
-                { "sha256_password", "123§", true },
-                { "sha256_password", "S3Cr=?t", true},
-                { "sha256_password", "S3Cr?=t", false},
+                { "plaintext_password", "password", null },
+                { "plaintext_password", "", null },
+                { "plaintext_password", "S3Cr=?t", "(,27.1)" },
+                { "plaintext_password", "123§", "(,)" },
+                { "sha256_password", "password", null },
+                { "sha256_password", "123§", "(,)" },
+                { "sha256_password", "S3Cr=?t", "(,27.1)" },
+                { "sha256_password", "S3Cr?=t", null },
         };
     }
 }

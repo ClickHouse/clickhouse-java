@@ -32,6 +32,8 @@ import com.clickhouse.client.api.internal.ServerSettings;
 import com.clickhouse.client.api.query.QueryResponse;
 import com.clickhouse.data.ClickHouseDataType;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 public class ParameterizedQueryTest extends BaseIntegrationTest {
 
     private Client client;
@@ -234,6 +236,7 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
         client.execute("DROP TABLE IF EXISTS " + table).get();
         client.execute("CREATE TABLE " + table + "(" + column + " String) "
             + "ORDER BY tuple()").get();
+        waitForTableOnAllReplicas(client, table);
         client.query(
             "INSERT INTO " + table + "(" + column + ") VALUES ('" + paramValue + "')").get();
         try (QueryResponse r = client.query(
@@ -275,7 +278,7 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
     private Client.Builder newClient() {
         ClickHouseNode node = getServer(ClickHouseProtocol.HTTP);
         boolean isSecure = isCloud();
-        return new Client.Builder()
+        Client.Builder builder = new Client.Builder()
             .addEndpoint(Protocol.HTTP, node.getHost(), node.getPort(), isSecure)
             .setUsername("default")
             .setPassword(ClickHouseServerForTest.getPassword())
@@ -283,6 +286,8 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
             .setDefaultDatabase(ClickHouseServerForTest.getDatabase())
             .serverSetting(ServerSettings.WAIT_ASYNC_INSERT, "1")
             .serverSetting(ServerSettings.ASYNC_INSERT, "0");
+        readYourWritesSettings().forEach(builder::serverSetting);
+        return builder;
     }
 
     private void prepareDataSet(String table, List<String> columns, List<Supplier<Object>> valueGenerators,
@@ -303,6 +308,7 @@ public class ParameterizedQueryTest extends BaseIntegrationTest {
             createStmtBuilder.setLength(createStmtBuilder.length() - 2);
             createStmtBuilder.append(") ORDER BY tuple()");
             client.execute(createStmtBuilder.toString(), settings).get(10, TimeUnit.SECONDS);
+            waitForTableOnAllReplicas(client, table);
 
             // Insert data
             StringBuilder insertStmtBuilder = new StringBuilder();

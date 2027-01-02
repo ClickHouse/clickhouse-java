@@ -351,7 +351,7 @@ public enum ClickHouseClientOption implements ClickHouseOption {
     /**
      * SSL key.
      */
-    SSL_KEY("sslkey", "", "RSA key in PKCS#8 format.", true),
+    SSL_KEY("sslkey", "", "Private key in PKCS#8 format.", true),
     /**
      * Key Store type.
      */

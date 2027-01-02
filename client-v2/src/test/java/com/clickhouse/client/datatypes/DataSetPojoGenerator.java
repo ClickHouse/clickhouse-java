@@ -179,11 +179,14 @@ public final class DataSetPojoGenerator {
             case MultiPolygon:
                 return double[][][][].class;
             case Array:
+            case QBit:
             case Tuple:
             case Nested:
                 return List.class;
             case Map:
                 return Map.class;
+            case Variant:
+                return Object.class;
             default:
                 throw new IllegalArgumentException(
                         "Unsupported dataset column type: " + column.getOriginalTypeName());

@@ -53,8 +53,8 @@ public abstract class AbstractBinaryReaderDataSetTest extends AbstractAccessorDa
     }
 
     @Override
-    protected boolean issueMatches(KnownIssue issue, String type, DeviationSummary deviation) {
-        return issue.matches(getFormat(), type, deviation.accessor, deviation.deviation, deviation.nullValue,
+    protected boolean issueMatches(KnownIssue issue, String type, boolean variant, DeviationSummary deviation) {
+        return issue.matches(getFormat(), type, variant, deviation.accessor, deviation.deviation, deviation.nullValue,
                 deviation.thrown);
     }
 

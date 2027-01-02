@@ -28,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.clickhouse.client.ClusterTestUtils.waitForTableOnAllReplicas;
+
 @Test(groups = {"integration"})
 public class RowBinaryTest extends BaseIntegrationTest {
 
@@ -56,6 +58,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
 
             client.execute("DROP TABLE IF EXISTS " + table);
             client.execute(createTable);
+            waitForTableOnAllReplicas(client, table);
 
             client.register(DefaultWithFunctionPojo.class, client.getTableSchema(table));
 
@@ -88,6 +91,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
                     "str_arr Array(String), " +
                     "int_arr Array(Int32)" +
                     ") ORDER BY tuple()");
+            waitForTableOnAllReplicas(client, table);
 
             client.execute("INSERT INTO " + table + " VALUES (" +
                     "[100, 200, 18000044073709551615], " +
@@ -173,6 +177,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
                     "arr2d_int Array(Array(Int64)), " +
                     "arr2d_str Array(Array(String))" +
                     ") ORDER BY tuple()");
+            waitForTableOnAllReplicas(client, table);
 
             client.execute("INSERT INTO " + table + " VALUES (" +
                     "[[1, 2, 3], [4, 5]], " +
@@ -228,6 +233,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
             client.execute("CREATE TABLE " + table + " (" +
                     "arr3d Array(Array(Array(Int32)))" +
                     ") ORDER BY tuple()");
+            waitForTableOnAllReplicas(client, table);
 
             client.execute("INSERT INTO " + table + " VALUES (" +
                     "[[[1, 2], [3]], [[4, 5, 6]]])");
@@ -287,6 +293,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
                     "empty_arr Array(Int32), " +
                     "empty_2d Array(Array(String))" +
                     ") ORDER BY tuple()");
+            waitForTableOnAllReplicas(client, table);
 
             client.execute("INSERT INTO " + table + " VALUES ([], [])");
 
@@ -320,6 +327,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
                     "id UInt32, " +
                     "arr Array(UInt64)" +
                     ") ORDER BY id");
+            waitForTableOnAllReplicas(client, table);
 
             client.execute("INSERT INTO " + table + " VALUES " +
                     "(1, [100, 200]), " +
@@ -412,6 +420,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
         try (Client client = newClient().build()) {
             client.execute("DROP TABLE IF EXISTS " + table).get();
             client.execute("CREATE TABLE " + table + " (id Int32, name String) ORDER BY id").get();
+            waitForTableOnAllReplicas(client, table);
             client.execute("INSERT INTO " + table + " VALUES (1, 'one'), (2, 'two')").get();
 
             TableSchema schema = client.getTableSchema(table);
@@ -443,6 +452,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
         try (Client client = newClient().build()) {
             client.execute("DROP TABLE IF EXISTS " + table).get();
             client.execute("CREATE TABLE " + table + " (id Int32, arr Array(Int32)) ORDER BY id").get();
+            waitForTableOnAllReplicas(client, table);
             client.execute("INSERT INTO " + table + " VALUES (1, [10, 20, 30])").get();
 
             TableSchema schema = client.getTableSchema(table);
@@ -468,6 +478,7 @@ public class RowBinaryTest extends BaseIntegrationTest {
         try (Client client = newClient().build()) {
             client.execute("DROP TABLE IF EXISTS " + table).get();
             client.execute("CREATE TABLE " + table + " (id Int32, name Nullable(String)) ORDER BY id").get();
+            waitForTableOnAllReplicas(client, table);
             client.execute("INSERT INTO " + table + " VALUES (1, 'first'), (2, NULL), (3, 'third')").get();
 
             TableSchema schema = client.getTableSchema(table);
