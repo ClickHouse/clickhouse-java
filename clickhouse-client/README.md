@@ -105,22 +105,25 @@ The `Variant` and `AmbiguousVariant` data sets hold values of most types above: 
 `Variant` accepts by default, the others similar types, where only the stored alternative tells how to read a value.
 `index.tsv` lists every generated data set with tab-separated columns `name`, `type`,
 `clickhouse_type`, and `kind` (`storable` or `values-only`), so tests in Java and other languages can
-discover what data sets were generated and their ClickHouse SQL types. Every data set
-has two files with the same rows:
+discover what data sets were generated and their ClickHouse SQL types. A checkout contains the
+files below for each data set, with the same rows:
 
-- `<type>.sql` - `SET` statements for required settings, `CREATE TABLE test_data` and `INSERT ... VALUES`.
-  Interval and `Nothing` types cannot be stored in a table, so for them it is `<type>.txt` with the rows as
-  SQL tuples only.
 - `<type>.tsv` - the rows in the `TabSeparated` format, byte for byte what ClickHouse returns for
   `SELECT * FROM test_data ORDER BY id FORMAT TSV` after running `<type>.sql`. Use it to verify how a client
   reads or writes the values.
+- `<type>.txt` - for Interval and `Nothing` types, which cannot be stored in a table, the rows as SQL
+  tuples only.
+
+The `.sql` files are not committed: the `*.sql` rule in `.gitignore` ignores them. Each `.sql` file
+holds the `SET` statements for required settings, `CREATE TABLE test_data` and `INSERT ... VALUES` for
+the `<type>.tsv` of a storable data set. To get the `.sql` files, run the generator described below.
 
 The TSV text follows the server defaults, for example `output_format_decimal_trailing_zeros = 0`, and was
 verified with ClickHouse 26.10. Older versions write some values differently, for example 25.8 and 26.3 write
 `DateTime64` values after 2299 in a non-UTC timezone with a wrong offset. In Java the same text is available
 from `TestDataSet.getTsv()`.
 
-In `.sql` files floats are written as their bits, for example `reinterpretAsFloat64(toUInt64(4607182418800017408))`
+In the generated `.sql` files, floats are written as their bits, for example `reinterpretAsFloat64(toUInt64(4607182418800017408))`
 for `1`, and maps with the `map()` function: older ClickHouse versions parse float literals inexactly, so this is
 the only way to load the same values into every supported version.
 
